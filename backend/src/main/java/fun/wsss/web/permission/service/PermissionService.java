@@ -1,0 +1,57 @@
+package fun.wsss.web.permission.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import fun.wsss.web.member.entity.Member;
+import fun.wsss.web.member.service.MemberService;
+import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.service.UserService;
+import org.springframework.stereotype.Service;
+
+/**
+ * 统一权限判定
+ *
+ * <p>社团管理操作的唯一入口：当前用户 is_admin=1（平台管理员），
+ * 或在该社团的 member 记录中 role ∈ {1,2,3} 且 status=1
+ * （1-社团管理员 2-社长 3-指导教师，三者完全同权）。
+ *
+ * @author backend-dev（jxty-club-app 阶段2）
+ */
+@Service
+public class PermissionService {
+
+    private final UserService userService;
+    private final MemberService memberService;
+
+    public PermissionService(UserService userService, MemberService memberService) {
+        this.userService = userService;
+        this.memberService = memberService;
+    }
+
+    /**
+     * 是否可管理指定社团
+     *
+     * @param userId 当前用户
+     * @param teamId 社团ID
+     * @return 是否可管理
+     */
+    public boolean isClubManager(Long userId, Long teamId) {
+        if (userId == null || teamId == null) {
+            return false;
+        }
+        User user = userService.getById(userId);
+        if (user != null && user.getIsAdmin() != null && user.getIsAdmin() == 1) {
+            return true;
+        }
+        QueryWrapper<Member> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(Member::getUserId, userId)
+                .eq(Member::getTeamId, teamId)
+                .eq(Member::getStatus, 1)
+                .last("LIMIT 1");
+        Member member = memberService.getOne(query);
+        // 角色过滤放在 Java 侧：member 同一 (team,user) 可能有多行历史记录，
+        // 且便于复用基座 ClubAuthService 的语义
+        return member != null && member.getRole() != null
+                && member.getRole() >= 1 && member.getRole() <= 3;
+    }
+}

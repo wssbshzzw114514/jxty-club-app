@@ -1,0 +1,53 @@
+server:
+  port: 8888
+
+spring:
+  datasource:
+    # 默认：本地 H2 文件库（MySQL 兼容模式），零外部依赖；上云时设置 DB_URL/DB_USERNAME/DB_PASSWORD/DB_DRIVER 切换 MySQL 8
+    url: ${DB_URL:jdbc:h2:file:./data/club;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+    driver-class-name: ${DB_DRIVER:org.h2.Driver}
+  sql:
+    init:
+      # 每次启动确保表结构与初始管理员存在（全部 IF NOT EXISTS / 不存在才插入，幂等）
+      mode: always
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql
+      data-locations: file:./db/seed-admin.sql
+      continue-on-error: true
+  servlet:
+    multipart:
+      # 与 ImageUploadController 里的 5MB 上限保持一致
+      max-file-size: 5MB
+      max-request-size: 5MB
+
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+      update-strategy: not_empty
+
+# JWT 配置：secret 必须通过环境变量提供（至少 32 字节），不放在仓库里
+jwt:
+  secret: ${JWT_SECRET:}
+  expiration: ${JWT_EXPIRATION:86400000}
+
+# 图片上传路径
+web:
+  uploadpath: ${UPLOAD_PATH:D:/images/}
+  load-path: file:${UPLOAD_PATH:D:/images/}
+  # 允许跨域的前端地址，逗号分隔
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:8081}
+
+# 安全相关
+security:
+  # 操作日志保留天数，0 表示不自动清理
+  audit:
+    retention-days: ${AUDIT_RETENTION_DAYS:90}
+
+logging:
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger - %msg%n'

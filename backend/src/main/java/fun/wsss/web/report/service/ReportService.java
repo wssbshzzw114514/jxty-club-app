@@ -1,0 +1,241 @@
+package fun.wsss.web.report.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import fun.wsss.web.attendance.entity.AttendanceRecord;
+import fun.wsss.web.attendance.entity.AttendanceSession;
+import fun.wsss.web.attendance.mapper.AttendanceRecordMapper;
+import fun.wsss.web.attendance.mapper.AttendanceSessionMapper;
+import fun.wsss.web.leave.entity.LeaveRequest;
+import fun.wsss.web.leave.mapper.LeaveRequestMapper;
+import fun.wsss.web.member.entity.Member;
+import fun.wsss.web.member.service.MemberService;
+import fun.wsss.web.report.entity.AttendanceReport;
+import fun.wsss.web.report.entity.AttendanceReportItem;
+import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
+import fun.wsss.web.report.mapper.AttendanceReportMapper;
+import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.service.UserService;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * 考勤报表服务
+ *
+ * <p>统计口径：对每个社团、每个成员统计周期内
+ * 应到（加入期间 status=1，join_time 不晚于场次开始的场次数）、
+ * 实到/迟到（按 attendance_record status，1 出勤 / 2 迟到）、
+ * 缺勤（无签到记录且无通过的请假）、
+ * 请假（leave_request 通过且与场次时间重叠）。
+ * 同社团同周期重复生成时先删旧快照。
+ *
+ * @author backend-dev（jxty-club-app 阶段2）
+ */
+@Service
+public class ReportService {
+
+    private final AttendanceSessionMapper sessionMapper;
+    private final AttendanceRecordMapper recordMapper;
+    private final LeaveRequestMapper leaveRequestMapper;
+    private final MemberService memberService;
+    private final UserService userService;
+    private final AttendanceReportMapper reportMapper;
+    private final AttendanceReportItemMapper reportItemMapper;
+
+    public ReportService(AttendanceSessionMapper sessionMapper,
+                         AttendanceRecordMapper recordMapper,
+                         LeaveRequestMapper leaveRequestMapper,
+                         MemberService memberService,
+                         UserService userService,
+                         AttendanceReportMapper reportMapper,
+                         AttendanceReportItemMapper reportItemMapper) {
+        this.sessionMapper = sessionMapper;
+        this.recordMapper = recordMapper;
+        this.leaveRequestMapper = leaveRequestMapper;
+        this.memberService = memberService;
+        this.userService = userService;
+        this.reportMapper = reportMapper;
+        this.reportItemMapper = reportItemMapper;
+    }
+
+    /**
+     * 为时间范围内的全部社团生成报表快照
+     *
+     * @param from       周期开始（含）
+     * @param to         周期结束（含）
+     * @param periodType 周期类型（daily/weekly/monthly/custom）
+     * @return 生成结果 {generated, teams:[{teamId, sessions, members}]}
+     */
+    public Map<String, Object> generate(Date from, Date to, String periodType) {
+        // 找出周期内有场次的社团
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.select("DISTINCT team_id")
+                .ge("start_time", from)
+                .le("start_time", to);
+        List<Object> teamIds = sessionMapper.selectObjs(sessionQuery);
+
+        List<Map<String, Object>> teams = new ArrayList<>();
+        for (Object teamIdObj : teamIds) {
+            Long teamId = ((Number) teamIdObj).longValue();
+            teams.add(generateTeam(teamId, from, to, periodType));
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("generated", teams.size());
+        result.put("teams", teams);
+        return result;
+    }
+
+    private Map<String, Object> generateTeam(Long teamId, Date from, Date to, String periodType) {
+        // 先删旧快照（同社团同周期）
+        QueryWrapper<AttendanceReport> old = new QueryWrapper<>();
+        old.lambda()
+                .eq(AttendanceReport::getTeamId, teamId)
+                .eq(AttendanceReport::getPeriodStart, from)
+                .eq(AttendanceReport::getPeriodEnd, to);
+        List<AttendanceReport> oldReports = reportMapper.selectList(old);
+        for (AttendanceReport oldReport : oldReports) {
+            QueryWrapper<AttendanceReportItem> itemDelete = new QueryWrapper<>();
+            itemDelete.lambda().eq(AttendanceReportItem::getReportId, oldReport.getId());
+            reportItemMapper.delete(itemDelete);
+            reportMapper.deleteById(oldReport.getId());
+        }
+
+        // 周期内场次
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to)
+                .orderByAsc(AttendanceSession::getStartTime);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+
+        // 在册成员（join_time 不晚于场次开始才算应到）
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, teamId).eq(Member::getStatus, 1);
+        List<Member> members = memberService.list(memberQuery);
+
+        // 周期内通过的请假（时间与场次重叠判断在循环里做）
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .eq(LeaveRequest::getTeamId, teamId)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
+        // 周期内签到记录
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        Map<Long, List<AttendanceRecord>> recordsBySession = new HashMap<>();
+        if (!sessionIds.isEmpty()) {
+            QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+            recordQuery.lambda().in(AttendanceRecord::getSessionId, sessionIds);
+            recordsBySession = recordMapper.selectList(recordQuery).stream()
+                    .collect(Collectors.groupingBy(AttendanceRecord::getSessionId));
+        }
+
+        // 每个成员累计
+        Map<Long, int[]> stats = new LinkedHashMap<>();
+        Map<Long, String> names = new HashMap<>();
+        for (Member member : members) {
+            stats.put(member.getUserId(), new int[5]); // should, attended, absent, late, leave
+        }
+
+        for (AttendanceSession session : sessions) {
+            Map<Long, AttendanceRecord> byUser = recordsBySession.getOrDefault(session.getId(), List.of())
+                    .stream().collect(Collectors.toMap(AttendanceRecord::getUserId, r -> r, (a, b) -> a));
+            for (Member member : members) {
+                // 加入期间：join_time 不晚于场次开始
+                if (member.getJoinTime() != null
+                        && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                int[] counter = stats.get(member.getUserId());
+                counter[0]++;
+                AttendanceRecord record = byUser.get(member.getUserId());
+                if (record != null) {
+                    counter[1]++;
+                    if (record.getStatus() != null && record.getStatus() == 2) {
+                        counter[3]++;
+                    }
+                } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
+                    counter[4]++;
+                } else {
+                    counter[2]++;
+                }
+            }
+        }
+
+        // 写快照
+        AttendanceReport report = new AttendanceReport();
+        report.setTeamId(teamId);
+        report.setPeriodStart(from);
+        report.setPeriodEnd(to);
+        report.setPeriodType(periodType);
+        report.setCreateTime(new Date());
+
+        int totalShould = 0;
+        int totalAttended = 0;
+        for (int[] counter : stats.values()) {
+            totalShould += counter[0];
+            totalAttended += counter[1];
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("sessions", sessions.size());
+        summary.put("members", stats.size());
+        summary.put("shouldAttend", totalShould);
+        summary.put("attended", totalAttended);
+        report.setSummaryJson(summary.toString());
+        reportMapper.insert(report);
+
+        for (Map.Entry<Long, int[]> entry : stats.entrySet()) {
+            int[] counter = entry.getValue();
+            AttendanceReportItem item = new AttendanceReportItem();
+            item.setReportId(report.getId());
+            item.setUserId(entry.getKey());
+            item.setNickName(resolveNickName(entry.getKey(), names));
+            item.setShouldAttend(counter[0]);
+            item.setAttended(counter[1]);
+            item.setAbsent(counter[2]);
+            item.setLate(counter[3]);
+            item.setLeave(counter[4]);
+            item.setRate(counter[0] == 0 ? 0.0
+                    : BigDecimal.valueOf(counter[1] * 100.0 / counter[0])
+                    .setScale(1, RoundingMode.HALF_UP).doubleValue());
+            reportItemMapper.insert(item);
+        }
+
+        Map<String, Object> teamResult = new LinkedHashMap<>();
+        teamResult.put("reportId", report.getId());
+        teamResult.put("teamId", teamId);
+        teamResult.put("sessions", sessions.size());
+        teamResult.put("members", stats.size());
+        return teamResult;
+    }
+
+    /**
+     * 通过的请假是否与场次时间重叠：leave.start < session.end 且 leave.end > session.start
+     */
+    private boolean hasOverlappingLeave(List<LeaveRequest> leaves, Long userId, AttendanceSession session) {
+        for (LeaveRequest leave : leaves) {
+            if (!Objects.equals(leave.getUserId(), userId)) {
+                continue;
+            }
+            if (leave.getStartTime().before(session.getEndTime())
+                    && leave.getEndTime().after(session.getStartTime())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String resolveNickName(Long userId, Map<Long, String> cache) {
+        return cache.computeIfAbsent(userId, id -> {
+            User user = userService.getById(id);
+            return user == null ? null : user.getNickname();
+        });
+    }
+}

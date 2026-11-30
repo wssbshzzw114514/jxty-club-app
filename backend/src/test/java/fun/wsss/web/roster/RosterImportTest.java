@@ -1,0 +1,125 @@
+package fun.wsss.web.roster;
+
+import fun.wsss.web.roster.entity.StudentRoster;
+import fun.wsss.web.roster.mapper.StudentRosterMapper;
+import fun.wsss.web.roster.util.RosterUtils;
+import fun.wsss.web.support.AbstractIntegrationTest;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockMultipartFile;
+
+import java.util.Date;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+
+/**
+ * 花名册：CSV 导入（replace/append、逐行校验错误明细）、班级/姓名公开下拉、权限。
+ */
+class RosterImportTest extends AbstractIntegrationTest {
+
+    private static final String SEMESTER = "2099-2100-1";
+
+    @Autowired
+    private StudentRosterMapper studentRosterMapper;
+
+    private MockMultipartFile csv(String name, String content) {
+        // 显式 UTF-8：测试 JVM 的平台默认字符集可能是 GBK
+        return new MockMultipartFile("file", name, "text/csv", content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void importCsvReplaceReturnsErrorDetails() throws Exception {
+        String csv = "班级,姓名,身份证号\n"
+                + "计算机2401,张三,360101200001010011\n"
+                + "计算机2401,李四,360101200001010022\n"
+                + "计算机2402,王五,bad-id-card\n"
+                + ",赵六,360101200001010033\n";
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "replace")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.total").value(4))
+                .andExpect(jsonPath("$.data.success").value(2))
+                .andExpect(jsonPath("$.data.failed").value(2))
+                .andExpect(jsonPath("$.data.errors[0].row").value(4))
+                .andExpect(jsonPath("$.data.errors[0].msg").value("身份证号格式不正确"));
+    }
+
+    @Test
+    void importCsvAppendSkipsDuplicates() throws Exception {
+        String csv = "计算机2401,张三,360101200001010011\n";
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "append")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(1));
+
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "append")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(0))
+                .andExpect(jsonPath("$.data.failed").value(1))
+                .andExpect(jsonPath("$.data.errors[0].msg").value("该学期下已存在相同班级姓名的学生"));
+    }
+
+    @Test
+    void replaceModeRebuildsSemester() throws Exception {
+        String csv = "计算机2401,张三,360101200001010011\n";
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "replace")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(1));
+        // replace 同文件再来一次：旧数据被清空重建，仍然成功 1 条（而非"已存在"）
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "replace")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(1))
+                .andExpect(jsonPath("$.data.failed").value(0));
+    }
+
+    @Test
+    void classesAndNamesArePublicAndHideIdCard() throws Exception {
+        StudentRoster roster = new StudentRoster();
+        roster.setSemester(SEMESTER);
+        roster.setClassName("机电2401");
+        roster.setRealName("小明");
+        roster.setIdCardHash(RosterUtils.hashIdCard("360101200001010044"));
+        roster.setStatus(1);
+        roster.setCreateTime(new Date());
+        studentRosterMapper.insert(roster);
+
+        // 游客可访问（登录前选班级/姓名）
+        mockMvc.perform(get("/api/roster/classes").param("semester", SEMESTER))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.classes[0]").value("机电2401"));
+
+        mockMvc.perform(get("/api/roster/names")
+                        .param("className", "机电2401")
+                        .param("semester", SEMESTER))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$..realName").doesNotExist())
+                .andExpect(jsonPath("$.data[0]").value("小明"));
+    }
+
+    @Test
+    void importRequiresAdmin() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "roster.csv",
+                "text/csv", "计算机2401,张三,360101200001010011".getBytes());
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(file)
+                        .param("semester", SEMESTER)
+                        .header("token", token(99L, 0)))
+                .andExpect(jsonPath("$.code").value(403));
+    }
+}

@@ -1,0 +1,208 @@
+package fun.wsss.web.teacher.controller;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.toolkit.StringUtils;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import fun.wsss.status.StatusCode;
+import fun.wsss.utils.ResultUtils;
+import fun.wsss.utils.ResultVo;
+import fun.wsss.web.member.entity.Member;
+import fun.wsss.web.member.service.MemberService;
+import fun.wsss.web.team.service.TeamService;
+import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.entity.UserKindUtils;
+import fun.wsss.web.user.service.UserService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Date;
+import java.util.Map;
+
+/**
+ * 教师管理控制器（管理员）
+ *
+ * <p>教师是 user_kind=1 的 sys_user 账号；绑定社团即在 member 表插 role=3（指导教师）
+ * 的 status=1 记录，指导教师与社长完全同权（见 PermissionService）。
+ *
+ * @author backend-dev（jxty-club-app 阶段2）
+ */
+@RestController
+@RequestMapping("/api/teacher")
+public class TeacherController {
+
+    private final UserService userService;
+    private final MemberService memberService;
+    private final TeamService teamService;
+    private final PasswordEncoder passwordEncoder;
+
+    public TeacherController(UserService userService,
+                             MemberService memberService,
+                             TeamService teamService,
+                             PasswordEncoder passwordEncoder) {
+        this.userService = userService;
+        this.memberService = memberService;
+        this.teamService = teamService;
+        this.passwordEncoder = passwordEncoder;
+    }
+
+    private ResultVo checkAdmin(Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        return null;
+    }
+
+    /**
+     * 创建教师账号
+     *
+     * @param body    {username, password, realName, phone}
+     * @param isAdmin 是否管理员（来自 token）
+     * @return 结果
+     */
+    @PostMapping
+    public ResultVo create(@RequestBody Map<String, String> body,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        String username = body == null ? null : body.get("username");
+        String password = body == null ? null : body.get("password");
+        String realName = body == null ? null : body.get("realName");
+        String phone = body == null ? null : body.get("phone");
+        if (StringUtils.isEmpty(username) || StringUtils.isEmpty(password) || StringUtils.isEmpty(realName)) {
+            return ResultUtils.error("用户名、初始密码、姓名不能为空");
+        }
+        if (!username.matches("^[A-Za-z0-9_]{3,20}$")) {
+            return ResultUtils.error("用户名只能包含 3-20 位字母、数字和下划线");
+        }
+        if (password.length() < 8) {
+            return ResultUtils.error("初始密码至少 8 位");
+        }
+        QueryWrapper<User> check = new QueryWrapper<>();
+        check.lambda().eq(User::getUsername, username.trim());
+        if (userService.count(check) > 0) {
+            return ResultUtils.error("用户名已存在");
+        }
+
+        User teacher = new User();
+        teacher.setUsername(username.trim());
+        teacher.setPassword(passwordEncoder.encode(password));
+        teacher.setNickname(realName.trim());
+        teacher.setPhone(phone);
+        teacher.setSex("0");
+        teacher.setStatus(1);
+        teacher.setIsAdmin(0);
+        teacher.setUserKind(UserKindUtils.KIND_TEACHER);
+        return userService.save(teacher)
+                ? ResultUtils.success("创建成功")
+                : ResultUtils.error("创建失败");
+    }
+
+    /**
+     * 教师列表（分页）
+     *
+     * @param currentPage 页码
+     * @param pageSize    每页条数
+     * @param nickName    姓名筛选
+     * @param isAdmin     是否管理员（来自 token）
+     * @return 分页结果
+     */
+    @GetMapping("/list")
+    public ResultVo list(@RequestParam(defaultValue = "1") Integer currentPage,
+                         @RequestParam(defaultValue = "10") Integer pageSize,
+                         @RequestParam(required = false) String nickName,
+                         @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Page<User> page = new Page<>(currentPage, pageSize);
+        QueryWrapper<User> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
+                .like(StringUtils.isNotEmpty(nickName), User::getNickname, nickName)
+                .orderByDesc(User::getUserId);
+        IPage<User> list = userService.page(page, query);
+        list.getRecords().forEach(item -> item.setPassword(null));
+        return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 绑定指导教师到社团（member 表 role=3, status=1）
+     *
+     * @param id      教师用户ID
+     * @param body    {teamId}
+     * @param isAdmin 是否管理员（来自 token）
+     * @return 结果
+     */
+    @PutMapping("/{id}/bind-team")
+    public ResultVo bindTeam(@PathVariable("id") Long id,
+                             @RequestBody Map<String, Long> body,
+                             @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Long teamId = body == null ? null : body.get("teamId");
+        if (teamId == null || teamService.getById(teamId) == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        User teacher = userService.getById(id);
+        if (teacher == null || UserKindUtils.resolve(teacher) != UserKindUtils.KIND_TEACHER) {
+            return ResultUtils.error("教师不存在");
+        }
+        QueryWrapper<Member> check = new QueryWrapper<>();
+        check.lambda()
+                .eq(Member::getUserId, id)
+                .eq(Member::getTeamId, teamId)
+                .eq(Member::getStatus, 1);
+        if (memberService.count(check) > 0) {
+            return ResultUtils.error("该教师已在此社团中");
+        }
+
+        Member member = new Member();
+        member.setUserId(id);
+        member.setTeamId(teamId);
+        member.setRole(3);
+        member.setStatus(1);
+        member.setJoinTime(new Date());
+        return memberService.save(member)
+                ? ResultUtils.success("绑定成功")
+                : ResultUtils.error("绑定失败");
+    }
+
+    /**
+     * 解绑指导教师与社团（逻辑退出）
+     *
+     * @param id      教师用户ID
+     * @param body    {teamId}
+     * @param isAdmin 是否管理员（来自 token）
+     * @return 结果
+     */
+    @PutMapping("/{id}/unbind-team")
+    public ResultVo unbindTeam(@PathVariable("id") Long id,
+                               @RequestBody Map<String, Long> body,
+                               @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Long teamId = body == null ? null : body.get("teamId");
+        if (teamId == null) {
+            return ResultUtils.error("社团ID不能为空");
+        }
+        UpdateWrapper<Member> update = new UpdateWrapper<>();
+        update.lambda()
+                .eq(Member::getUserId, id)
+                .eq(Member::getTeamId, teamId)
+                .eq(Member::getRole, 3)
+                .eq(Member::getStatus, 1)
+                .set(Member::getStatus, 0);
+        return memberService.update(update)
+                ? ResultUtils.success("已解绑")
+                : ResultUtils.error("解绑失败，绑定关系不存在");
+    }
+}

@@ -1,0 +1,27 @@
+# ===== Java / Spring Boot =====
+backend/target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# ===== 本地数据与配置 =====
+backend/data/
+.env
+*.local
+
+# ===== Flutter / Android =====
+flutter_app/.dart_tool/
+flutter_app/build/
+flutter_app/.flutter-plugins*
+flutter_app/.packages
+flutter_app/android/.gradle/
+flutter_app/android/local.properties
+flutter_app/android/key.properties
+flutter_app/android/app/google-services.json
+*.iml
+.idea/
+.vscode/
+
+# ===== 系统 =====
+Thumbs.db
+.DS_Store

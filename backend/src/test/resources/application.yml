@@ -1,0 +1,37 @@
+# 测试专用配置：覆盖 src/main/resources/application.yml
+# 目的：让 mvn test 不依赖本机 MySQL，CI 上也能直接跑
+spring:
+  datasource:
+    url: jdbc:h2:mem:club_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      # 测试同样从 db/ 初始化表结构（不含 seed-admin），保证集成测试可用真实 H2 库
+      mode: always
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql
+      continue-on-error: true
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: auto
+
+jwt:
+  secret: club-manag-test-secret-key-at-least-32bytes-long
+  expiration: 3600000
+
+# 用例会连着打很多请求，默认关掉限流；专门测限流的用例自己用 properties 打开
+security:
+  rate-limit:
+    enabled: false
+
+web:
+  uploadpath: ./target/test-uploads/
+  load-path: file:./target/test-uploads/
+
+logging:
+  level:
+    root: warn
+    fun.wsss: info
