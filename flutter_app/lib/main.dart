@@ -13,7 +13,7 @@ import 'viewmodels/student_viewmodels.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Session.init();
-  Repos.init();
+  await Repos.init();
   final auth = AuthViewModel();
   await auth.restore();
   runApp(ClubApp(auth: auth));

@@ -1,0 +1,265 @@
+// v1.1 离线数据仓库：单例 + SharedPreferences JSON 持久化 + 内置演示种子数据
+// 契约 §1：所有 Mock 数据源读写这里的集合，写后调用 persist()。
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+class LocalStore {
+  LocalStore._();
+
+  static final LocalStore instance = LocalStore._();
+
+  static const _key = 'v1.1_offline_state';
+
+  SharedPreferences? _sp;
+  // 构造时即有种子数据：即使调用方尚未 init()，各数据源也不会读到空集合
+  Map<String, dynamic> _state = _seed();
+
+  /// 轮播占位：离线包不依赖网络图片。Image.network 加载 data URI 会走
+  /// 页面已有的 errorBuilder，显示主题色渐变底 + 图片图标，不会出现网络空白。
+  static const _carouselPlaceholder =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+  Future<void> init() async {
+    _sp ??= await SharedPreferences.getInstance();
+    final raw = _sp!.getString(_key);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          _state = decoded;
+          _ensureShape();
+          return;
+        }
+      } catch (_) {
+        // 持久化数据损坏时回退到种子数据
+      }
+    }
+    await reset();
+  }
+
+  Future<void> persist() async {
+    _sp ??= await SharedPreferences.getInstance();
+    await _sp!.setString(_key, jsonEncode(_state));
+  }
+
+  Future<void> reset() async {
+    _state = _seed();
+    await persist();
+  }
+
+  /// 集合内自增 ID（同时参考已有 id，避免恢复/升级后冲突）
+  int nextId(String collection) {
+    final ids = (_state['ids'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+    var next = ids[collection] as int? ?? 0;
+    final list = _state[collection];
+    if (list is List) {
+      for (final e in list) {
+        if (e is Map && e['id'] is int && (e['id'] as int) >= next) {
+          next = e['id'] as int;
+        }
+      }
+    }
+    next += 1;
+    ids[collection] = next;
+    _state['ids'] = ids;
+    return next;
+  }
+
+  // ---- 契约 §1 集合 ----
+  List<Map<String, dynamic>> get roster => _list('roster');
+  List<Map<String, dynamic>> get teams => _list('teams');
+  List<Map<String, dynamic>> get members => _list('members');
+  List<Map<String, dynamic>> get news => _list('news');
+  List<Map<String, dynamic>> get signups => _list('signups');
+  List<Map<String, dynamic>> get notifications => _list('notifications');
+  List<Map<String, dynamic>> get sessions => _list('sessions');
+  List<Map<String, dynamic>> get records => _list('records');
+  List<Map<String, dynamic>> get leaves => _list('leaves');
+  List<Map<String, dynamic>> get reports => _list('reports');
+  Map<String, dynamic> get configs =>
+      (_state['configs'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+
+  // ---- 辅助集合（各 Mock 数据源同样需要读写） ----
+  List<Map<String, dynamic>> get categories => _list('categories');
+  List<Map<String, dynamic>> get teachers => _list('teachers');
+  List<Map<String, dynamic>> get teamApplies => _list('teamApplies');
+  List<Map<String, dynamic>> get accounts => _list('accounts');
+  List<String> get classes =>
+      ((_state['classes'] as List?) ?? <dynamic>[]).map((e) => e.toString()).toList();
+
+  List<Map<String, dynamic>> _list(String key) =>
+      ((_state[key] as List?) ?? <dynamic>[]).cast<Map<String, dynamic>>();
+
+  /// 兼容旧版本持久化：补齐缺失集合，避免崩溃。
+  void _ensureShape() {
+    const listKeys = <String>[
+      'roster', 'teams', 'members', 'news', 'signups', 'notifications',
+      'sessions', 'records', 'leaves', 'reports', 'categories', 'teachers',
+      'teamApplies', 'accounts', 'classes',
+    ];
+    for (final k in listKeys) {
+      _state.putIfAbsent(k, () => <dynamic>[]);
+    }
+    _state.putIfAbsent('configs', () => <String, dynamic>{});
+    _state.putIfAbsent('ids', () => <String, dynamic>{});
+    final seedConfigs = _seed()['configs'] as Map<String, dynamic>;
+    final configs = this.configs;
+    seedConfigs.forEach((k, v) => configs.putIfAbsent(k, () => v));
+  }
+
+  static Map<String, dynamic> _seed() {
+    const t = '2026-09-01 08:00:00';
+    return <String, dynamic>{
+      'accounts': <Map<String, dynamic>>[
+        {'id': 1, 'username': 'admin', 'password': '123456', 'userId': 9001,
+         'nickname': '系统管理员', 'userKind': 2},
+        {'id': 2, 'username': 'teacher', 'password': '123456', 'userId': 2001,
+         'nickname': '李老师', 'userKind': 1, 'teamId': 1},
+      ],
+      'roster': <Map<String, dynamic>>[
+        {'id': 1, 'className': '计算机2401', 'realName': '张明',
+         'idCard': '360101200901010011', 'userId': 1001, 'status': 1, 'createTime': t},
+        {'id': 2, 'className': '计算机2401', 'realName': '李欣',
+         'idCard': '360101200901010012', 'userId': 1002, 'status': 1, 'createTime': t},
+        {'id': 3, 'className': '数控2302', 'realName': '王浩',
+         'idCard': '360101200901010013', 'userId': 1003, 'status': 1, 'createTime': t},
+      ],
+      'classes': <String>['计算机2401', '计算机2402', '数控2302'],
+      'categories': <Map<String, dynamic>>[
+        {'id': 1, 'categoryName': '学术科技'},
+        {'id': 2, 'categoryName': '文化艺术'},
+        {'id': 3, 'categoryName': '公益实践'},
+        {'id': 4, 'categoryName': '体育竞技'},
+      ],
+      'teams': <Map<String, dynamic>>[
+        {'id': 1, 'teamName': '程序设计社团', 'categoryId': 1, 'categoryName': '学术科技',
+         'intro': '面向全校同学的程序设计兴趣社团，定期举办算法训练与项目实战。',
+         'memberCount': 3, 'createTime': '2025-09-10 10:00:00'},
+        {'id': 2, 'teamName': '篮球协会', 'categoryId': 4, 'categoryName': '体育竞技',
+         'intro': '校内篮球爱好者聚集地，每周三、五下午集训。',
+         'memberCount': 1, 'createTime': '2025-09-12 15:00:00'},
+        {'id': 3, 'teamName': '吉他社', 'categoryId': 2, 'categoryName': '文化艺术',
+         'intro': '弹唱与交流，零基础也能加入。',
+         'memberCount': 1, 'createTime': '2025-09-15 09:30:00'},
+      ],
+      'members': <Map<String, dynamic>>[
+        {'id': 1, 'teamId': 1, 'userId': 2001, 'nickName': '李老师', 'role': 3,
+         'status': 1, 'joinTime': '2025-09-10 10:00:00'},
+        {'id': 2, 'teamId': 1, 'userId': 1001, 'nickName': '张明', 'role': 1,
+         'status': 1, 'joinTime': '2025-09-11 12:00:00'},
+        {'id': 3, 'teamId': 1, 'userId': 1002, 'nickName': '李欣', 'role': 2,
+         'status': 1, 'joinTime': '2025-09-15 16:00:00'},
+        {'id': 4, 'teamId': 2, 'userId': 1003, 'nickName': '王浩', 'role': 1,
+         'status': 1, 'joinTime': '2025-09-20 09:00:00'},
+        {'id': 5, 'teamId': 3, 'userId': 1001, 'nickName': '张明', 'role': 2,
+         'status': 1, 'joinTime': '2025-10-08 14:00:00'},
+      ],
+      'news': <Map<String, dynamic>>[
+        {'id': 11, 'teamId': 1, 'teamName': '程序设计社团', 'title': '2026 秋季算法训练营',
+         'newsType': 'activity', 'location': '实训楼 302',
+         'startTime': '2026-12-05 19:00:00', 'endTime': '2026-12-05 21:00:00',
+         'content': '面向全校的算法入门训练营，请携带笔记本电脑。',
+         'createTime': '2026-11-20 10:00:00'},
+        {'id': 12, 'teamId': 2, 'teamName': '篮球协会', 'title': '校际篮球友谊赛',
+         'newsType': 'activity', 'location': '体育馆',
+         'startTime': '2026-12-10 15:00:00', 'endTime': '2026-12-10 17:00:00',
+         'content': '与市技师学院篮球队友谊赛，欢迎观战。',
+         'createTime': '2026-11-25 09:00:00'},
+        {'id': 21, 'teamId': 1, 'teamName': '程序设计社团', 'title': '关于 12 月考勤安排的通知',
+         'newsType': 'notice', 'content': '本月考勤改为每周二晚 7 点，请相互转告。',
+         'createTime': '2026-11-30 09:00:00'},
+      ],
+      'signups': <Map<String, dynamic>>[
+        {'id': 1, 'newsId': 11, 'userId': 1002, 'title': '2026 秋季算法训练营',
+         'status': '1', 'createTime': '2026-11-21 10:00:00'},
+      ],
+      'notifications': <Map<String, dynamic>>[
+        {'id': 501, 'title': '你报名的「2026 秋季算法训练营」即将开始',
+         'content': '活动将于 12 月 5 日 19:00 在实训楼 302 开始，请准时参加。',
+         'readFlag': 0, 'createTime': '2026-12-01 08:00:00'},
+        {'id': 502, 'title': '程序设计社团本周考勤提醒',
+         'content': '本周二 19:00 例行考勤，请提前到场扫码签到。',
+         'readFlag': 1, 'createTime': '2026-11-24 09:00:00'},
+      ],
+      'teamApplies': <Map<String, dynamic>>[
+        {'id': 71, 'teamName': '无人机航模社', 'applyName': '陈晨',
+         'reason': '已有 15 名爱好者，申请正式成立社团并配备指导教师。',
+         'status': 0, 'createTime': '2026-11-28 10:00:00'},
+      ],
+      'teachers': <Map<String, dynamic>>[
+        {'id': 301, 'username': 'teacher', 'realName': '李老师', 'phone': '13800000001',
+         'password': '123456', 'teamId': 1, 'createTime': '2026-08-20 09:00:00'},
+      ],
+      'sessions': <Map<String, dynamic>>[
+        {'id': 101, 'teamId': 1, 'teamName': '程序设计社团', 'title': '第 7 周例行考勤',
+         'code': '483920', 'qrToken': 'offline-101-2026-11-25T19:15:00',
+         'serverTime': '2026-11-25 19:00:00', 'startTime': '2026-11-25 19:00:00',
+         'expireTime': '2026-11-25 19:15:00', 'lateMinutes': 5, 'status': 0},
+        {'id': 102, 'teamId': 1, 'teamName': '程序设计社团', 'title': '第 8 周例行考勤',
+         'code': '112233', 'qrToken': 'offline-102-2026-11-27T19:30:00',
+         'serverTime': '2026-11-27 19:00:00', 'startTime': '2026-11-27 19:00:00',
+         'expireTime': '2026-11-27 19:30:00', 'lateMinutes': 5, 'status': 0},
+      ],
+      'records': <Map<String, dynamic>>[
+        {'id': 901, 'sessionId': 101, 'userId': 1001, 'teamName': '程序设计社团',
+         'title': '第 7 周例行考勤', 'status': 1, 'method': 'qr',
+         'checkinTime': '2026-11-25 19:02:11'},
+        {'id': 902, 'sessionId': 101, 'userId': 1002, 'teamName': '程序设计社团',
+         'title': '第 7 周例行考勤', 'status': 2, 'method': 'code',
+         'checkinTime': '2026-11-25 19:08:40'},
+        {'id': 903, 'sessionId': 101, 'userId': 1003, 'teamName': '程序设计社团',
+         'title': '第 7 周例行考勤', 'status': 0, 'method': null, 'checkinTime': null},
+        {'id': 904, 'sessionId': 102, 'userId': 1001, 'teamName': '程序设计社团',
+         'title': '第 8 周例行考勤', 'status': 1, 'method': 'qr',
+         'checkinTime': '2026-11-27 19:01:30'},
+        {'id': 905, 'sessionId': 102, 'userId': 1002, 'teamName': '程序设计社团',
+         'title': '第 8 周例行考勤', 'status': 0, 'method': null, 'checkinTime': null},
+        {'id': 906, 'sessionId': 102, 'userId': 1003, 'teamName': '程序设计社团',
+         'title': '第 8 周例行考勤', 'status': 1, 'method': 'code',
+         'checkinTime': '2026-11-27 19:04:05'},
+      ],
+      'leaves': <Map<String, dynamic>>[
+        {'id': 81, 'teamId': 1, 'teamName': '程序设计社团', 'userId': 1003,
+         'nickName': '王浩', 'startTime': '2026-11-25 18:00:00',
+         'endTime': '2026-11-25 20:00:00', 'reason': '参加技能竞赛集训。',
+         'status': 1, 'comment': '同意。', 'createTime': '2026-11-24 09:30:00'},
+        {'id': 82, 'teamId': 1, 'teamName': '程序设计社团', 'userId': 1002,
+         'nickName': '李欣', 'startTime': '2026-12-02 19:00:00',
+         'endTime': '2026-12-02 20:00:00', 'reason': '家中有事。',
+         'status': 0, 'comment': null, 'createTime': '2026-12-01 20:10:00'},
+      ],
+      'reports': <Map<String, dynamic>>[
+        {'id': 501, 'teamId': 1, 'teamName': '程序设计社团',
+         'periodStart': '2026-11-01', 'periodEnd': '2026-11-30', 'periodType': 'monthly',
+         'createTime': '2026-12-01 02:00:00',
+         'items': <Map<String, dynamic>>[
+           {'userId': 1001, 'nickName': '张明', 'shouldAttend': 2, 'attended': 2,
+            'absent': 0, 'late': 0, 'leave': 0, 'rate': 100.0},
+           {'userId': 1002, 'nickName': '李欣', 'shouldAttend': 2, 'attended': 0,
+            'absent': 1, 'late': 1, 'leave': 0, 'rate': 50.0},
+           {'userId': 1003, 'nickName': '王浩', 'shouldAttend': 2, 'attended': 1,
+            'absent': 1, 'late': 0, 'leave': 1, 'rate': 50.0},
+         ]},
+      ],
+      'configs': <String, dynamic>{
+        'carousel.0': _carouselPlaceholder,
+        'carousel.1': _carouselPlaceholder,
+        'carousel.2': _carouselPlaceholder,
+        'notice.marquee': '12 月社团文化节即将开幕，欢迎踊跃报名；冬季训练时间调整请注意查看社团公告。',
+        'home.welcome': '欢迎回来，愿社团生活丰富多彩！',
+        'report.cron': '0 0 2 * * *',
+        'report.periodType': 'daily',
+        'report.enabled': true,
+        'cron': '0 0 2 * * *',
+        'periodType': 'daily',
+        'enabled': true,
+      },
+      'ids': <String, dynamic>{
+        'accounts': 2, 'roster': 3, 'teams': 3, 'members': 5, 'news': 21,
+        'signups': 1, 'notifications': 502, 'teamApplies': 71, 'teachers': 301,
+        'sessions': 102, 'records': 906, 'leaves': 82, 'reports': 501,
+      },
+    };
+  }
+}

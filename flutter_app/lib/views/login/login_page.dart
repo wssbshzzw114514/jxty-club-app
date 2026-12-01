@@ -1,5 +1,6 @@
 // 登录页：学生三步核验（班级→姓名→身份证）+ 教师/管理员账号密码
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/models/models.dart';
@@ -52,7 +53,28 @@ class _LoginPageState extends State<LoginPage> {
                   Text('校园社团管理',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 8),
+                  Align(
+                    child: Repos.isOffline
+                        ? Chip(
+                            avatar: const Icon(Icons.cloud_off, size: 16),
+                            label: const Text('离线测试模式'),
+                            backgroundColor: Colors.teal.shade50,
+                            side: BorderSide(color: Colors.teal.shade300),
+                            labelStyle: TextStyle(color: Colors.teal.shade800),
+                          )
+                        : Chip(
+                            avatar: const Icon(Icons.cloud_done, size: 16),
+                            label: const Text('联网模式'),
+                            labelStyle: TextStyle(
+                                color: Theme.of(context).colorScheme.primary),
+                            side: BorderSide(
+                                color: Theme.of(context).colorScheme.primary),
+                          ),
+                  ),
+                  const SizedBox(height: 8),
+                  _DemoAccounts(),
+                  const SizedBox(height: 12),
                   DefaultTabController(
                     length: 2,
                     child: Column(children: [
@@ -264,5 +286,48 @@ class _TeacherLoginFormState extends State<_TeacherLoginForm> {
             : const Text('登录'),
       ),
     ]);
+  }
+}
+
+/// 内置演示账号（离线测试模式下可用）：点击右侧图标复制完整凭证
+class _DemoAccounts extends StatelessWidget {
+  const _DemoAccounts();
+
+  static const _accounts = <(String, String)>[
+    ('管理员', 'admin / 123456'),
+    ('教师', 'teacher / 123456'),
+    ('学生', '计算机2401 / 张明 / 360101200901010011'),
+    ('学生', '计算机2401 / 李欣 / 360101200901010012'),
+    ('学生', '数控2302 / 王浩 / 360101200901010013'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+      leading: Icon(Icons.key_outlined,
+          size: 20, color: Theme.of(context).colorScheme.primary),
+      title: const Text('内置演示账号（点击复制）',
+          style: TextStyle(fontSize: 13)),
+      children: [
+        for (final (role, credential) in _accounts)
+          ListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            title: Text('$role：$credential',
+                style: const TextStyle(fontSize: 12)),
+            trailing: IconButton(
+              icon: const Icon(Icons.copy, size: 18),
+              tooltip: '复制凭证',
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: credential));
+                if (context.mounted) {
+                  showTip(context, '已复制：$credential');
+                }
+              },
+            ),
+          ),
+      ],
+    );
   }
 }

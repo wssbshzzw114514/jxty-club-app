@@ -8,6 +8,7 @@ import 'config.dart';
 class Session {
   static SharedPreferences? _sp;
   static const _kApiBase = 'apiBase';
+  static const _kMode = 'dataMode';
 
   static Future<void> init() async {
     _sp = await SharedPreferences.getInstance();
@@ -20,6 +21,13 @@ class Session {
     final v = value.trim().replaceAll(RegExp(r'/+$'), '');
     if (v.isEmpty) return;
     await _sp?.setString(_kApiBase, v);
+  }
+
+  /// 数据模式：auto（探测后端）/ offline（内置测试数据）/ online（仅联网）
+  static String get dataMode => _sp?.getString(_kMode) ?? 'auto';
+
+  static Future<void> setDataMode(String mode) async {
+    await _sp?.setString(_kMode, mode);
   }
 
   static String? get token => _sp?.getString('token');
@@ -40,6 +48,12 @@ class Session {
   static String get nickname =>
       (profile['nickname'] ?? profile['realName'] ?? profile['username'] ?? '')
           .toString();
+
+  /// 当前登录用户 id（离线数据源按此过滤 members/records 等）
+  static int get userId {
+    final v = profile['userId'];
+    return v is int ? v : 0;
+  }
 
   static Future<void> save({
     required String token,

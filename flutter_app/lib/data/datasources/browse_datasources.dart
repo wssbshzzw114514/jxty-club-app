@@ -1,7 +1,17 @@
 // 浏览类数据源：登录 / 首页 / 社团 / 活动公告 / 报名 / 通知 / 总览 / 成立审批
 import '../../core/api_client.dart';
+import '../../core/local_store.dart';
+import '../../core/session.dart';
 import '../models/models.dart';
 import 'base.dart';
+
+/// 当前登录用户 id（Session.userId getter 由双模式改造提供，这里做兼容读取）
+int _currentUserId() {
+  final v = Session.profile['userId'];
+  return v is int ? v : 0;
+}
+
+String _nowText() => DateTime.now().toLocal().toString().substring(0, 19);
 
 /// 登录与身份（§1.1、§2.1）
 abstract class AuthDataSource {
@@ -35,28 +45,58 @@ class AuthApiDataSource extends ApiDataSource implements AuthDataSource {
 }
 
 class AuthMockDataSource implements AuthDataSource {
+  final LocalStore _store = LocalStore.instance;
+
   @override
   Future<AuthProviders> providers() async =>
-      AuthProviders.fromJson(await MockLoader.loadMap('auth_providers.json'));
+      AuthProviders(wechat: false);
 
   @override
   Future<LoginResult> studentLogin(
       String className, String realName, String idCard) async {
-    // mock 环境仅校验非空，模拟契约失败提示
-    if (className.isEmpty || realName.isEmpty || idCard.length < 6) {
+    final Map<String, dynamic>? matched = _store.roster.cast<Map<String, dynamic>?>().firstWhere(
+      (s) =>
+          s != null &&
+          s['className'] == className.trim() &&
+          s['realName'] == realName.trim() &&
+          s['idCard'] == idCard.trim() &&
+          s['status'] == 1,
+      orElse: () => null,
+    );
+    if (matched == null) {
       throw ApiException(400, '信息不匹配，请联系管理员核对花名册');
     }
-    return LoginResult.fromJson(
-        await MockLoader.loadMap('auth_student_login.json'));
+    final uid = matched['userId'] as int? ?? 0;
+    return LoginResult(
+      token: 'offline-stu-$uid',
+      userId: uid,
+      username: matched['realName'].toString(),
+      nickname: matched['realName'].toString(),
+      isAdmin: false,
+      userKind: 0,
+    );
   }
 
   @override
   Future<LoginResult> teacherLogin(String username, String password) async {
     if (password.isEmpty) throw ApiException(400, '请输入密码');
-    if (username == 'admin') {
-      return LoginResult.fromJson(await MockLoader.loadMap('auth_admin_login.json'));
-    }
-    return LoginResult.fromJson(await MockLoader.loadMap('auth_teacher_login.json'));
+    final Map<String, dynamic>? matched = _store.accounts.cast<Map<String, dynamic>?>().firstWhere(
+      (a) =>
+          a != null &&
+          a['username'] == username.trim() &&
+          a['password'] == password,
+      orElse: () => null,
+    );
+    if (matched == null) throw ApiException(400, '账号或密码错误');
+    final kind = matched['userKind'] as int? ?? 1;
+    return LoginResult(
+      token: kind == 2 ? 'offline-admin-token' : 'offline-teacher-token',
+      userId: matched['userId'] as int? ?? 0,
+      username: matched['username'].toString(),
+      nickname: matched['nickname'].toString(),
+      isAdmin: kind == 2,
+      userKind: kind,
+    );
   }
 }
 
@@ -74,9 +114,26 @@ class HomeApiDataSource extends ApiDataSource implements HomeDataSource {
 }
 
 class HomeMockDataSource implements HomeDataSource {
+  final LocalStore _store = LocalStore.instance;
+
   @override
-  Future<HomeBootstrap> bootstrap() async =>
-      HomeBootstrap.fromJson(await MockLoader.loadMap('home_bootstrap.json'));
+  Future<HomeBootstrap> bootstrap() async {
+    final cfg = _store.configs;
+    final news = _store.news;
+    final notices = news.where((n) => n['newsType'] == 'notice').toList();
+    final activities = news.where((n) => n['newsType'] == 'activity').toList()
+      ..sort((a, b) => (b['startTime'] ?? '').toString().compareTo((a['startTime'] ?? '').toString()));
+    return HomeBootstrap(
+      carousels: List.generate(3, (i) => (
+            imageUrl: (cfg['carousel.$i'] ?? '').toString(),
+            linkUrl: (cfg['carousel.$i.link'] ?? '').toString(),
+          )),
+      notices: notices.map((e) => News.fromJson(e)).toList(),
+      recommendTeams: _store.teams.map((e) => Team.fromJson(e)).toList(),
+      latestActivities: activities.take(3).map((e) => News.fromJson(e)).toList(),
+      welcome: (cfg['home.welcome'] ?? '欢迎回来，愿社团生活丰富多彩！').toString(),
+    );
+  }
 }
 
 /// 社团浏览与我的社团（§1.2）
@@ -173,67 +230,141 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
 }
 
 class ClubMockDataSource implements ClubDataSource {
+  final LocalStore _store = LocalStore.instance;
+
+  /// 成员关系变动后 memberCount 实时由 members 计算，供列表/首页复用
+  Map<String, dynamic> _teamJson(Map<String, dynamic> team) => {
+        ...team,
+        'memberCount': _store.members
+            .where((m) => m['teamId'] == team['id'] && m['status'] == 1)
+            .length,
+      };
+
   @override
-  Future<List<Team>> myTeams() async => (await MockLoader.loadList('club_my.json'))
-      .map((e) => Team.fromJson((e as Map).cast<String, dynamic>()))
-      .toList();
+  Future<List<Team>> myTeams() async {
+    final uid = _currentUserId();
+    final ids = _store.members
+        .where((m) => m['userId'] == uid && m['status'] == 1)
+        .map((m) => m['teamId'])
+        .toSet();
+    return _store.teams
+        .where((t) => ids.contains(t['id']))
+        .map((t) => Team.fromJson(_teamJson(t)))
+        .toList();
+  }
 
   @override
   Future<PageData<Team>> teamList(
       {int currentPage = 1, int? categoryId, String? keyword}) async {
-    var list = (await MockLoader.loadList('team_list.json'))
-        .map((e) => Team.fromJson((e as Map).cast<String, dynamic>()))
-        .toList();
+    var list = _store.teams.map(_teamJson).toList();
     if (categoryId != null) {
-      list = list.where((t) => t.categoryId == categoryId).toList();
+      list = list.where((t) => t['categoryId'] == categoryId).toList();
     }
     if (keyword != null && keyword.isNotEmpty) {
-      list = list.where((t) => t.teamName.contains(keyword)).toList();
+      list = list.where((t) => (t['teamName'] ?? '').toString().contains(keyword)).toList();
     }
+    final teams = list.map((e) => Team.fromJson(e)).toList();
     return PageData(
-        records: list, total: list.length, size: list.length, current: 1, pages: 1);
+        records: teams, total: teams.length, size: teams.length, current: 1, pages: 1);
   }
 
   @override
   Future<Team> teamDetail(int id) async {
-    final list = (await teamList()).records;
-    return list.firstWhere((t) => t.id == id, orElse: () => list.first);
+    final team = _store.teams.firstWhere((t) => t['id'] == id,
+        orElse: () => _store.teams.isNotEmpty ? _store.teams.first : <String, dynamic>{'id': 0, 'teamName': ''});
+    return Team.fromJson(_teamJson(team));
   }
 
   @override
   Future<List<Category>> categories() async =>
-      (await MockLoader.loadList('category_list.json'))
-          .map((e) => Category.fromJson((e as Map).cast<String, dynamic>()))
-          .toList();
+      _store.categories.map((e) => Category.fromJson(e)).toList();
 
   @override
-  Future<void> join(int teamId) async {}
+  Future<void> join(int teamId) async {
+    final uid = _currentUserId();
+    if (uid == 0) throw ApiException(401, '请先登录');
+    final exists = _store.members.any(
+        (m) => m['teamId'] == teamId && m['userId'] == uid && m['status'] == 1);
+    if (exists) return;
+    _store.members.add({
+      'id': _store.nextId('members'),
+      'teamId': teamId,
+      'userId': uid,
+      'nickName': Session.nickname,
+      'role': 2,
+      'status': 1,
+      'joinTime': _nowText(),
+    });
+    await _store.persist();
+  }
 
   @override
-  Future<void> quit(int teamId) async {}
+  Future<void> quit(int teamId) async {
+    final uid = _currentUserId();
+    _store.members.removeWhere(
+        (m) => m['teamId'] == teamId && m['userId'] == uid);
+    await _store.persist();
+  }
 
   @override
-  Future<List<Member>> members(int teamId) async =>
-      (await MockLoader.loadList('club_members.json'))
-          .map((e) => Member.fromJson((e as Map).cast<String, dynamic>()))
-          .toList();
+  Future<List<Member>> members(int teamId) async => _store.members
+      .where((m) => m['teamId'] == teamId && m['status'] == 1)
+      .map((e) => Member.fromJson(e))
+      .toList();
 
   @override
   Future<PageData<Member>> memberPage(int teamId, {int currentPage = 1}) async {
     final list = await members(teamId);
     return PageData(
-        records: list, total: list.length, size: list.length, current: 1, pages: 1);
+        records: list, total: list.length, size: list.length,
+        current: currentPage, pages: 1);
   }
 
   @override
-  Future<void> addMember(int teamId, int userId, {int role = 2}) async {}
+  Future<void> addMember(int teamId, int userId, {int role = 2}) async {
+    if (userId <= 0) throw ApiException(400, '请输入有效用户 ID');
+    final exists = _store.members.any(
+        (m) => m['teamId'] == teamId && m['userId'] == userId && m['status'] == 1);
+    if (exists) return;
+    final stu = _store.roster.firstWhere((s) => s['userId'] == userId,
+        orElse: () => <String, dynamic>{});
+    _store.members.add({
+      'id': _store.nextId('members'),
+      'teamId': teamId,
+      'userId': userId,
+      'nickName': (stu['realName'] ?? '用户$userId').toString(),
+      'role': role,
+      'status': 1,
+      'joinTime': _nowText(),
+    });
+    await _store.persist();
+  }
 
   @override
-  Future<void> removeMember(int teamId, int userId) async {}
+  Future<void> removeMember(int teamId, int userId) async {
+    _store.members.removeWhere(
+        (m) => m['teamId'] == teamId && m['userId'] == userId);
+    await _store.persist();
+  }
 
   @override
   Future<void> publishActivity(int teamId, String title, String content,
-      String? location, String? startTime) async {}
+      String? location, String? startTime) async {
+    final team = _store.teams.firstWhere((t) => t['id'] == teamId,
+        orElse: () => <String, dynamic>{'teamName': ''});
+    _store.news.add({
+      'id': _store.nextId('news'),
+      'teamId': teamId,
+      'teamName': team['teamName'],
+      'title': title,
+      'newsType': 'activity',
+      'location': location,
+      'startTime': startTime,
+      'content': content,
+      'createTime': _nowText(),
+    });
+    await _store.persist();
+  }
 }
 
 /// 活动/公告浏览（§1.2 news）
@@ -263,22 +394,27 @@ class NewsApiDataSource extends ApiDataSource implements NewsDataSource {
 }
 
 class NewsMockDataSource implements NewsDataSource {
+  final LocalStore _store = LocalStore.instance;
+
   @override
   Future<PageData<News>> list({String? newsType, int currentPage = 1}) async {
-    var list = (await MockLoader.loadList('news_list.json'))
-        .map((e) => News.fromJson((e as Map).cast<String, dynamic>()))
-        .toList();
+    var list = _store.news;
     if (newsType != null) {
-      list = list.where((n) => n.newsType == newsType).toList();
+      list = list.where((n) => n['newsType'] == newsType).toList();
     }
+    final sorted = list.toList()
+      ..sort((a, b) => (b['createTime'] ?? '').toString().compareTo((a['createTime'] ?? '').toString()));
+    final records = sorted.map((e) => News.fromJson(e)).toList();
     return PageData(
-        records: list, total: list.length, size: list.length, current: 1, pages: 1);
+        records: records, total: records.length, size: records.length,
+        current: currentPage, pages: 1);
   }
 
   @override
   Future<News> detail(int id) async {
     final records = (await list()).records;
-    return records.firstWhere((n) => n.id == id, orElse: () => records.first);
+    return records.firstWhere((n) => n.id == id,
+        orElse: () => records.isNotEmpty ? records.first : News(id: 0, title: ''));
   }
 }
 
@@ -312,29 +448,60 @@ class SignupApiDataSource extends ApiDataSource implements SignupDataSource {
 }
 
 class SignupMockDataSource implements SignupDataSource {
-  final _my = <MySignup>[];
+  final LocalStore _store = LocalStore.instance;
 
-  @override
-  Future<List<MySignup>> my() async => List.of(_my);
-
-  @override
-  Future<void> signup(int newsId) async {
-    if (!_my.any((s) => s.newsId == newsId)) {
-      _my.add(MySignup(
-          id: DateTime.now().millisecondsSinceEpoch,
-          newsId: newsId,
-          title: '活动 $newsId'));
-    }
+  String _nick(int uid) {
+    final s = _store.roster.firstWhere((r) => r['userId'] == uid,
+        orElse: () => <String, dynamic>{});
+    return (s['realName'] ?? '用户$uid').toString();
   }
 
   @override
-  Future<void> cancel(int newsId) async => _my.removeWhere((s) => s.newsId == newsId);
+  Future<List<MySignup>> my() async {
+    final uid = _currentUserId();
+    return _store.signups
+        .where((s) => s['userId'] == uid)
+        .map((e) => MySignup.fromJson(e))
+        .toList();
+  }
 
   @override
-  Future<List<Member>> signupList(int newsId) async =>
-      (await MockLoader.loadList('signup_list.json'))
-          .map((e) => Member.fromJson((e as Map).cast<String, dynamic>()))
-          .toList();
+  Future<void> signup(int newsId) async {
+    final uid = _currentUserId();
+    if (uid == 0) throw ApiException(401, '请先登录');
+    if (_store.signups.any((s) => s['newsId'] == newsId && s['userId'] == uid)) return;
+    final n = _store.news.firstWhere((x) => x['id'] == newsId,
+        orElse: () => <String, dynamic>{'title': '活动 $newsId'});
+    _store.signups.add({
+      'id': _store.nextId('signups'),
+      'newsId': newsId,
+      'userId': uid,
+      'nickName': Session.nickname,
+      'title': n['title'],
+      'status': '1',
+      'createTime': _nowText(),
+    });
+    await _store.persist();
+  }
+
+  @override
+  Future<void> cancel(int newsId) async {
+    final uid = _currentUserId();
+    _store.signups.removeWhere(
+        (s) => s['newsId'] == newsId && s['userId'] == uid);
+    await _store.persist();
+  }
+
+  @override
+  Future<List<Member>> signupList(int newsId) async => _store.signups
+      .where((s) => s['newsId'] == newsId)
+      .map((s) => Member.fromJson({
+            'userId': s['userId'],
+            'nickName': s['nickName'] ?? _nick(s['userId'] as int? ?? 0),
+            'role': 2,
+            'joinTime': s['createTime'],
+          }))
+      .toList();
 }
 
 /// 站内通知（§1.2 notification）
@@ -366,31 +533,32 @@ class NotificationApiDataSource extends ApiDataSource
 }
 
 class NotificationMockDataSource implements NotificationDataSource {
-  final List<AppNotification> _list = [];
+  final LocalStore _store = LocalStore.instance;
 
   @override
-  Future<List<AppNotification>> my() async {
-    if (_list.isEmpty) {
-      _list.addAll((await MockLoader.loadList('notification_my.json'))
-          .map((e) => AppNotification.fromJson((e as Map).cast<String, dynamic>())));
-    }
-    return List.of(_list);
-  }
+  Future<List<AppNotification>> my() async =>
+      _store.notifications.map((e) => AppNotification.fromJson(e)).toList();
 
   @override
-  Future<int> unread() async => (await my()).where((n) => !n.read).length;
+  Future<int> unread() async =>
+      _store.notifications.where((n) => n['readFlag'] != 1 && n['read'] != true).length;
 
   @override
   Future<void> read(int id) async {
-    final i = _list.indexWhere((n) => n.id == id);
-    if (i >= 0) _list[i] = AppNotification(id: id, title: _list[i].title, read: true);
+    final n = _store.notifications.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (n.isNotEmpty) {
+      n['readFlag'] = 1;
+      await _store.persist();
+    }
   }
 
   @override
   Future<void> readAll() async {
-    for (var i = 0; i < _list.length; i++) {
-      _list[i] = AppNotification(id: _list[i].id, title: _list[i].title, read: true);
+    for (final n in _store.notifications) {
+      n['readFlag'] = 1;
     }
+    await _store.persist();
   }
 }
 
@@ -409,9 +577,18 @@ class StatsApiDataSource extends ApiDataSource implements StatsDataSource {
 }
 
 class StatsMockDataSource implements StatsDataSource {
+  final LocalStore _store = LocalStore.instance;
+
   @override
-  Future<StatsOverview> overview() async =>
-      StatsOverview.fromJson(await MockLoader.loadMap('stats_overview.json'));
+  Future<StatsOverview> overview() async => StatsOverview(
+        teamCount: _store.teams.length,
+        memberCount: _store.members.where((m) => m['status'] == 1).length,
+        activityCount: _store.news.where((n) => n['newsType'] == 'activity').length,
+        noticeCount: _store.news.where((n) => n['newsType'] == 'notice').length,
+        pendingApplyCount: _store.teamApplies.where((a) => a['status'] == 0).length,
+        teacherCount: _store.teachers.length,
+        studentCount: _store.roster.where((s) => s['status'] == 1).length,
+      );
 }
 
 /// 社团成立审批（§1.2 team-apply）
@@ -437,26 +614,24 @@ class TeamApplyApiDataSource extends ApiDataSource implements TeamApplyDataSourc
 }
 
 class TeamApplyMockDataSource implements TeamApplyDataSource {
-  final Map<int, int> _statusOverride = {};
+  final LocalStore _store = LocalStore.instance;
 
   @override
   Future<List<TeamApply>> list() async =>
-      (await MockLoader.loadList('team_apply_list.json'))
-          .map((e) => TeamApply.fromJson((e as Map).cast<String, dynamic>()))
-          .map((a) => _statusOverride.containsKey(a.id)
-              ? TeamApply(
-                  id: a.id,
-                  teamName: a.teamName,
-                  applyName: a.applyName,
-                  reason: a.reason,
-                  status: _statusOverride[a.id]!,
-                  createTime: a.createTime)
-              : a)
-          .toList();
+      _store.teamApplies.map((e) => TeamApply.fromJson(e)).toList();
+
+  Future<void> _setStatus(int id, int status) async {
+    final a = _store.teamApplies.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (a.isNotEmpty) {
+      a['status'] = status;
+      await _store.persist();
+    }
+  }
 
   @override
-  Future<void> approve(int id) async => _statusOverride[id] = 1;
+  Future<void> approve(int id) async => _setStatus(id, 1);
 
   @override
-  Future<void> reject(int id) async => _statusOverride[id] = 2;
+  Future<void> reject(int id) async => _setStatus(id, 2);
 }
