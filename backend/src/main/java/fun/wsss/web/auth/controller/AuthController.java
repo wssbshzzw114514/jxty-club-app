@@ -105,6 +105,7 @@ public class AuthController {
         user.setUsername(username);
         user.setPassword(passwordEncoder.encode(randomPassword()));
         user.setNickname(roster.getRealName());
+        user.setPhone(roster.getPhone());
         user.setSex("0");
         user.setStatus(1);
         user.setIsAdmin(0);

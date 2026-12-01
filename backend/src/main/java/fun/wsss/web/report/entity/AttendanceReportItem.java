@@ -24,6 +24,16 @@ public class AttendanceReportItem {
     private String nickName;
 
     /**
+     * 班级（v1.3 身份识别）：由 sys_user.username=stu_{rosterId} 反查花名册，解析不到为 null
+     */
+    private String className;
+
+    /**
+     * 手机号（v1.3 身份识别）：反查花名册，回落 user.phone
+     */
+    private String phone;
+
+    /**
      * 周期内应到场次数（加入期间 status=1 的场次数）
      */
     private Integer shouldAttend;

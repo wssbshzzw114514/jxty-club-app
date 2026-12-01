@@ -54,4 +54,33 @@ public class PermissionService {
         return member != null && member.getRole() != null
                 && member.getRole() >= 1 && member.getRole() <= 3;
     }
+
+    /**
+     * 是否可发起/管理考勤（v1.3 收紧）
+     *
+     * <p>仅平台管理员（is_admin=1）、社长（role=2）、指导教师（role=3）可发起签到；
+     * 社团内管理员（role=1）与普通成员（role=0）不可。
+     *
+     * @param userId 当前用户
+     * @param teamId 社团ID
+     * @return 是否可管理考勤
+     */
+    public boolean isAttendanceManager(Long userId, Long teamId) {
+        if (userId == null || teamId == null) {
+            return false;
+        }
+        User user = userService.getById(userId);
+        if (user != null && user.getIsAdmin() != null && user.getIsAdmin() == 1) {
+            return true;
+        }
+        QueryWrapper<Member> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(Member::getUserId, userId)
+                .eq(Member::getTeamId, teamId)
+                .eq(Member::getStatus, 1)
+                .last("LIMIT 1");
+        Member member = memberService.getOne(query);
+        return member != null && member.getRole() != null
+                && (member.getRole() == 2 || member.getRole() == 3);
+    }
 }

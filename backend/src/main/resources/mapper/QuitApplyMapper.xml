@@ -1,0 +1,30 @@
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTO Mapper 3.0 //EN"
+        "http://mybatis.org/mybatis-3-mapper.dtd">
+<mapper namespace="fun.wsss.web.quitapply.mapper.QuitApplyMapper">
+
+    <select id="selectQuitApplyList" resultType="fun.wsss.web.quitapply.entity.QuitApplyVo">
+        SELECT
+            q.id,
+            q.member_id AS memberId,
+            q.team_id AS teamId,
+            t.name AS teamName,
+            q.user_id AS userId,
+            u.nick_name AS realName,
+            q.reason,
+            q.status,
+            q.apply_time AS applyTime,
+            q.reviewer_id AS reviewerId,
+            q.review_time AS reviewTime
+        FROM quit_apply q
+        LEFT JOIN team t ON q.team_id = t.id
+        LEFT JOIN sys_user u ON q.user_id = u.user_id
+        <where>
+            <if test="teamId != null">AND q.team_id = #{teamId}</if>
+            <if test="userId != null">AND q.user_id = #{userId}</if>
+            <if test="status != null">AND q.status = #{status}</if>
+        </where>
+        ORDER BY q.apply_time DESC
+    </select>
+
+</mapper>

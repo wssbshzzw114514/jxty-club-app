@@ -280,7 +280,7 @@ class AppNotification {
       );
 }
 
-/// 社团成员：role 1 社长 / 2 普通成员 / 3 指导教师（§2.3）
+/// 社团成员：role 0 普通成员 / 1 社团管理员 / 2 社长 / 3 指导教师（对齐后端契约）
 class Member {
   final int userId;
   final String nickName;
@@ -291,21 +291,23 @@ class Member {
   Member({
     required this.userId,
     required this.nickName,
-    this.role = 2,
+    this.role = 0,
     this.status = 1,
     this.joinTime,
   });
 
-  String get roleLabel => role == 1
+  String get roleLabel => role == 2
       ? '社长'
       : role == 3
           ? '指导教师'
-          : '成员';
+          : role == 1
+              ? '管理员'
+              : '成员';
 
   factory Member.fromJson(Map<String, dynamic> json) => Member(
         userId: json['userId'] as int? ?? 0,
         nickName: (json['nickName'] ?? json['nickname'] ?? '').toString(),
-        role: json['role'] as int? ?? 2,
+        role: json['role'] as int? ?? 0,
         status: json['status'] as int? ?? 1,
         joinTime: json['joinTime']?.toString(),
       );
@@ -336,11 +338,12 @@ class MySignup {
       );
 }
 
-/// 花名册学生（§2.2，列表不含身份证）
+/// 花名册学生（§2.2，列表不含身份证；v1.3 增加手机号）
 class RosterStudent {
   final int id;
   final String className;
   final String realName;
+  final String? phone;
   final int status; // 1 启用 / 0 停用
   final String? createTime;
 
@@ -348,6 +351,7 @@ class RosterStudent {
     required this.id,
     required this.className,
     required this.realName,
+    this.phone,
     this.status = 1,
     this.createTime,
   });
@@ -356,6 +360,7 @@ class RosterStudent {
         id: json['id'] as int? ?? 0,
         className: (json['className'] ?? '').toString(),
         realName: (json['realName'] ?? '').toString(),
+        phone: json['phone']?.toString(),
         status: json['status'] as int? ?? 1,
         createTime: json['createTime']?.toString(),
       );
@@ -643,10 +648,12 @@ class Report {
       );
 }
 
-/// 报表明细行（§2.6）
+/// 报表明细行（§2.6；v1.3 增加班级/手机号用于身份识别）
 class ReportItem {
   final int userId;
   final String nickName;
+  final String? className;
+  final String? phone;
   final int shouldAttend;
   final int attended;
   final int absent;
@@ -657,6 +664,8 @@ class ReportItem {
   ReportItem({
     required this.userId,
     required this.nickName,
+    this.className,
+    this.phone,
     required this.shouldAttend,
     required this.attended,
     required this.absent,
@@ -668,6 +677,8 @@ class ReportItem {
   factory ReportItem.fromJson(Map<String, dynamic> json) => ReportItem(
         userId: json['userId'] as int? ?? 0,
         nickName: (json['nickName'] ?? '').toString(),
+        className: json['className']?.toString(),
+        phone: json['phone']?.toString(),
         shouldAttend: json['shouldAttend'] as int? ?? 0,
         attended: json['attended'] as int? ?? 0,
         absent: json['absent'] as int? ?? 0,
@@ -808,4 +819,117 @@ class ReportSchedule {
 
   Map<String, dynamic> toJson() =>
       {'cron': cron, 'periodType': periodType, 'enabled': enabled};
+}
+
+/// 社长/指导教师联系方式（§2.1）
+class PresidentContact {
+  final String realName;
+  final String? phone;
+
+  PresidentContact({required this.realName, this.phone});
+
+  factory PresidentContact.fromJson(Map<String, dynamic> json) =>
+      PresidentContact(
+        realName: (json['realName'] ?? json['nickName'] ?? '').toString(),
+        phone: json['phone']?.toString(),
+      );
+}
+
+/// 我管理的社团（§4.1 /api/member/my-managed）：role 2 社长 / 3 指导教师
+class ManagedTeam {
+  final int teamId;
+  final String teamName;
+  final int role;
+
+  ManagedTeam({
+    required this.teamId,
+    required this.teamName,
+    required this.role,
+  });
+
+  factory ManagedTeam.fromJson(Map<String, dynamic> json) => ManagedTeam(
+        teamId: json['teamId'] as int? ?? 0,
+        teamName: (json['teamName'] ?? '').toString(),
+        role: json['role'] as int? ?? 0,
+      );
+}
+
+/// 加入社团申请（§2.2）：status 0 待审 / 1 通过 / 2 驳回
+class JoinApply {
+  final int id;
+  final int teamId;
+  final String teamName;
+  final String className;
+  final String realName;
+  final String phone;
+  final String idCardMask;
+  final int status;
+  final String? applyTime;
+  final String? reviewComment;
+
+  JoinApply({
+    required this.id,
+    required this.teamId,
+    required this.teamName,
+    required this.className,
+    required this.realName,
+    required this.phone,
+    required this.idCardMask,
+    this.status = 0,
+    this.applyTime,
+    this.reviewComment,
+  });
+
+  String get statusLabel =>
+      status == 1 ? '已通过' : status == 2 ? '已驳回' : '待审批';
+
+  factory JoinApply.fromJson(Map<String, dynamic> json) => JoinApply(
+        id: json['id'] as int? ?? 0,
+        teamId: json['teamId'] as int? ?? 0,
+        teamName: (json['teamName'] ?? '').toString(),
+        className: (json['className'] ?? '').toString(),
+        realName: (json['realName'] ?? '').toString(),
+        phone: (json['phone'] ?? '').toString(),
+        idCardMask: (json['idCardMask'] ?? '').toString(),
+        status: json['status'] as int? ?? 0,
+        applyTime: json['applyTime']?.toString(),
+        reviewComment: json['reviewComment']?.toString(),
+      );
+}
+
+/// 退出社团申请（§2.4）：status 0 待审 / 1 通过 / 2 驳回
+class QuitApply {
+  final int id;
+  final int teamId;
+  final String teamName;
+  final int userId;
+  final String realName;
+  final String? reason;
+  final int status;
+  final String? applyTime;
+
+  QuitApply({
+    required this.id,
+    required this.teamId,
+    required this.teamName,
+    this.userId = 0,
+    required this.realName,
+    this.reason,
+    this.status = 0,
+    this.applyTime,
+  });
+
+  String get statusLabel =>
+      status == 1 ? '已通过' : status == 2 ? '已驳回' : '待审批';
+
+  factory QuitApply.fromJson(Map<String, dynamic> json) => QuitApply(
+        id: json['id'] as int? ?? 0,
+        teamId: json['teamId'] as int? ?? 0,
+        teamName: (json['teamName'] ?? '').toString(),
+        userId: json['userId'] as int? ?? 0,
+        realName: (json['realName'] ?? json['nickName'] ?? '').toString(),
+        reason: json['reason']?.toString(),
+        status: json['status'] as int? ?? 0,
+        applyTime: json['applyTime']?.toString(),
+      );
 }

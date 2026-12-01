@@ -13,6 +13,8 @@ import fun.wsss.web.report.entity.AttendanceReport;
 import fun.wsss.web.report.entity.AttendanceReportItem;
 import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
 import fun.wsss.web.report.mapper.AttendanceReportMapper;
+import fun.wsss.web.roster.entity.StudentRoster;
+import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.service.UserService;
 import org.springframework.stereotype.Service;
@@ -42,6 +44,7 @@ public class ReportService {
     private final LeaveRequestMapper leaveRequestMapper;
     private final MemberService memberService;
     private final UserService userService;
+    private final StudentRosterMapper studentRosterMapper;
     private final AttendanceReportMapper reportMapper;
     private final AttendanceReportItemMapper reportItemMapper;
 
@@ -50,6 +53,7 @@ public class ReportService {
                          LeaveRequestMapper leaveRequestMapper,
                          MemberService memberService,
                          UserService userService,
+                         StudentRosterMapper studentRosterMapper,
                          AttendanceReportMapper reportMapper,
                          AttendanceReportItemMapper reportItemMapper) {
         this.sessionMapper = sessionMapper;
@@ -57,6 +61,7 @@ public class ReportService {
         this.leaveRequestMapper = leaveRequestMapper;
         this.memberService = memberService;
         this.userService = userService;
+        this.studentRosterMapper = studentRosterMapper;
         this.reportMapper = reportMapper;
         this.reportItemMapper = reportItemMapper;
     }
@@ -197,6 +202,9 @@ public class ReportService {
             item.setReportId(report.getId());
             item.setUserId(entry.getKey());
             item.setNickName(resolveNickName(entry.getKey(), names));
+            String[] identity = resolveIdentity(entry.getKey());
+            item.setClassName(identity[0]);
+            item.setPhone(identity[1]);
             item.setShouldAttend(counter[0]);
             item.setAttended(counter[1]);
             item.setAbsent(counter[2]);
@@ -237,5 +245,38 @@ public class ReportService {
             User user = userService.getById(id);
             return user == null ? null : user.getNickname();
         });
+    }
+
+    /**
+     * 反查学生身份：[className, phone]。
+     *
+     * <p>学生账号 username 形如 {@code stu_{rosterId}}，据此反查 student_roster 取班级与手机号；
+     * 手机号解析不到时回落 sys_user.phone；班级解析不到返回 null。
+     */
+    private String[] resolveIdentity(Long userId) {
+        User user = userService.getById(userId);
+        if (user == null) {
+            return new String[]{null, null};
+        }
+        String className = null;
+        String phone = user.getPhone();
+        String username = user.getUsername();
+        if (username != null && username.startsWith("stu_")) {
+            try {
+                long rosterId = Long.parseLong(username.substring("stu_".length()));
+                StudentRoster roster = studentRosterMapper.selectById(rosterId);
+                if (roster != null) {
+                    if (roster.getClassName() != null) {
+                        className = roster.getClassName();
+                    }
+                    if (roster.getPhone() != null) {
+                        phone = roster.getPhone();
+                    }
+                }
+            } catch (NumberFormatException ignore) {
+                // 非标准 stu_ 前缀或非法 ID，忽略，回落 user.phone
+            }
+        }
+        return new String[]{className, phone};
     }
 }

@@ -9,6 +9,7 @@ class AuthViewModel extends ChangeNotifier {
   bool _loading = false;
   String? _error;
   List<Team> _myTeams = [];
+  List<ManagedTeam> _managedTeams = [];
 
   bool get isLoggedIn => Session.token != null && Session.token!.isNotEmpty;
   int get userKind => Session.userKind;
@@ -16,9 +17,11 @@ class AuthViewModel extends ChangeNotifier {
   bool get loading => _loading;
   String? get error => _error;
   List<Team> get myTeams => _myTeams;
+  List<ManagedTeam> get managedTeams => _managedTeams;
 
-  /// 是否具备管理端入口：教师(1)、管理员(2)，或学生但管理着社团
-  bool get canManage => userKind != 0 || _myTeams.isNotEmpty;
+  /// 是否具备管理端入口：教师(1)、管理员(2)，或学生担任某社团的社长(2)/指导教师(3)。
+  /// v1.3 修复：普通社团成员不再进管理端（原 `_myTeams.isNotEmpty` 会把所有入团学生都判为可管理）。
+  bool get canManage => userKind != 0 || _managedTeams.isNotEmpty;
 
   /// 登录后首页路由
   String get homePath {
@@ -27,13 +30,18 @@ class AuthViewModel extends ChangeNotifier {
     return canManage ? '/manager' : '/student';
   }
 
-  /// 启动时恢复会话并拉取我的社团（决定角色路由）
+  /// 启动时恢复会话并拉取「我加入的社团」与「我管理的社团」（决定角色路由）
   Future<void> restore() async {
     if (!isLoggedIn) return;
     try {
       _myTeams = await Repos.club.myTeams();
     } catch (_) {
       _myTeams = [];
+    }
+    try {
+      _managedTeams = await Repos.club.myManaged();
+    } catch (_) {
+      _managedTeams = [];
     }
     notifyListeners();
   }
@@ -71,6 +79,7 @@ class AuthViewModel extends ChangeNotifier {
   Future<void> logout() async {
     await Session.clear();
     _myTeams = [];
+    _managedTeams = [];
     notifyListeners();
   }
 }

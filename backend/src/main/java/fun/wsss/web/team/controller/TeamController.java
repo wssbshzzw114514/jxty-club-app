@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.club.entity.ClubMemberVo;
+import fun.wsss.web.member.mapper.MemberMapper;
 import fun.wsss.web.team.entity.Team;
 import fun.wsss.web.team.entity.TeamMemberVo;
 import fun.wsss.web.team.mapper.TeamMapper;
@@ -14,7 +16,10 @@ import fun.wsss.web.team.service.TeamService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 社团控制器
@@ -28,10 +33,13 @@ public class TeamController {
 
     private final TeamService teamService;
     private final TeamMapper teamMapper;
+    private final MemberMapper memberMapper;
 
-    public TeamController(TeamService teamService, TeamMapper teamMapper) {
+    public TeamController(TeamService teamService, TeamMapper teamMapper,
+                          MemberMapper memberMapper) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
+        this.memberMapper = memberMapper;
     }
 
     /**
@@ -102,6 +110,27 @@ public class TeamController {
     public ResultVo members(@PathVariable("id") Long id) {
         List<TeamMemberVo> list = teamMapper.selectMembers(id);
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 联系社长（v1.3）：返回社长姓名 + 手机号（可能多位社长）
+     *
+     * @param id 社团ID
+     * @return [{realName, phone}]
+     */
+    @GetMapping("/{id}/president")
+    public ResultVo president(@PathVariable("id") Long id) {
+        List<ClubMemberVo> members = memberMapper.selectClubMembers(id);
+        List<Map<String, Object>> presidents = members.stream()
+                .filter(m -> m.getRole() != null && m.getRole() == 2)
+                .map(m -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("realName", m.getUserName());
+                    item.put("phone", m.getPhone());
+                    return item;
+                })
+                .collect(Collectors.toList());
+        return ResultUtils.success("查询成功", presidents);
     }
 
     /**

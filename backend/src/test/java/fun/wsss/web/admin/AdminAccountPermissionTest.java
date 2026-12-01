@@ -148,14 +148,15 @@ class AdminAccountPermissionTest extends AbstractIntegrationTest {
         String token = tokenOf(newSuper("op_catalog"));
 
         // 防漂移：key 顺序 / 分组 / 敏感标记必须与 APP 端 kPermissionCatalog 完全一致
+        // v1.3 起由 8 项扩为 9 项（新增 news 公告发布）
         String[] keys = {"roster", "roster.import", "teacher", "team",
-                "attendance", "report", "report.export", "config"};
+                "attendance", "report", "report.export", "config", "news"};
         String[] groups = {"学生管理", "学生管理", "教师管理", "社团管理",
-                "考勤管理", "数据报表", "数据报表", "系统设置"};
+                "考勤管理", "数据报表", "数据报表", "系统设置", "系统设置"};
 
         var result = mockMvc.perform(get(ADMIN_ACCOUNT + "/permissions").header("token", token))
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.length()").value(8))
+                .andExpect(jsonPath("$.data.length()").value(9))
                 .andReturn();
         JsonNode items = objectMapper.readTree(
                 result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("data");
@@ -173,6 +174,8 @@ class AdminAccountPermissionTest extends AbstractIntegrationTest {
                 fun.wsss.web.permission.PermissionCatalog.parentOf("roster.import"));
         org.junit.jupiter.api.Assertions.assertEquals("report",
                 fun.wsss.web.permission.PermissionCatalog.parentOf("report.export"));
+        org.junit.jupiter.api.Assertions.assertEquals(null,
+                fun.wsss.web.permission.PermissionCatalog.parentOf("news"));
         org.junit.jupiter.api.Assertions.assertEquals(6,
                 java.util.Arrays.stream(groups).distinct().count());
     }

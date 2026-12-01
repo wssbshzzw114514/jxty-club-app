@@ -104,7 +104,7 @@ public class AttendanceController {
         if (teamId == null || minutes == null || minutes <= 0) {
             return ResultUtils.error("社团与有效时长不能为空");
         }
-        if (!permissionService.isClubManager(userId, teamId)) {
+        if (!permissionService.isAttendanceManager(userId, teamId)) {
             return forbidden();
         }
 
@@ -151,7 +151,7 @@ public class AttendanceController {
         if (session == null) {
             return ResultUtils.error("场次不存在");
         }
-        if (userId == null || !permissionService.isClubManager(userId, session.getTeamId())) {
+        if (userId == null || !permissionService.isAttendanceManager(userId, session.getTeamId())) {
             return userId == null
                     ? ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED)
                     : forbidden();
@@ -213,7 +213,7 @@ public class AttendanceController {
         if (session == null) {
             return ResultUtils.error("场次不存在");
         }
-        if (userId == null || !permissionService.isClubManager(userId, session.getTeamId())) {
+        if (userId == null || !permissionService.isAttendanceManager(userId, session.getTeamId())) {
             return userId == null
                     ? ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED)
                     : forbidden();
@@ -327,7 +327,7 @@ public class AttendanceController {
         if (session == null) {
             return ResultUtils.error("场次不存在");
         }
-        if (userId == null || !permissionService.isClubManager(userId, session.getTeamId())) {
+        if (userId == null || !permissionService.isAttendanceManager(userId, session.getTeamId())) {
             return userId == null
                     ? ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED)
                     : forbidden();
@@ -336,8 +336,8 @@ public class AttendanceController {
         if (status == null) {
             status = 1;
         }
-        if (status != 1 && status != 2) {
-            return ResultUtils.error("状态只能是 1（出勤）或 2（迟到）");
+        if (status != 1 && status != 2 && status != 3) {
+            return ResultUtils.error("状态只能是 1（出勤）/ 2（迟到）/ 3（请假）");
         }
         record.setStatus(status);
         record.setMethod("manual");

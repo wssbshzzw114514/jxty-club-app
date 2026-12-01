@@ -618,6 +618,7 @@ class _ProfileTabState extends State<ProfileTab> {
           subtitle: Text(vm.myTeams.map((t) => t.teamName).join('、').isEmpty
               ? '暂未加入社团'
               : vm.myTeams.map((t) => t.teamName).join('、')),
+          onTap: () => context.push('/me/clubs'),
         ),
         ListTile(
           leading: const Icon(Icons.fact_check_outlined),
@@ -629,10 +630,11 @@ class _ProfileTabState extends State<ProfileTab> {
           title: const Text('我的考勤记录'),
           onTap: () => context.push('/me/attendance'),
         ),
+        // v1.3：移除内置请假申请，改为引导截图联系社团负责人
         ListTile(
           leading: const Icon(Icons.event_busy_outlined),
-          title: const Text('请假申请'),
-          onTap: () => context.push('/me/leave'),
+          title: const Text('请假说明'),
+          subtitle: const Text('请假请凭云知校截图联系社团负责人，由负责人手动登记'),
         ),
         ListTile(
           leading: const Icon(Icons.lock_outline),

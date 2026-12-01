@@ -31,11 +31,11 @@ class RosterImportTest extends AbstractIntegrationTest {
 
     @Test
     void importCsvReplaceReturnsErrorDetails() throws Exception {
-        String csv = "班级,姓名,身份证号\n"
-                + "计算机2401,张三,360101200001010011\n"
-                + "计算机2401,李四,360101200001010022\n"
-                + "计算机2402,王五,bad-id-card\n"
-                + ",赵六,360101200001010033\n";
+        String csv = "班级,姓名,身份证号,手机号\n"
+                + "计算机2401,张三,360101200001010011,13800000001\n"
+                + "计算机2401,李四,360101200001010022,13800000002\n"
+                + "计算机2402,王五,bad-id-card,13800000003\n"
+                + ",赵六,360101200001010033,13800000004\n";
         mockMvc.perform(multipart("/api/roster/import")
                         .file(csv("roster.csv", csv))
                         .param("mode", "replace")
@@ -51,7 +51,7 @@ class RosterImportTest extends AbstractIntegrationTest {
 
     @Test
     void importCsvAppendSkipsDuplicates() throws Exception {
-        String csv = "计算机2401,张三,360101200001010011\n";
+        String csv = "计算机2401,张三,360101200001010011,13800000001\n";
         mockMvc.perform(multipart("/api/roster/import")
                         .file(csv("roster.csv", csv))
                         .param("mode", "append")
@@ -71,7 +71,7 @@ class RosterImportTest extends AbstractIntegrationTest {
 
     @Test
     void replaceModeRebuildsSemester() throws Exception {
-        String csv = "计算机2401,张三,360101200001010011\n";
+        String csv = "计算机2401,张三,360101200001010011,13800000001\n";
         mockMvc.perform(multipart("/api/roster/import")
                         .file(csv("roster.csv", csv))
                         .param("mode", "replace")
@@ -95,6 +95,7 @@ class RosterImportTest extends AbstractIntegrationTest {
         roster.setClassName("机电2401");
         roster.setRealName("小明");
         roster.setIdCardHash(RosterUtils.hashIdCard("360101200001010044"));
+        roster.setPhone("13800000099");
         roster.setStatus(1);
         roster.setCreateTime(new Date());
         studentRosterMapper.insert(roster);
@@ -115,7 +116,7 @@ class RosterImportTest extends AbstractIntegrationTest {
     @Test
     void importRequiresAdmin() throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "roster.csv",
-                "text/csv", "计算机2401,张三,360101200001010011".getBytes());
+                "text/csv", "计算机2401,张三,360101200001010011,13800000005".getBytes());
         mockMvc.perform(multipart("/api/roster/import")
                         .file(file)
                         .param("semester", SEMESTER)

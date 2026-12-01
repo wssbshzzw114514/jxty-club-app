@@ -31,6 +31,7 @@ public final class PermissionCatalog {
     public static final String REPORT = "report";
     public static final String REPORT_EXPORT = "report.export";
     public static final String CONFIG = "config";
+    public static final String NEWS = "news";
 
     /**
      * 权限项
@@ -52,7 +53,8 @@ public final class PermissionCatalog {
             new Item(ATTENDANCE, "考勤", "考勤管理", false),
             new Item(REPORT, "报表", "数据报表", false),
             new Item(REPORT_EXPORT, "报表导出", "数据报表", true),
-            new Item(CONFIG, "软件配置", "系统设置", false)
+            new Item(CONFIG, "软件配置", "系统设置", false),
+            new Item(NEWS, "公告发布", "系统设置", false)
     );
 
     private static final Set<String> KEYS = ALL.stream()

@@ -161,7 +161,7 @@ public class RosterController {
     /**
      * 单个补录学生（管理员）
      *
-     * @param body  {className, realName, idCard, semester?}
+     * @param body  {className, realName, idCard, phone, semester?}
      * @param isAdmin 是否管理员（来自 token）
      * @return 结果
      */
@@ -175,12 +175,19 @@ public class RosterController {
         String className = body.get("className");
         String realName = body.get("realName");
         String idCard = body.get("idCard");
+        String phone = body.get("phone");
         String semester = body.get("semester");
         if (StringUtils.isEmpty(className) || StringUtils.isEmpty(realName) || StringUtils.isEmpty(idCard)) {
             return ResultUtils.error("班级、姓名、身份证号不能为空");
         }
         if (!idCard.matches("^\\d{17}[\\dXx]$")) {
             return ResultUtils.error("身份证号格式不正确");
+        }
+        if (StringUtils.isEmpty(phone)) {
+            return ResultUtils.error("手机号不能为空");
+        }
+        if (!phone.matches("^1\\d{10}$")) {
+            return ResultUtils.error("手机号格式不正确");
         }
         String semesterFinal = StringUtils.isEmpty(semester)
                 ? RosterUtils.currentSemester() : semester.trim();
@@ -193,12 +200,20 @@ public class RosterController {
         if (studentRosterMapper.selectCount(check) > 0) {
             return ResultUtils.error("该学期下已存在相同班级姓名的学生");
         }
+        QueryWrapper<StudentRoster> phoneCheck = new QueryWrapper<>();
+        phoneCheck.lambda()
+                .eq(StudentRoster::getSemester, semesterFinal)
+                .eq(StudentRoster::getPhone, phone.trim());
+        if (studentRosterMapper.selectCount(phoneCheck) > 0) {
+            return ResultUtils.error("手机号已存在");
+        }
 
         StudentRoster roster = new StudentRoster();
         roster.setSemester(semesterFinal);
         roster.setClassName(className.trim());
         roster.setRealName(realName.trim());
         roster.setIdCardHash(RosterUtils.hashIdCard(idCard.trim()));
+        roster.setPhone(phone.trim());
         roster.setStatus(1);
         roster.setCreateTime(new Date());
         return studentRosterMapper.insert(roster) > 0
@@ -252,14 +267,17 @@ public class RosterController {
             header.createCell(0).setCellValue("班级");
             header.createCell(1).setCellValue("姓名");
             header.createCell(2).setCellValue("身份证号");
+            header.createCell(3).setCellValue("手机号");
             // 示例行：占位身份证号不通过校验，防止被原样导入真实库
             Row example = sheet.createRow(1);
             example.createCell(0).setCellValue("计算机2401");
             example.createCell(1).setCellValue("张三");
             example.createCell(2).setCellValue("3603xxxxxxxxxxxxxx");
+            example.createCell(3).setCellValue("13800000000");
             sheet.setColumnWidth(0, 6000);
             sheet.setColumnWidth(1, 4000);
             sheet.setColumnWidth(2, 9000);
+            sheet.setColumnWidth(3, 6000);
             workbook.write(out);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,

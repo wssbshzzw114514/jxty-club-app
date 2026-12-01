@@ -25,8 +25,9 @@ import java.util.regex.Pattern;
 /**
  * 花名册导入服务
  *
- * <p>支持 .xlsx（poi-ooxml）与 .csv 两种模板（列：班级/姓名/身份证号）。
- * 逐行校验并返回错误明细；身份证号只存 SHA-256 哈希，日志严禁打印原始身份证号。
+ * <p>支持 .xlsx（poi-ooxml）与 .csv 两种模板（列：班级/姓名/身份证号/手机号）。
+ * 逐行校验并返回错误明细；身份证号只存 SHA-256 哈希，日志严禁打印原始身份证号；
+ * 手机号必填且同学期唯一，用于身份识别与联系。
  *
  * @author backend-dev（jxty-club-app 阶段2）
  */
@@ -35,6 +36,9 @@ public class RosterImportService {
 
     /** 身份证号基本格式：18 位，末位可为 X */
     private static final Pattern ID_CARD_PATTERN = Pattern.compile("^\\d{17}[\\dXx]$");
+
+    /** 手机号基本格式：11 位，1 开头 */
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final StudentRosterMapper studentRosterMapper;
 
@@ -103,14 +107,36 @@ public class RosterImportService {
         }
 
         for (String[] row : rows) {
-            int rowNo = Integer.parseInt(row[3]);
+            int rowNo = Integer.parseInt(row[4]);
             String className = row[0] == null ? "" : row[0].trim();
             String realName = row[1] == null ? "" : row[1].trim();
             String idCard = row[2] == null ? "" : row[2].trim();
+            String phone = row[3] == null ? "" : row[3].trim();
 
-            String error = validate(className, realName, idCard);
+            String error = validate(className, realName, idCard, phone);
             if (error != null) {
                 addError(result, rowNo, error);
+                continue;
+            }
+
+            // 同学期同班级同姓名唯一（与 DB 唯一约束一致的预检，报错信息更友好）
+            QueryWrapper<StudentRoster> nameCheck = new QueryWrapper<>();
+            nameCheck.lambda()
+                    .eq(StudentRoster::getSemester, semesterFinal)
+                    .eq(StudentRoster::getClassName, className)
+                    .eq(StudentRoster::getRealName, realName);
+            if (studentRosterMapper.selectCount(nameCheck) > 0) {
+                addError(result, rowNo, "该学期下已存在相同班级姓名的学生");
+                continue;
+            }
+
+            // 手机号同学期唯一（身份识别关键字段）
+            QueryWrapper<StudentRoster> phoneCheck = new QueryWrapper<>();
+            phoneCheck.lambda()
+                    .eq(StudentRoster::getSemester, semesterFinal)
+                    .eq(StudentRoster::getPhone, phone);
+            if (studentRosterMapper.selectCount(phoneCheck) > 0) {
+                addError(result, rowNo, "手机号已存在");
                 continue;
             }
 
@@ -119,6 +145,7 @@ public class RosterImportService {
             roster.setClassName(className);
             roster.setRealName(realName);
             roster.setIdCardHash(RosterUtils.hashIdCard(idCard));
+            roster.setPhone(phone);
             roster.setStatus(1);
             roster.setCreateTime(new Date());
             try {
@@ -132,7 +159,7 @@ public class RosterImportService {
         return result;
     }
 
-    private String validate(String className, String realName, String idCard) {
+    private String validate(String className, String realName, String idCard, String phone) {
         if (className.isEmpty()) {
             return "班级不能为空";
         }
@@ -141,6 +168,12 @@ public class RosterImportService {
         }
         if (!ID_CARD_PATTERN.matcher(idCard).matches()) {
             return "身份证号格式不正确";
+        }
+        if (phone.isEmpty()) {
+            return "手机号不能为空";
+        }
+        if (!PHONE_PATTERN.matcher(phone).matches()) {
+            return "手机号格式不正确";
         }
         return null;
     }
@@ -194,10 +227,11 @@ public class RosterImportService {
             String className = cells.length > 0 ? cells[0].trim().replace("\"", "") : "";
             String realName = cells.length > 1 ? cells[1].trim().replace("\"", "") : "";
             String idCard = cells.length > 2 ? cells[2].trim().replace("\"", "") : "";
+            String phone = cells.length > 3 ? cells[3].trim().replace("\"", "") : "";
             if (isHeader(className, realName)) {
                 continue;
             }
-            rows.add(new String[]{className, realName, idCard, String.valueOf(rowNo)});
+            rows.add(new String[]{className, realName, idCard, phone, String.valueOf(rowNo)});
         }
         return rows;
     }
@@ -218,13 +252,14 @@ public class RosterImportService {
                 String className = readCell(row.getCell(0));
                 String realName = readCell(row.getCell(1));
                 String idCard = readCell(row.getCell(2));
+                String phone = readCell(row.getCell(3));
                 if (className.isEmpty() && realName.isEmpty() && idCard.isEmpty()) {
                     continue;
                 }
                 if (rowNo == 1 && isHeader(className, realName)) {
                     continue;
                 }
-                rows.add(new String[]{className, realName, idCard, String.valueOf(rowNo)});
+                rows.add(new String[]{className, realName, idCard, phone, String.valueOf(rowNo)});
             }
         } catch (IllegalArgumentException e) {
             throw e;

@@ -189,7 +189,7 @@ public class ReportController {
             return ResultUtils.error("报表不存在");
         }
         boolean admin = isAdmin(isAdmin);
-        if (!admin && !permissionService.isClubManager(userId, report.getTeamId())) {
+        if (!admin && !permissionService.isAttendanceManager(userId, report.getTeamId())) {
             return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
         }
         QueryWrapper<AttendanceReportItem> query = new QueryWrapper<>();
@@ -198,6 +198,79 @@ public class ReportController {
         data.put("report", report);
         data.put("items", reportItemMapper.selectList(query));
         return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 导出考勤报表（仅平台管理员）
+     *
+     * <p>CSV 格式（UTF-8 带 BOM，Excel 可直接打开），列：
+     * 班级,姓名,手机号,应到,实到,缺勤,迟到,请假,出勤率。
+     *
+     * @param id      快照ID
+     * @param isAdmin 是否管理员（来自 token）
+     * @return CSV 文件
+     */
+    @GetMapping("/{id}/export")
+    public org.springframework.http.ResponseEntity<byte[]> export(
+            @PathVariable("id") Long id,
+            @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (!isAdmin(isAdmin)) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                    .body("没有权限执行该操作".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        AttendanceReport report = reportMapper.selectById(id);
+        if (report == null) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
+                    .body("报表不存在".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        QueryWrapper<AttendanceReportItem> query = new QueryWrapper<>();
+        query.lambda().eq(AttendanceReportItem::getReportId, id).orderByAsc(AttendanceReportItem::getId);
+        List<AttendanceReportItem> items = reportItemMapper.selectList(query);
+
+        StringBuilder csv = new StringBuilder();
+        csv.append("\uFEFF"); // UTF-8 BOM，Excel 识别中文
+        csv.append("班级,姓名,手机号,应到,实到,缺勤,迟到,请假,出勤率\r\n");
+        for (AttendanceReportItem item : items) {
+            csv.append(csvCell(item.getClassName())).append(',')
+                    .append(csvCell(item.getNickName())).append(',')
+                    .append(csvCell(item.getPhone())).append(',')
+                    .append(item.getShouldAttend() == null ? 0 : item.getShouldAttend()).append(',')
+                    .append(item.getAttended() == null ? 0 : item.getAttended()).append(',')
+                    .append(item.getAbsent() == null ? 0 : item.getAbsent()).append(',')
+                    .append(item.getLate() == null ? 0 : item.getLate()).append(',')
+                    .append(item.getLeave() == null ? 0 : item.getLeave()).append(',')
+                    .append(item.getRate() == null ? "0.0%" : formatRate(item.getRate()))
+                    .append("\r\n");
+        }
+
+        byte[] bytes = csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=attendance-report-" + id + ".csv")
+                .contentType(new org.springframework.http.MediaType("text", "csv",
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .body(bytes);
+    }
+
+    /**
+     * CSV 单元格转义：包裹引号并转义内部引号
+     */
+    private String csvCell(String value) {
+        if (value == null) {
+            return "";
+        }
+        String v = value;
+        if (v.contains(",") || v.contains("\"") || v.contains("\n")) {
+            v = "\"" + v.replace("\"", "\"\"") + "\"";
+        }
+        return v;
+    }
+
+    /**
+     * 出勤率格式化：保留 1 位小数 + %
+     */
+    private String formatRate(Double rate) {
+        return String.format(java.util.Locale.ROOT, "%.1f%%", rate);
     }
 
     /**

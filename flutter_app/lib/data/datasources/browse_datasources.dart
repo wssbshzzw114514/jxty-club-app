@@ -174,6 +174,10 @@ abstract class ClubDataSource {
   Future<PageData<Member>> memberPage(int teamId, {int currentPage = 1});
   Future<void> publishActivity(
       int teamId, String title, String content, String? location, String? startTime);
+  /// v1.3 联系社长（§2.1）：返回社长姓名+手机号
+  Future<List<PresidentContact>> president(int teamId);
+  /// v1.3 我管理的社团（§4.1）：role∈{2,3} 且 status=1
+  Future<List<ManagedTeam>> myManaged();
 }
 
 class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
@@ -251,6 +255,19 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
         if (location != null) 'location': location,
         if (startTime != null) 'startTime': startTime,
       });
+
+  @override
+  Future<List<PresidentContact>> president(int teamId) async =>
+      (await api.get('/api/team/$teamId/president') as List)
+          .map((e) =>
+              PresidentContact.fromJson((e as Map).cast<String, dynamic>()))
+          .toList();
+
+  @override
+  Future<List<ManagedTeam>> myManaged() async =>
+      (await api.get('/api/member/my-managed') as List)
+          .map((e) => ManagedTeam.fromJson((e as Map).cast<String, dynamic>()))
+          .toList();
 }
 
 class ClubMockDataSource implements ClubDataSource {
@@ -315,7 +332,7 @@ class ClubMockDataSource implements ClubDataSource {
       'teamId': teamId,
       'userId': uid,
       'nickName': Session.nickname,
-      'role': 2,
+      'role': 0,
       'status': 1,
       'joinTime': _nowText(),
     });
@@ -345,7 +362,7 @@ class ClubMockDataSource implements ClubDataSource {
   }
 
   @override
-  Future<void> addMember(int teamId, int userId, {int role = 2}) async {
+  Future<void> addMember(int teamId, int userId, {int role = 0}) async {
     if (userId <= 0) throw ApiException(400, '请输入有效用户 ID');
     final exists = _store.members.any(
         (m) => m['teamId'] == teamId && m['userId'] == userId && m['status'] == 1);
@@ -388,6 +405,45 @@ class ClubMockDataSource implements ClubDataSource {
       'createTime': _nowText(),
     });
     await _store.persist();
+  }
+
+  @override
+  Future<List<PresidentContact>> president(int teamId) async {
+    final rows = _store.members
+        .where((m) =>
+            m['teamId'] == teamId && m['role'] == 2 && m['status'] == 1)
+        .toList();
+    return rows.map((m) {
+      final uid = m['userId'] as int? ?? 0;
+      final stu = _store.roster.cast<Map<String, dynamic>?>().firstWhere(
+            (r) => r != null && r['userId'] == uid,
+            orElse: () => null,
+          );
+      return PresidentContact(
+        realName: (m['nickName'] ?? '').toString(),
+        phone: stu?['phone']?.toString(),
+      );
+    }).toList();
+  }
+
+  @override
+  Future<List<ManagedTeam>> myManaged() async {
+    final uid = _currentUserId();
+    final rows = _store.members
+        .where((m) =>
+            m['userId'] == uid &&
+            m['status'] == 1 &&
+            [2, 3].contains(m['role']))
+        .toList();
+    return rows.map((m) {
+      final team = _store.teams.firstWhere((t) => t['id'] == m['teamId'],
+          orElse: () => <String, dynamic>{'teamName': ''});
+      return ManagedTeam(
+        teamId: m['teamId'] as int? ?? 0,
+        teamName: (team['teamName'] ?? '').toString(),
+        role: m['role'] as int? ?? 0,
+      );
+    }).toList();
   }
 }
 

@@ -22,6 +22,7 @@ const List<PermissionItem> kPermissionCatalog = [
   PermissionItem(
       key: 'report.export', name: '报表导出', group: '数据报表', sensitive: true),
   PermissionItem(key: 'config', name: '软件配置', group: '系统设置'),
+  PermissionItem(key: 'news', name: '公告发布', group: '系统设置'),
 ];
 
 /// 管理员账号管理（`/api/admin-account`）

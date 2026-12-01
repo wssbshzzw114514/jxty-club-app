@@ -262,6 +262,7 @@ void main() {
       'report',
       'report.export',
       'config',
+      'news',
     ]);
     // 6 组，顺序即首次出现顺序
     final groups = <String>[];

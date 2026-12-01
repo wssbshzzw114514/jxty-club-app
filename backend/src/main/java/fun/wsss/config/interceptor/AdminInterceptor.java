@@ -83,7 +83,6 @@ public class AdminInterceptor implements HandlerInterceptor {
             "/api/user",
             "/api/team",
             "/api/category",
-            "/api/news",
             "/api/upload",
             "/api/stats"
     );
@@ -222,6 +221,10 @@ public class AdminInterceptor implements HandlerInterceptor {
         }
         if (uri.startsWith("/api/config")) {
             keys.add(PermissionCatalog.CONFIG);
+            return keys;
+        }
+        if (uri.startsWith("/api/news")) {
+            keys.add(PermissionCatalog.NEWS);
             return keys;
         }
         if (uri.startsWith("/api/report")) {

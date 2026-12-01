@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.club.entity.ClubTeamVo;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.entity.MemberParm;
 import fun.wsss.web.member.entity.MemberVo;
@@ -195,5 +196,25 @@ public class MemberController {
         Page<MemberVo> page = new Page<>(parm.getCurrentPage(), parm.getPageSize());
         IPage<MemberVo> list = memberMapper.selectMemberPage(page, parm.getTeamId(), userId, parm.getUserName());
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 我管理的社团（v1.3）：role ∈ {2-社长, 3-指导教师} 且 status=1
+     *
+     * <p>APP 用它判定学生是否具备管理端入口（isAttendanceManager 同口径）。
+     *
+     * @param userId 当前用户
+     * @return [{teamId, teamName, role}]
+     */
+    @GetMapping("/my-managed")
+    public ResultVo myManaged(@RequestAttribute(value = "userId", required = false) Long userId) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        List<ClubTeamVo> managed = memberMapper.selectManagedTeams(userId);
+        List<ClubTeamVo> filtered = managed.stream()
+                .filter(t -> t.getRole() != null && (t.getRole() == 2 || t.getRole() == 3))
+                .collect(java.util.stream.Collectors.toList());
+        return ResultUtils.success("查询成功", filtered);
     }
 }

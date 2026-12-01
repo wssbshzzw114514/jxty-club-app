@@ -1,5 +1,6 @@
 // 学生端子页面：社团详情 / 活动详情 / 我的报名 / 我的考勤 / 请假申请 / 扫码签到
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -76,16 +77,15 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
                             const SizedBox(height: 12),
                             Text(_team!.intro ?? '暂无简介'),
                             const SizedBox(height: 24),
+                            // v1.3：联系社长按钮
+                            OutlinedButton.icon(
+                              onPressed: _contactPresident,
+                              icon: const Icon(Icons.perm_phone_msg_outlined),
+                              label: const Text('联系社长'),
+                            ),
+                            const SizedBox(height: 12),
                             FilledButton(
-                              onPressed: () async {
-                                final vm = context.read<ClubBrowseViewModel>();
-                                final err = await vm.join(_team!.id);
-                                if (context.mounted) {
-                                  showTip(context,
-                                      err ?? '加入申请已提交，请等待审核',
-                                      error: err != null);
-                                }
-                              },
+                              onPressed: () => _showJoinDialog(),
                               child: const Text('申请加入'),
                             ),
                           ],
@@ -93,6 +93,110 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
                       ),
                     ]),
     );
+  }
+
+  /// 联系社长：展示姓名+手机号，可一键拨号
+  Future<void> _contactPresident() async {
+    try {
+      final contacts = await Repos.club.president(widget.clubId);
+      if (!mounted) return;
+      if (contacts.isEmpty) {
+        showTip(context, '该社团暂无社长', error: true);
+        return;
+      }
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('联系社长'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: contacts.map((c) {
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.person_outline),
+                title: Text(c.realName),
+                subtitle: Text(c.phone?.isNotEmpty == true ? c.phone! : '未填写手机号'),
+                trailing: c.phone?.isNotEmpty == true
+                    ? IconButton(
+                        icon: const Icon(Icons.copy_outlined),
+                        tooltip: '复制手机号',
+                        onPressed: () => _copyPhone(c.phone!),
+                      )
+                    : null,
+              );
+            }).toList(),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) showTip(context, e.toString(), error: true);
+    }
+  }
+
+  Future<void> _copyPhone(String phone) async {
+    await Clipboard.setData(ClipboardData(text: phone));
+    if (mounted) showTip(context, '手机号已复制');
+  }
+
+  /// 申请加入：提交班级/姓名/联系方式/身份证号，等待社长审核
+  Future<void> _showJoinDialog() async {
+    final classNameCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final idCardCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('申请加入社团'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                  controller: classNameCtrl,
+                  decoration: const InputDecoration(labelText: '班级')),
+              TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: '姓名')),
+              TextField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(labelText: '联系方式（手机号）')),
+              TextField(
+                  controller: idCardCtrl,
+                  decoration: const InputDecoration(labelText: '身份证号')),
+              const SizedBox(height: 8),
+              Text('提交后请等待社长审核联系',
+                  style: Theme.of(ctx).textTheme.bodySmall),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true), child: const Text('提交')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      try {
+        await Repos.joinApply.submit(
+          widget.clubId,
+          classNameCtrl.text,
+          nameCtrl.text,
+          phoneCtrl.text,
+          idCardCtrl.text,
+        );
+        if (mounted) showTip(context, '申请已提交，等待社长审核');
+      } catch (e) {
+        if (mounted) showTip(context, e.toString(), error: true);
+      }
+    }
   }
 }
 
@@ -504,6 +608,88 @@ class _ScanCheckinPageState extends State<ScanCheckinPage> {
           ]),
         ),
       ]),
+    );
+  }
+}
+
+/// 我的社团列表：展示我加入的社团，支持申请退出（v1.3）
+class MyClubsPage extends StatefulWidget {
+  const MyClubsPage({super.key});
+
+  @override
+  State<MyClubsPage> createState() => _MyClubsPageState();
+}
+
+class _MyClubsPageState extends State<MyClubsPage> {
+  List<Team> _teams = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _teams = await Repos.club.myTeams();
+    } catch (_) {
+      _teams = [];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _quit(Team team) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('申请退出社团'),
+        content: Text('确定申请退出「${team.teamName}」吗？提交后等待社长审核。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认申请')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      try {
+        await Repos.quitApply.submit(team.id);
+        if (mounted) showTip(context, '退出申请已提交，等待审核');
+      } catch (e) {
+        if (mounted) showTip(context, e.toString(), error: true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的社团')),
+      body: _loading
+          ? const LoadingView()
+          : _teams.isEmpty
+              ? const ErrorView(message: '暂未加入社团', icon: Icons.groups_outlined)
+              : ListView.separated(
+                  itemCount: _teams.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, i) {
+                    final team = _teams[i];
+                    return ListTile(
+                      leading: const Icon(Icons.groups_outlined),
+                      title: Text(team.teamName),
+                      subtitle: Text(team.categoryName ?? '未分类'),
+                      trailing: TextButton(
+                        onPressed: () => _quit(team),
+                        child: const Text('申请退出'),
+                      ),
+                    );
+                  },
+                ),
     );
   }
 }

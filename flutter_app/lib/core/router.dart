@@ -6,6 +6,7 @@ import '../viewmodels/auth_view_model.dart';
 import '../views/admin/admin_accounts_page.dart';
 import '../views/admin/admin_pages.dart';
 import '../views/login/login_page.dart';
+import '../views/manager/manager_approvals.dart';
 import '../views/manager/manager_attendance.dart';
 import '../views/manager/manager_pages.dart';
 import '../views/manager/manager_tabs.dart';
@@ -136,8 +137,8 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         GoRoute(path: '/me/signups', builder: (_, __) => const MySignupsPage()),
         GoRoute(
             path: '/me/attendance', builder: (_, __) => const MyAttendancePage()),
-        GoRoute(
-            path: '/me/leave', builder: (_, __) => const LeaveApplyPage()),
+        // v1.3：我的社团（含申请退出）
+        GoRoute(path: '/me/clubs', builder: (_, __) => const MyClubsPage()),
 
         // 管理端子页面
         GoRoute(path: '/manager/members', builder: (_, __) => const MembersPage()),
@@ -160,6 +161,12 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         GoRoute(
             path: '/manager/approvals',
             builder: (_, __) => const LeaveApprovalPage()),
+        GoRoute(
+            path: '/manager/join-approvals',
+            builder: (_, __) => const JoinApprovalPage()),
+        GoRoute(
+            path: '/manager/quit-approvals',
+            builder: (_, __) => const QuitApprovalPage()),
         GoRoute(
             path: '/manager/reports',
             builder: (_, __) => const ManagerReportListPage()),

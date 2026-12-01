@@ -43,6 +43,11 @@ public class StudentRoster {
     private String idCardHash;
 
     /**
+     * 手机号（身份识别与联系，同学期唯一）
+     */
+    private String phone;
+
+    /**
      * 状态: 1-正常 0-停用（停用后无法核验登录）
      */
     private Integer status;

@@ -77,6 +77,9 @@ class LocalStore {
   List<Map<String, dynamic>> get records => _list('records');
   List<Map<String, dynamic>> get leaves => _list('leaves');
   List<Map<String, dynamic>> get reports => _list('reports');
+  /// v1.3 加入/退出社团申请集合（离线审批持久化）
+  List<Map<String, dynamic>> get joinApplies => _list('joinApplies');
+  List<Map<String, dynamic>> get quitApplies => _list('quitApplies');
   Map<String, dynamic> get configs =>
       (_state['configs'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
 
@@ -99,6 +102,7 @@ class LocalStore {
       'roster', 'teams', 'members', 'news', 'signups', 'notifications',
       'sessions', 'records', 'leaves', 'reports', 'categories', 'teachers',
       'teamApplies', 'accounts', 'classes', 'admins',
+      'joinApplies', 'quitApplies',
     ];
     for (final k in listKeys) {
       _state.putIfAbsent(k, () => <dynamic>[]);
@@ -137,11 +141,14 @@ class LocalStore {
       ],
       'roster': <Map<String, dynamic>>[
         {'id': 1, 'className': '计算机2401', 'realName': '张明',
-         'idCard': '360101200901010011', 'userId': 1001, 'status': 1, 'createTime': t},
+         'idCard': '360101200901010011', 'phone': '13800000101', 'userId': 1001,
+         'status': 1, 'createTime': t},
         {'id': 2, 'className': '计算机2401', 'realName': '李欣',
-         'idCard': '360101200901010012', 'userId': 1002, 'status': 1, 'createTime': t},
+         'idCard': '360101200901010012', 'phone': '13800000102', 'userId': 1002,
+         'status': 1, 'createTime': t},
         {'id': 3, 'className': '数控2302', 'realName': '王浩',
-         'idCard': '360101200901010013', 'userId': 1003, 'status': 1, 'createTime': t},
+         'idCard': '360101200901010013', 'phone': '13800000103', 'userId': 1003,
+         'status': 1, 'createTime': t},
       ],
       'classes': <String>['计算机2401', '计算机2402', '数控2302'],
       'categories': <Map<String, dynamic>>[
@@ -164,13 +171,13 @@ class LocalStore {
       'members': <Map<String, dynamic>>[
         {'id': 1, 'teamId': 1, 'userId': 2001, 'nickName': '李老师', 'role': 3,
          'status': 1, 'joinTime': '2025-09-10 10:00:00'},
-        {'id': 2, 'teamId': 1, 'userId': 1001, 'nickName': '张明', 'role': 1,
+        {'id': 2, 'teamId': 1, 'userId': 1001, 'nickName': '张明', 'role': 2,
          'status': 1, 'joinTime': '2025-09-11 12:00:00'},
-        {'id': 3, 'teamId': 1, 'userId': 1002, 'nickName': '李欣', 'role': 2,
+        {'id': 3, 'teamId': 1, 'userId': 1002, 'nickName': '李欣', 'role': 0,
          'status': 1, 'joinTime': '2025-09-15 16:00:00'},
-        {'id': 4, 'teamId': 2, 'userId': 1003, 'nickName': '王浩', 'role': 1,
+        {'id': 4, 'teamId': 2, 'userId': 1003, 'nickName': '王浩', 'role': 2,
          'status': 1, 'joinTime': '2025-09-20 09:00:00'},
-        {'id': 5, 'teamId': 3, 'userId': 1001, 'nickName': '张明', 'role': 2,
+        {'id': 5, 'teamId': 3, 'userId': 1001, 'nickName': '张明', 'role': 0,
          'status': 1, 'joinTime': '2025-10-08 14:00:00'},
       ],
       'news': <Map<String, dynamic>>[
@@ -247,6 +254,24 @@ class LocalStore {
          'endTime': '2026-12-02 20:00:00', 'reason': '家中有事。',
          'status': 0, 'comment': null, 'createTime': '2026-12-01 20:10:00'},
       ],
+      // v1.3 加入/退出申请演示种子（待审数据，供社长端审批演示）
+      'joinApplies': <Map<String, dynamic>>[
+        {'id': 91, 'teamId': 1, 'teamName': '程序设计社团', 'userId': 1003,
+         'className': '数控2302', 'realName': '王浩', 'phone': '13800000103',
+         'idCardHash': 'sha256-demo-1', 'idCardMask': '360***********0013',
+         'status': 0, 'applyTime': '2026-12-01 10:00:00',
+         'reviewComment': null},
+        {'id': 92, 'teamId': 2, 'teamName': '篮球协会', 'userId': 1002,
+         'className': '计算机2401', 'realName': '李欣', 'phone': '13800000102',
+         'idCardHash': 'sha256-demo-2', 'idCardMask': '360***********0012',
+         'status': 0, 'applyTime': '2026-12-01 11:00:00',
+         'reviewComment': null},
+      ],
+      'quitApplies': <Map<String, dynamic>>[
+        {'id': 95, 'teamId': 1, 'teamName': '程序设计社团', 'userId': 1002,
+         'realName': '李欣', 'reason': '课程冲突，时间排不开。', 'status': 0,
+         'applyTime': '2026-12-01 09:30:00'},
+      ],
       'reports': <Map<String, dynamic>>[
         {'id': 501, 'teamId': 1, 'teamName': '程序设计社团',
          'periodStart': '2026-11-01', 'periodEnd': '2026-11-30', 'periodType': 'monthly',
@@ -277,7 +302,7 @@ class LocalStore {
         'accounts': 2, 'roster': 3, 'teams': 3, 'members': 5, 'news': 21,
         'signups': 1, 'notifications': 502, 'teamApplies': 71, 'teachers': 301,
         'sessions': 102, 'records': 906, 'leaves': 82, 'reports': 501,
-        'admins': 9002,
+        'admins': 9002, 'joinApplies': 92, 'quitApplies': 95,
       },
     };
   }

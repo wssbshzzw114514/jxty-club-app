@@ -4,12 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.news.entity.NewParm;
 import fun.wsss.web.news.entity.News;
 import fun.wsss.web.news.mapper.NewsMapper;
 import fun.wsss.web.news.service.NewsService;
+import fun.wsss.web.permission.service.PermissionService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
@@ -19,6 +21,9 @@ import java.util.List;
  * 新闻/活动/公告控制器
  *
  * <p>内容有草稿/发布两种状态：门户只应看到已发布的，后台列表两种都能看到。
+ *
+ * <p>v1.3 权限：平台管理员/超管可发平台公告（拦截器已校验 news 权限）；
+ * 社长/指导教师可发自己管理的社团通知（teamId 必填且须是本社团）。
  *
  * @author Wsssfun
  * @date 2024/11/19 01:42
@@ -32,14 +37,35 @@ public class NewsController {
 
     private final NewsService newsService;
     private final NewsMapper newsMapper;
+    private final PermissionService permissionService;
 
-    public NewsController(NewsService newsService, NewsMapper newsMapper) {
+    public NewsController(NewsService newsService, NewsMapper newsMapper,
+                          PermissionService permissionService) {
         this.newsService = newsService;
         this.newsMapper = newsMapper;
+        this.permissionService = permissionService;
     }
 
     private static boolean isAdmin(Integer isAdmin) {
         return isAdmin != null && isAdmin == 1;
+    }
+
+    /**
+     * 非管理员发布内容的权限校验：必须是本社团管理者（社长/指导教师），且 teamId 必填。
+     *
+     * @return 错误结果；null 表示校验通过
+     */
+    private ResultVo checkPublisher(News news, Long userId, Integer isAdmin) {
+        if (isAdmin(isAdmin)) {
+            return null;
+        }
+        if (userId == null || news.getTeamId() == null) {
+            return ResultUtils.error("仅管理员可发布平台公告", StatusCode.FORBIDDEN);
+        }
+        if (!permissionService.isClubManager(userId, news.getTeamId())) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        return null;
     }
 
     /**
@@ -49,12 +75,21 @@ public class NewsController {
      * @return 结果
      */
     @PostMapping
-    public ResultVo add(@RequestBody News news) {
+    public ResultVo add(@RequestBody News news,
+                        @RequestAttribute(value = "userId", required = false) Long userId,
+                        @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo denied = checkPublisher(news, userId, isAdmin);
+        if (denied != null) {
+            return denied;
+        }
         news.setCreateTime(new Date());
         if (news.getStatus() == null) {
             news.setStatus(STATUS_PUBLISHED);
         }
         news.setViewCount(0);
+        if (news.getCreateId() == null) {
+            news.setCreateId(userId);
+        }
         if (newsService.save(news)) {
             return ResultUtils.success("新增成功");
         }
@@ -68,7 +103,13 @@ public class NewsController {
      * @return 结果
      */
     @PutMapping
-    public ResultVo edit(@RequestBody News news) {
+    public ResultVo edit(@RequestBody News news,
+                         @RequestAttribute(value = "userId", required = false) Long userId,
+                         @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo denied = checkPublisher(news, userId, isAdmin);
+        if (denied != null) {
+            return denied;
+        }
         if (newsService.updateById(news)) {
             return ResultUtils.success("编辑成功");
         }
@@ -82,7 +123,17 @@ public class NewsController {
      * @return 结果
      */
     @DeleteMapping("/{id}")
-    public ResultVo delete(@PathVariable("id") Long id) {
+    public ResultVo delete(@PathVariable("id") Long id,
+                           @RequestAttribute(value = "userId", required = false) Long userId,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        News news = newsService.getById(id);
+        if (news == null) {
+            return ResultUtils.error("内容不存在");
+        }
+        ResultVo denied = checkPublisher(news, userId, isAdmin);
+        if (denied != null) {
+            return denied;
+        }
         if (newsService.removeById(id)) {
             return ResultUtils.success("删除成功");
         }
