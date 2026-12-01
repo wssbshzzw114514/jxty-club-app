@@ -280,6 +280,117 @@ class AdminHomeViewModel extends ChangeNotifier {
   }
 }
 
+/// 管理员账号与权限（v1.2，仅超管）
+class AdminAccountViewModel extends ChangeNotifier {
+  List<AdminAccount> accounts = [];
+  List<PermissionItem> catalog = [];
+  bool loading = false;
+  String? error;
+
+  Future<void> load() async {
+    loading = true;
+    notifyListeners();
+    try {
+      catalog = await Repos.adminAccount.permissions();
+      accounts = await Repos.adminAccount.list();
+      error = null;
+    } catch (e) {
+      error = e.toString();
+      accounts = [];
+    }
+    loading = false;
+    notifyListeners();
+  }
+
+  /// 按 group 分组返回权限项（保持清单声明顺序）
+  Map<String, List<PermissionItem>> get grouped {
+    final map = <String, List<PermissionItem>>{};
+    for (final item in catalog) {
+      map.putIfAbsent(item.group, () => []).add(item);
+    }
+    return map;
+  }
+
+  /// 权限 key → 展示名
+  String labelOf(String key) {
+    for (final item in catalog) {
+      if (item.key == key) return item.name;
+    }
+    return key;
+  }
+
+  Future<String?> create({
+    required String username,
+    required String password,
+    required String realName,
+    String? phone,
+    required List<String> permissions,
+  }) async {
+    try {
+      await Repos.adminAccount.create(
+        username: username,
+        password: password,
+        realName: realName,
+        phone: phone,
+        permissions: permissions,
+      );
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> update(
+    int id, {
+    required String realName,
+    String? phone,
+    required List<String> permissions,
+    int? status,
+  }) async {
+    try {
+      await Repos.adminAccount.update(id,
+          realName: realName,
+          phone: phone,
+          permissions: permissions,
+          status: status);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> resetPassword(int id, String password) async {
+    try {
+      await Repos.adminAccount.resetPassword(id, password);
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> setStatus(int id, int status) async {
+    try {
+      await Repos.adminAccount.setStatus(id, status);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> delete(int id) async {
+    try {
+      await Repos.adminAccount.delete(id);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+}
+
 /// 花名册（§2.2）
 class RosterViewModel extends ChangeNotifier {
   static const semesters = ['2025-2026-1', '2025-2026-2'];

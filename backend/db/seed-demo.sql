@@ -52,3 +52,11 @@ WHERE NOT EXISTS (SELECT 1 FROM `sys_config` WHERE `cfg_key` = 'report.periodTyp
 INSERT INTO `sys_config` (`cfg_key`, `cfg_value`, `remark`, `update_time`)
 SELECT 'report.enabled', 'true', '是否启用定时生成', CURRENT_TIMESTAMP
 WHERE NOT EXISTS (SELECT 1 FROM `sys_config` WHERE `cfg_key` = 'report.enabled');
+
+-- v1.2 演示：普通管理员 manager/123456，仅“花名册 + 教师管理”权限（幂等）
+-- 姓名与 APP 离线 LocalStore 种子保持一致（教务管理员），保证在线/离线演示观感相同
+INSERT INTO `sys_user` (`username`, `password`, `nick_name`, `sex`, `phone`, `status`, `is_admin`, `is_super`, `permissions`, `user_kind`, `create_time`)
+SELECT 'manager', '123456', '教务管理员', '0', '', 1, 1, 0, 'roster,teacher', 2, CURRENT_TIMESTAMP
+WHERE NOT EXISTS (SELECT 1 FROM `sys_user` WHERE `username` = 'manager');
+-- 存量演示库兼容：早期插入的 manager 姓名是「社团管理员」，这里幂等纠正（只改演示账号）
+UPDATE `sys_user` SET `nick_name` = '教务管理员' WHERE `username` = 'manager' AND `nick_name` = '社团管理员';

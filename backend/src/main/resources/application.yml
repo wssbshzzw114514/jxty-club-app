@@ -12,7 +12,7 @@ spring:
     init:
       # 每次启动确保表结构与初始管理员存在（全部 IF NOT EXISTS / 不存在才插入，幂等）
       mode: always
-      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql
       # 默认只初始化管理员；需要开箱演示数据时用 DATA_LOCATIONS 追加 seed-demo.sql
       data-locations: ${DATA_LOCATIONS:file:./db/seed-admin.sql}
       continue-on-error: true

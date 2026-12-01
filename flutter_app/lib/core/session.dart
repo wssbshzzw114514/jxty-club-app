@@ -55,6 +55,45 @@ class Session {
     return v is int ? v : 0;
   }
 
+  /// 是否超级管理员（契约 §1.2：sys_user.is_super == 1）
+  static bool get isSuper {
+    final v = profile['isSuper'];
+    return v == 1 || v == true || v == '1';
+  }
+
+  /// 当前管理员的模块权限列表；超管视为全量（`*`）
+  static List<String> get permissions {
+    if (isSuper) return const ['*'];
+    final v = profile['permissions'];
+    if (v is Iterable) {
+      return v
+          .map((e) => e.toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    if (v is String) {
+      return v
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    return const [];
+  }
+
+  /// 是否拥有某个模块/操作权限（契约 §5.3）
+  /// - 超管恒 true；`*` 视为全量
+  /// - 敏感项（含 `.`，如 `roster.import`）需父模块同时授权
+  static bool hasPermission(String key) {
+    if (isSuper) return true;
+    final perms = permissions;
+    if (perms.contains('*')) return true;
+    if (!perms.contains(key)) return false;
+    final dot = key.indexOf('.');
+    if (dot > 0) return perms.contains(key.substring(0, dot));
+    return true;
+  }
+
   static Future<void> save({
     required String token,
     required int userKind,

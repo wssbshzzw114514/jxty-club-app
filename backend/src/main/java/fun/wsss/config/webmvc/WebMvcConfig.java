@@ -73,14 +73,24 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .addPathPatterns("/api/**");
 
         // 管理接口的写操作必须是管理员；成员模块除外（按记录归属判定）
+        // v1.2 起追加花名册/教师/考勤/报表/配置/社团申请/审计与管理员账号，
+        // 这些路径的写权限仍由各自 Controller 判定，拦截器只对「普通管理员」做模块权限校验
         registry.addInterceptor(adminInterceptor)
                 .addPathPatterns(
                         "/api/user/**",
                         "/api/team/**",
+                        "/api/team-apply/**",
                         "/api/category/**",
                         "/api/news/**",
                         "/api/upload/**",
-                        "/api/stats/**"
+                        "/api/stats/**",
+                        "/api/roster/**",
+                        "/api/teacher/**",
+                        "/api/attendance/**",
+                        "/api/report/**",
+                        "/api/config/**",
+                        "/api/audit/**",
+                        "/api/admin-account/**"
                 )
                 .excludePathPatterns("/api/user/login", "/api/user/register");
     }

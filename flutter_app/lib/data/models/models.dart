@@ -33,6 +33,7 @@ class PageData<T> {
 }
 
 /// 登录返回（§1.1 / §2.1），学生登录额外带 userKind:0
+/// v1.2：管理员额外带 isSuper / permissions
 class LoginResult {
   final String token;
   final int userId;
@@ -40,6 +41,8 @@ class LoginResult {
   final String nickname;
   final bool isAdmin;
   final int userKind; // 0 学生 / 1 教师 / 2 管理员
+  final bool isSuper;
+  final List<String> permissions;
 
   LoginResult({
     required this.token,
@@ -48,6 +51,8 @@ class LoginResult {
     required this.nickname,
     required this.isAdmin,
     this.userKind = -1,
+    this.isSuper = false,
+    this.permissions = const [],
   });
 
   factory LoginResult.fromJson(Map<String, dynamic> json) => LoginResult(
@@ -57,6 +62,8 @@ class LoginResult {
         nickname: (json['nickname'] ?? '').toString(),
         isAdmin: json['isAdmin'] == 1 || json['isAdmin'] == true,
         userKind: json['userKind'] as int? ?? -1,
+        isSuper: json['isSuper'] == 1 || json['isSuper'] == true,
+        permissions: parsePermissions(json['permissions']),
       );
 
   Map<String, dynamic> get profile => {
@@ -65,7 +72,82 @@ class LoginResult {
         'nickname': nickname,
         'isAdmin': isAdmin,
         'userKind': userKind,
+        'isSuper': isSuper ? 1 : 0,
+        'permissions': permissions,
       };
+}
+
+/// 权限列表兼容解析：支持数组与逗号分隔字符串（契约 §1.3）
+List<String> parsePermissions(dynamic value) {
+  if (value == null) return const [];
+  final Iterable<dynamic> raw =
+      value is Iterable ? value : value.toString().split(',');
+  return raw
+      .map((e) => e.toString().trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+}
+
+/// 可选权限项（契约 §1.1、§2 `/api/admin-account/permissions`）
+class PermissionItem {
+  final String key;
+  final String name;
+  final String group;
+  final bool sensitive;
+
+  const PermissionItem({
+    required this.key,
+    required this.name,
+    required this.group,
+    this.sensitive = false,
+  });
+
+  factory PermissionItem.fromJson(Map<String, dynamic> json) => PermissionItem(
+        key: (json['key'] ?? '').toString(),
+        name: (json['name'] ?? json['key'] ?? '').toString(),
+        group: (json['group'] ?? '其他').toString(),
+        sensitive: json['sensitive'] == 1 || json['sensitive'] == true,
+      );
+
+  /// 敏感项的父模块 key（如 roster.import → roster），非敏感项返回 null
+  String? get parentKey {
+    final i = key.indexOf('.');
+    return i <= 0 ? null : key.substring(0, i);
+  }
+}
+
+/// 管理员账号（契约 §2、§5.1）
+class AdminAccount {
+  final int id;
+  final String username;
+  final String realName;
+  final String? phone;
+  final bool isSuper;
+  final int status; // 1 启用 / 0 禁用
+  final List<String> permissions;
+  final String? createTime;
+
+  AdminAccount({
+    required this.id,
+    required this.username,
+    required this.realName,
+    this.phone,
+    this.isSuper = false,
+    this.status = 1,
+    this.permissions = const [],
+    this.createTime,
+  });
+
+  factory AdminAccount.fromJson(Map<String, dynamic> json) => AdminAccount(
+        id: json['id'] as int? ?? 0,
+        username: (json['username'] ?? '').toString(),
+        realName: (json['realName'] ?? json['real_name'] ?? '').toString(),
+        phone: json['phone']?.toString(),
+        isSuper: json['isSuper'] == 1 || json['isSuper'] == true,
+        status: json['status'] as int? ?? 1,
+        permissions: parsePermissions(json['permissions']),
+        createTime: json['createTime']?.toString(),
+      );
 }
 
 /// 登录页可用方式（§2.1）：{wechat:false}

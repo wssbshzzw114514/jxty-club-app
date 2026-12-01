@@ -14,6 +14,8 @@ public class StatusCode {
     public static final int ERROR = 500;
     // 未认证
     public static final int UNAUTHORIZED = 401;
+    // 参数/业务校验不通过
+    public static final int BAD_REQUEST = 400;
     // 未授权
     public static final int FORBIDDEN = 403;
     // 请求过于频繁

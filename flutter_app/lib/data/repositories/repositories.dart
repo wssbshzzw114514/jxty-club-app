@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import '../../core/api_client.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
+import '../datasources/admin_account_datasource.dart';
 import '../datasources/browse_datasources.dart';
 import '../datasources/manage_datasources.dart';
 
@@ -23,6 +24,8 @@ class Repos {
   static late final LeaveDataSource leave;
   static late final ReportDataSource report;
   static late final ConfigDataSource config;
+  /// v1.2 管理员账号与权限（仅超管）
+  static late final AdminAccountDataSource adminAccount;
 
   /// 当前实际生效的数据源是否为离线内置测试数据
   static bool isOffline = false;
@@ -86,6 +89,7 @@ class Repos {
     leave = LeaveMockDataSource();
     report = ReportMockDataSource();
     config = ConfigMockDataSource();
+    adminAccount = AdminAccountMockDataSource();
   }
 
   static void _installApi() {
@@ -104,5 +108,6 @@ class Repos {
     leave = LeaveApiDataSource(api);
     report = ReportApiDataSource(api);
     config = ConfigApiDataSource(api);
+    adminAccount = AdminAccountApiDataSource(api);
   }
 }

@@ -10,6 +10,7 @@ import fun.wsss.config.jwt.TokenBlacklist;
 import fun.wsss.config.security.LoginAttemptService;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.permission.PermissionCatalog;
 import fun.wsss.web.user.entity.*;
 import fun.wsss.web.user.service.UserService;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -108,7 +109,8 @@ public class UserController {
 
         String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
         LoginVO loginVO = new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),
-                user.getIsAdmin(), UserKindUtils.resolve(user));
+                user.getIsAdmin(), UserKindUtils.resolve(user),
+                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user));
         return ResultUtils.success("登录成功", loginVO);
     }
 

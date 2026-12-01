@@ -39,6 +39,7 @@ class ClubApp extends StatelessWidget {
           ChangeNotifierProvider(create: (_) => LeaveManageViewModel()),
           ChangeNotifierProvider(create: (_) => ReportViewModel()),
           ChangeNotifierProvider(create: (_) => AdminHomeViewModel()),
+          ChangeNotifierProvider(create: (_) => AdminAccountViewModel()),
           ChangeNotifierProvider(create: (_) => RosterViewModel()),
           ChangeNotifierProvider(create: (_) => TeacherViewModel()),
           ChangeNotifierProvider(create: (_) => ConfigViewModel()),

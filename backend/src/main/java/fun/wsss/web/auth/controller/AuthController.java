@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import fun.wsss.config.jwt.JwtUtils;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.permission.PermissionCatalog;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.roster.util.RosterUtils;
@@ -78,9 +79,13 @@ public class AuthController {
         }
 
         User user = findOrCreateStudentUser(roster);
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            return ResultUtils.error("账号已被禁用");
+        }
         String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
         LoginVO loginVO = new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),
-                user.getIsAdmin(), UserKindUtils.resolve(user));
+                user.getIsAdmin(), UserKindUtils.resolve(user),
+                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user));
         return ResultUtils.success("登录成功", loginVO);
     }
 

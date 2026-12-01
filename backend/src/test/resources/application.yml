@@ -10,7 +10,7 @@ spring:
     init:
       # 测试同样从 db/ 初始化表结构（不含 seed-admin），保证集成测试可用真实 H2 库
       mode: always
-      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql
       continue-on-error: true
 
 mybatis-plus:

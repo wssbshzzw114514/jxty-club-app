@@ -85,6 +85,8 @@ class LocalStore {
   List<Map<String, dynamic>> get teachers => _list('teachers');
   List<Map<String, dynamic>> get teamApplies => _list('teamApplies');
   List<Map<String, dynamic>> get accounts => _list('accounts');
+  /// v1.2 管理员账号集合（含超管 admin）
+  List<Map<String, dynamic>> get admins => _list('admins');
   List<String> get classes =>
       ((_state['classes'] as List?) ?? <dynamic>[]).map((e) => e.toString()).toList();
 
@@ -96,7 +98,7 @@ class LocalStore {
     const listKeys = <String>[
       'roster', 'teams', 'members', 'news', 'signups', 'notifications',
       'sessions', 'records', 'leaves', 'reports', 'categories', 'teachers',
-      'teamApplies', 'accounts', 'classes',
+      'teamApplies', 'accounts', 'classes', 'admins',
     ];
     for (final k in listKeys) {
       _state.putIfAbsent(k, () => <dynamic>[]);
@@ -106,6 +108,11 @@ class LocalStore {
     final seedConfigs = _seed()['configs'] as Map<String, dynamic>;
     final configs = this.configs;
     seedConfigs.forEach((k, v) => configs.putIfAbsent(k, () => v));
+    // v1.1 升级到 v1.2：旧持久化没有管理员集合，补入内置超管与演示普通管理员
+    final adminRows = admins;
+    if (adminRows.isEmpty) {
+      adminRows.addAll((_seed()['admins'] as List).cast<Map<String, dynamic>>());
+    }
   }
 
   static Map<String, dynamic> _seed() {
@@ -116,6 +123,17 @@ class LocalStore {
          'nickname': '系统管理员', 'userKind': 2},
         {'id': 2, 'username': 'teacher', 'password': '123456', 'userId': 2001,
          'nickname': '李老师', 'userKind': 1, 'teamId': 1},
+      ],
+      // v1.2 管理员账号（登录优先查此集合，见 AuthMockDataSource.teacherLogin）
+      'admins': <Map<String, dynamic>>[
+        {'id': 9001, 'username': 'admin', 'password': '123456',
+         'realName': '系统管理员', 'phone': '13800000000', 'isSuper': 1,
+         'isAdmin': 1, 'userKind': 2, 'status': 1, 'permissions': '*',
+         'createTime': '2025-09-01 08:00:00'},
+        {'id': 9002, 'username': 'manager', 'password': '123456',
+         'realName': '教务管理员', 'phone': '13800000002', 'isSuper': 0,
+         'isAdmin': 1, 'userKind': 2, 'status': 1, 'permissions': 'roster,teacher',
+         'createTime': '2025-09-01 08:00:00'},
       ],
       'roster': <Map<String, dynamic>>[
         {'id': 1, 'className': '计算机2401', 'realName': '张明',
@@ -259,6 +277,7 @@ class LocalStore {
         'accounts': 2, 'roster': 3, 'teams': 3, 'members': 5, 'news': 21,
         'signups': 1, 'notifications': 502, 'teamApplies': 71, 'teachers': 301,
         'sessions': 102, 'records': 906, 'leaves': 82, 'reports': 501,
+        'admins': 9002,
       },
     };
   }

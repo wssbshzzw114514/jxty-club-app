@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../viewmodels/auth_view_model.dart';
+import '../views/admin/admin_accounts_page.dart';
 import '../views/admin/admin_pages.dart';
 import '../views/login/login_page.dart';
 import '../views/manager/manager_attendance.dart';
@@ -11,6 +12,18 @@ import '../views/manager/manager_tabs.dart';
 import '../views/shells.dart';
 import '../views/student/student_subpages.dart';
 import '../views/student/student_tabs.dart';
+import 'session.dart';
+
+/// 管理端路径 → 所需权限 key（未列入的路径不做模块级校验）
+String? adminModuleFor(String loc) {
+  if (loc == '/admin/roster') return 'roster';
+  if (loc == '/admin/teachers') return 'teacher';
+  if (loc == '/admin/teams' || loc.startsWith('/admin/applies')) return 'team';
+  // 报表周期配置归 config，需先于 /admin/report 前缀判断
+  if (loc == '/admin/config' || loc == '/admin/report-schedule') return 'config';
+  if (loc.startsWith('/admin/report')) return 'report';
+  return null;
+}
 
 GoRouter buildRouter(AuthViewModel auth) => GoRouter(
       initialLocation: '/login',
@@ -24,6 +37,13 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         if (loc.startsWith('/admin') && auth.userKind != 2) {
           return auth.homePath;
         }
+        // 管理员账号仅超管可进（契约 §5.2 路由守卫）
+        if (loc.startsWith('/admin/accounts') && !Session.isSuper) {
+          return '/admin/more';
+        }
+        // 模块级守卫：普通管理员越权直达无权限页面时回到工作台
+        final module = adminModuleFor(loc);
+        if (module != null && !Session.hasPermission(module)) return '/admin';
         if (loc.startsWith('/manager') && !auth.canManage) {
           return auth.homePath;
         }
@@ -150,6 +170,9 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         ),
 
         // 管理员子页面
+        GoRoute(
+            path: '/admin/accounts',
+            builder: (_, __) => const AdminAccountsPage()),
         GoRoute(
             path: '/admin/config', builder: (_, __) => const AppConfigPage()),
         GoRoute(

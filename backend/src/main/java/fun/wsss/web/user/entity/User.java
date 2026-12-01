@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.util.Date;
+
 /**
  * 用户实体类
  *
@@ -87,4 +89,23 @@ public class User {
      */
     @TableField("user_kind")
     private Integer userKind;
+
+    /**
+     * 是否超级管理员（v1.2 新增，见 migration-v2.sql）：1-超管，不受权限集合限制
+     */
+    @TableField("is_super")
+    private Integer isSuper;
+
+    /**
+     * 模块权限集合（v1.2 新增），逗号分隔的权限 key，如 {@code roster,roster.import,teacher}；
+     * 超级管理员可为 {@code *}。普通管理员按此集合判定模块级权限。
+     */
+    @TableField("permissions")
+    private String permissions;
+
+    /**
+     * 建号时间（v1.2 新增，仅管理端列表展示用；存量行为 null）
+     */
+    @TableField("create_time")
+    private Date createTime;
 }

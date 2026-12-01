@@ -80,10 +80,34 @@ class AuthMockDataSource implements AuthDataSource {
   @override
   Future<LoginResult> teacherLogin(String username, String password) async {
     if (password.isEmpty) throw ApiException(400, '请输入密码');
+    final name = username.trim();
+    // v1.2：先查管理员集合（含超管），命中即按管理员身份登录
+    final Map<String, dynamic>? adminRow =
+        _store.admins.cast<Map<String, dynamic>?>().firstWhere(
+              (a) => a != null && a['username'] == name && a['password'] == password,
+              orElse: () => null,
+            );
+    if (adminRow != null) {
+      if ((adminRow['status'] as int? ?? 1) != 1) {
+        throw ApiException(403, '账号已被禁用');
+      }
+      final isSuper = adminRow['isSuper'] == 1 || adminRow['isSuper'] == true;
+      final id = adminRow['id'] as int? ?? 0;
+      return LoginResult(
+        token: isSuper ? 'offline-admin-token' : 'offline-admin-token-$id',
+        userId: id,
+        username: adminRow['username'].toString(),
+        nickname: (adminRow['realName'] ?? adminRow['username']).toString(),
+        isAdmin: true,
+        userKind: 2,
+        isSuper: isSuper,
+        permissions: parsePermissions(adminRow['permissions']),
+      );
+    }
     final Map<String, dynamic>? matched = _store.accounts.cast<Map<String, dynamic>?>().firstWhere(
       (a) =>
           a != null &&
-          a['username'] == username.trim() &&
+          a['username'] == name &&
           a['password'] == password,
       orElse: () => null,
     );

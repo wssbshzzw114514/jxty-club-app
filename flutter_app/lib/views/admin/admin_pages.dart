@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
 import '../../viewmodels/student_viewmodels.dart';
@@ -53,42 +54,49 @@ class _AdminWorkbenchTabState extends State<AdminWorkbenchTab> {
             ],
           ),
           const SizedBox(height: 16),
-          Row(children: [
-            Text('社团成立审批', style: Theme.of(context).textTheme.titleMedium),
-            const Spacer(),
-            TextButton(
-                onPressed: () => context.push('/admin/applies'),
-                child: const Text('全部')),
-          ]),
-          if (vm.loading)
-            const Padding(
-                padding: EdgeInsets.all(24), child: LoadingView())
-          else if (vm.applies.where((a) => a.status == 0).isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('暂无待审批申请'),
-            )
-          else
-            ...vm.applies.where((a) => a.status == 0).take(3).map((a) => Card(
-                  child: ListTile(
-                    title: Text(a.teamName),
-                    subtitle: Text(a.reason ?? ''),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      TextButton(
-                          onPressed: () async {
-                            await vm.reject(a.id);
-                            if (context.mounted) showTip(context, '已驳回');
-                          },
-                          child: const Text('驳回')),
-                      FilledButton(
-                          onPressed: () async {
-                            await vm.approve(a.id);
-                            if (context.mounted) showTip(context, '已通过');
-                          },
-                          child: const Text('通过')),
-                    ]),
-                  ),
-                )),
+          // 审批入口归「社团管理」模块，无权限则不展示（契约 §5.2）
+          if (Session.hasPermission('team')) ...[
+            Row(children: [
+              Text('社团成立审批', style: Theme.of(context).textTheme.titleMedium),
+              const Spacer(),
+              TextButton(
+                  onPressed: () => context.push('/admin/applies'),
+                  child: const Text('全部')),
+            ]),
+            if (vm.loading)
+              const Padding(
+                  padding: EdgeInsets.all(24), child: LoadingView())
+            else if (vm.applies.where((a) => a.status == 0).isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('暂无待审批申请'),
+              )
+            else
+              ...vm.applies
+                  .where((a) => a.status == 0)
+                  .take(3)
+                  .map((a) => Card(
+                        child: ListTile(
+                          title: Text(a.teamName),
+                          subtitle: Text(a.reason ?? ''),
+                          trailing:
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                            TextButton(
+                                onPressed: () async {
+                                  await vm.reject(a.id);
+                                  if (context.mounted) showTip(context, '已驳回');
+                                },
+                                child: const Text('驳回')),
+                            FilledButton(
+                                onPressed: () async {
+                                  await vm.approve(a.id);
+                                  if (context.mounted) showTip(context, '已通过');
+                                },
+                                child: const Text('通过')),
+                          ]),
+                        ),
+                      )),
+          ],
         ]),
       ),
     );
@@ -446,37 +454,69 @@ class _RosterPageState extends State<RosterPage> {
   }
 }
 
-/// 更多：软件自定义 / 报表周期配置 / 审批 / 签到数据总览
+/// 更多：管理员账号 / 花名册 / 教师 / 社团 / 报表 / 配置（按当前管理员权限过滤）
 class AdminMoreTab extends StatelessWidget {
   const AdminMoreTab({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('更多')),
-        body: ListView(children: [
-          ListTile(
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('软件自定义'),
-            subtitle: const Text('轮播图、公告跑马灯、欢迎语'),
-            onTap: () => context.push('/admin/config'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.schedule_outlined),
-            title: const Text('报表周期配置'),
-            subtitle: const Text('cron 与周期类型'),
-            onTap: () => context.push('/admin/report-schedule'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.fact_check_outlined),
-            title: const Text('社团成立审批'),
-            onTap: () => context.push('/admin/applies'),
-          ),
-          ListTile(
-            leading: const Icon(Icons.insights_outlined),
-            title: const Text('签到数据总览（全社团报表）'),
-            onTap: () => context.push('/admin/reports'),
-          ),
-        ]),
+  Widget build(BuildContext context) {
+    final entries = <Widget>[
+      if (Session.isSuper)
+        _entry(context, Icons.manage_accounts_outlined, '管理员账号',
+            '新建管理员、分配模块权限、重置密码', '/admin/accounts'),
+      if (Session.hasPermission('roster'))
+        _entry(context, Icons.contacts_outlined, '花名册', '班级与学生名单、补录、停用/启用',
+            '/admin/roster',
+            branch: true),
+      if (Session.hasPermission('teacher'))
+        _entry(context, Icons.badge_outlined, '教师管理', '创建教师账号、绑定社团', '/admin/teachers',
+            branch: true),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.groups_outlined, '社团管理', '社团与分类维护', '/admin/teams',
+            branch: true),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.fact_check_outlined, '社团成立审批', '审批学生提交的社团成立申请',
+            '/admin/applies'),
+      if (Session.hasPermission('report'))
+        _entry(context, Icons.insights_outlined, '签到数据总览（全社团报表）', '生成并查看考勤报表',
+            '/admin/reports'),
+      if (Session.hasPermission('config'))
+        _entry(context, Icons.settings_outlined, '软件自定义', '轮播图、公告跑马灯、欢迎语',
+            '/admin/config'),
+      if (Session.hasPermission('config'))
+        _entry(context, Icons.schedule_outlined, '报表周期配置', 'cron 与周期类型',
+            '/admin/report-schedule'),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('更多')),
+      body: entries.isEmpty
+          ? const ErrorView(
+              message: '当前账号暂无可用功能，请联系超级管理员分配权限',
+              icon: Icons.lock_outline)
+          : ListView(children: [
+              ...entries,
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  Session.isSuper ? '当前身份：超级管理员' : '当前身份：普通管理员',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ]),
+    );
+  }
+
+  /// branch=true 表示目标为底部导航分支页（切换分支而非压栈）
+  Widget _entry(BuildContext context, IconData icon, String title,
+          String subtitle, String route,
+          {bool branch = false}) =>
+      ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => branch ? context.go(route) : context.push(route),
       );
 }
 
