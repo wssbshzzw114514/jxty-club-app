@@ -1,0 +1,509 @@
+// 学生端子页面：社团详情 / 活动详情 / 我的报名 / 我的考勤 / 请假申请 / 扫码签到
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/models/models.dart';
+import '../../data/repositories/repositories.dart';
+import '../../viewmodels/manager_admin_viewmodels.dart';
+import '../../viewmodels/student_viewmodels.dart';
+import '../widgets/common.dart';
+
+/// 社团详情
+class ClubDetailPage extends StatefulWidget {
+  final int clubId;
+  const ClubDetailPage({super.key, required this.clubId});
+
+  @override
+  State<ClubDetailPage> createState() => _ClubDetailPageState();
+}
+
+class _ClubDetailPageState extends State<ClubDetailPage> {
+  Team? _team;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      _team = await Repos.club.teamDetail(widget.clubId);
+    } catch (e) {
+      _error = e.toString();
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(_team?.teamName ?? '社团详情')),
+      body: _loading
+          ? const LoadingView()
+          : _error != null && _team == null
+              ? ErrorView(message: _error!, onRetry: _load)
+              : _team == null
+                  ? const ErrorView(message: '社团不存在')
+                  : ListView(children: [
+                      CoverImage(
+                          url: _team!.cover,
+                          fallbackText: _team!.teamName,
+                          height: 200),
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Expanded(
+                                child: Text(_team!.teamName,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleLarge),
+                              ),
+                              Chip(
+                                  label: Text(
+                                      _team!.categoryName ?? '未分类')),
+                            ]),
+                            Text('${_team!.memberCount} 名成员 · 创建于 ${_team!.createTime ?? '-'}',
+                                style: Theme.of(context).textTheme.bodySmall),
+                            const SizedBox(height: 12),
+                            Text(_team!.intro ?? '暂无简介'),
+                            const SizedBox(height: 24),
+                            FilledButton(
+                              onPressed: () async {
+                                final vm = context.read<ClubBrowseViewModel>();
+                                final err = await vm.join(_team!.id);
+                                if (context.mounted) {
+                                  showTip(context,
+                                      err ?? '加入申请已提交，请等待审核',
+                                      error: err != null);
+                                }
+                              },
+                              child: const Text('申请加入'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ]),
+    );
+  }
+}
+
+/// 活动详情：报名 / 取消报名
+class ActivityDetailPage extends StatefulWidget {
+  final int activityId;
+  const ActivityDetailPage({super.key, required this.activityId});
+
+  @override
+  State<ActivityDetailPage> createState() => _ActivityDetailPageState();
+}
+
+class _ActivityDetailPageState extends State<ActivityDetailPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ActivityViewModel>().loadDetail(widget.activityId);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<ActivityViewModel>();
+    final n = vm.detail;
+    return Scaffold(
+      appBar: AppBar(title: const Text('活动详情')),
+      bottomNavigationBar: n == null
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: FilledButton(
+                  onPressed: () async {
+                    final err = await vm.toggleSignup();
+                    if (context.mounted) {
+                      showTip(context,
+                          err ?? (vm.isSignedUp ? '报名成功' : '已取消报名'),
+                          error: err != null);
+                    }
+                  },
+                  child: Text(vm.isSignedUp ? '取消报名' : '立即报名'),
+                ),
+              ),
+            ),
+      body: vm.loading
+          ? const LoadingView()
+          : n == null
+              ? ErrorView(message: vm.error ?? '活动不存在', onRetry: () => vm.loadDetail(widget.activityId))
+              : ListView(children: [
+                  if (n.cover != null && n.cover!.isNotEmpty)
+                    Image.network(n.cover!,
+                        height: 180,
+                        width: double.infinity,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(n.title,
+                            style: Theme.of(context).textTheme.titleLarge),
+                        const SizedBox(height: 8),
+                        _infoRow(Icons.group_outlined, '社团', n.teamName ?? '-'),
+                        _infoRow(Icons.schedule_outlined, '时间',
+                            '${n.startTime ?? '-'} ~ ${n.endTime ?? '-'}'),
+                        _infoRow(Icons.place_outlined, '地点', n.location ?? '-'),
+                        const Divider(height: 24),
+                        Text(n.content ?? '暂无详情'),
+                      ],
+                    ),
+                  ),
+                ]),
+    );
+  }
+
+  Widget _infoRow(IconData icon, String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 8),
+          Text('$label：$value'),
+        ]),
+      );
+}
+
+/// 我的报名
+class MySignupsPage extends StatefulWidget {
+  const MySignupsPage({super.key});
+
+  @override
+  State<MySignupsPage> createState() => _MySignupsPageState();
+}
+
+class _MySignupsPageState extends State<MySignupsPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<MySignupViewModel>().load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<MySignupViewModel>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的报名')),
+      body: vm.loading
+          ? const LoadingView()
+          : vm.items.isEmpty
+              ? const ErrorView(
+                  message: '暂无报名记录', icon: Icons.event_busy_outlined)
+              : ListView.builder(
+                  itemCount: vm.items.length,
+                  itemBuilder: (_, i) {
+                    final s = vm.items[i];
+                    return ListTile(
+                      leading: const Icon(Icons.event_available_outlined),
+                      title: Text(s.title),
+                      subtitle: Text(s.createTime ?? ''),
+                      trailing: const Chip(label: Text('已报名')),
+                      onTap: () => context.push('/activity/${s.newsId}'),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+/// 我的考勤记录（§2.4 /api/attendance/my）
+class MyAttendancePage extends StatefulWidget {
+  const MyAttendancePage({super.key});
+
+  @override
+  State<MyAttendancePage> createState() => _MyAttendancePageState();
+}
+
+class _MyAttendancePageState extends State<MyAttendancePage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ProfileViewModel>().load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<ProfileViewModel>();
+    Color statusColor(int s) => s == 1
+        ? Colors.green
+        : s == 2
+            ? Colors.orange
+            : s == 3
+                ? Colors.blue
+                : Colors.red;
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的考勤')),
+      body: vm.loading
+          ? const LoadingView()
+          : vm.myAttendance.isEmpty
+              ? const ErrorView(
+                  message: '暂无考勤记录', icon: Icons.assignment_outlined)
+              : ListView.builder(
+                  itemCount: vm.myAttendance.length,
+                  itemBuilder: (_, i) {
+                    final r = vm.myAttendance[i];
+                    return Card(
+                      margin: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      child: ListTile(
+                        leading: Icon(Icons.fingerprint_outlined,
+                            color: statusColor(r.status)),
+                        title: Text(r.title ?? '考勤'),
+                        subtitle: Text(
+                            '${r.teamName ?? ''} · 签到 ${r.checkinTime ?? '-'}'),
+                        trailing: Chip(
+                          label: Text(r.statusLabel),
+                          labelStyle:
+                              TextStyle(color: statusColor(r.status)),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+/// 请假申请（§2.5）
+class LeaveApplyPage extends StatefulWidget {
+  const LeaveApplyPage({super.key});
+
+  @override
+  State<LeaveApplyPage> createState() => _LeaveApplyPageState();
+}
+
+class _LeaveApplyPageState extends State<LeaveApplyPage> {
+  Team? _team;
+  DateTime? _start;
+  DateTime? _end;
+  final _reasonCtrl = TextEditingController();
+  bool _submitting = false;
+
+  Future<void> _pick(bool isStart) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now.subtract(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 90)),
+    );
+    if (picked == null) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    final dt = DateTime(picked.year, picked.month, picked.day,
+        time?.hour ?? 12, time?.minute ?? 0);
+    setState(() => isStart ? _start = dt : _end = dt);
+  }
+
+  String _fmt(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:00';
+
+  Future<void> _submit() async {
+    if (_team == null || _start == null || _end == null || _reasonCtrl.text.isEmpty) {
+      showTip(context, '请完整填写请假信息', error: true);
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      await Repos.leave.apply(
+          _team!.id, _fmt(_start!), _fmt(_end!), _reasonCtrl.text.trim());
+      if (mounted) {
+        showTip(context, '请假申请已提交，等待审批');
+        Navigator.pop(context);
+      }
+    } catch (e) {
+      if (mounted) showTip(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<ProfileViewModel>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('请假申请')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        DropdownButtonFormField<int>(
+          initialValue: _team?.id,
+          decoration: const InputDecoration(labelText: '所属社团'),
+          items: vm.myTeams
+              .map((t) => DropdownMenuItem(value: t.id, child: Text(t.teamName)))
+              .toList(),
+          onChanged: (v) => setState(() =>
+              _team = vm.myTeams.where((t) => t.id == v).firstOrNull),
+        ),
+        const SizedBox(height: 12),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.play_circle_outline),
+          title: Text(_start == null ? '选择开始时间' : _fmt(_start!)),
+          onTap: () => _pick(true),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.stop_circle_outlined),
+          title: Text(_end == null ? '选择结束时间' : _fmt(_end!)),
+          onTap: () => _pick(false),
+        ),
+        TextField(
+          controller: _reasonCtrl,
+          maxLines: 4,
+          decoration: const InputDecoration(labelText: '请假原因'),
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: _submitting ? null : _submit,
+          child: Text(_submitting ? '提交中…' : '提交申请'),
+        ),
+      ]),
+    );
+  }
+}
+
+/// 扫码签到：扫码 + 手动输入 6 位签到码（§2.4）
+class ScanCheckinPage extends StatefulWidget {
+  const ScanCheckinPage({super.key});
+
+  @override
+  State<ScanCheckinPage> createState() => _ScanCheckinPageState();
+}
+
+class _ScanCheckinPageState extends State<ScanCheckinPage> {
+  final _codeCtrl = TextEditingController();
+  MobileScannerController? _scanner;
+  bool _granted = false;
+  bool _handled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _requestPermission();
+  }
+
+  Future<void> _requestPermission() async {
+    final status = await Permission.camera.request();
+    if (mounted) {
+      setState(() {
+        _granted = status.isGranted;
+        if (_granted) _scanner = MobileScannerController();
+      });
+    }
+  }
+
+  Future<void> _checkin(String raw) async {
+    if (_handled) return;
+    _handled = true;
+    String? code;
+    String? qrToken;
+    if (raw.startsWith('attend://')) {
+      qrToken = raw.substring('attend://'.length);
+    } else {
+      code = raw.trim();
+    }
+    final vm = context.read<CheckinViewModel>();
+    await vm.checkin(code: code, qrToken: qrToken);
+    if (mounted) {
+      final result = vm.result;
+      final error = vm.error;
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: Icon(
+            result != null
+                ? (result.status == 1 ? Icons.check_circle : Icons.watch_later)
+                : Icons.error_outline,
+            color: result != null
+                ? (result.status == 1 ? Colors.green : Colors.orange)
+                : Theme.of(ctx).colorScheme.error,
+            size: 48,
+          ),
+          title: Text(result != null
+              ? (result.status == 1 ? '签到成功（出勤）' : '签到成功（迟到）')
+              : '签到失败'),
+          content: Text(result != null
+              ? '签到时间：${result.checkinTime}'
+              : (error ?? '未知错误')),
+          actions: [
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('好的')),
+          ],
+        ),
+      );
+      _handled = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanner?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('扫码签到')),
+      body: Column(children: [
+        Expanded(
+          child: _granted && _scanner != null
+              ? MobileScanner(
+                  controller: _scanner,
+                  onDetect: (capture) {
+                    final raw = capture.barcodes.firstOrNull?.rawValue;
+                    if (raw != null && raw.isNotEmpty) _checkin(raw);
+                  },
+                )
+              : ErrorView(
+                  message: _granted ? '相机初始化中…' : '需要相机权限才能扫码',
+                  onRetry: _granted ? null : _requestPermission,
+                  icon: Icons.no_photography_outlined),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _codeCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                    labelText: '或输入 6 位签到码', counterText: ''),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: () {
+                if (_codeCtrl.text.trim().length == 6) {
+                  _checkin(_codeCtrl.text.trim());
+                } else {
+                  showTip(context, '请输入 6 位签到码', error: true);
+                }
+              },
+              child: const Text('签到'),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}

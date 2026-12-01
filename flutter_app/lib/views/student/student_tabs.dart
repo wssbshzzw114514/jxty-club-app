@@ -1,0 +1,662 @@
+// 学生端五个 Tab：首页 / 社团 / 活动 / 消息 / 我的
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/models/models.dart';
+import '../../viewmodels/auth_view_model.dart';
+import '../../viewmodels/student_viewmodels.dart';
+import '../widgets/common.dart';
+import '../widgets/server_settings.dart';
+
+/// 首页：轮播图 + 公告跑马灯 + 推荐社团 + 最新活动
+class StudentHomeTab extends StatefulWidget {
+  const StudentHomeTab({super.key});
+
+  @override
+  State<StudentHomeTab> createState() => _StudentHomeTabState();
+}
+
+class _StudentHomeTabState extends State<StudentHomeTab> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<HomeViewModel>().load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<HomeViewModel>();
+    final data = vm.data;
+    return Scaffold(
+      appBar: AppBar(title: const Text('首页')),
+      body: _buildBody(context, vm, data),
+    );
+  }
+
+  Widget _buildBody(
+          BuildContext context, HomeViewModel vm, HomeBootstrap? data) =>
+      RefreshIndicator(
+        onRefresh: vm.load,
+        child: vm.loading && data == null
+            ? const LoadingView()
+            : vm.error != null && data == null
+                ? ErrorView(message: vm.error!, onRetry: vm.load)
+                : ListView(padding: const EdgeInsets.all(12), children: [
+                    if (data != null && data.welcome.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(data.welcome,
+                            style: Theme.of(context).textTheme.titleMedium),
+                      ),
+                    if (data != null && data.carousels.isNotEmpty)
+                      _Carousel(images: data.carousels),
+                    const SizedBox(height: 12),
+                    if (data != null && data.notices.isNotEmpty)
+                      _NoticeMarquee(notices: data.notices),
+                    const SizedBox(height: 16),
+                    _sectionTitle(context, '推荐社团', onMore: () => context.go('/student/clubs')),
+                    if (data == null || data.recommendTeams.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('暂无推荐社团'),
+                      )
+                    else
+                      SizedBox(
+                        height: 150,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: data.recommendTeams.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 10),
+                          itemBuilder: (_, i) => _TeamCard(
+                              team: data.recommendTeams[i],
+                              onTap: () => context
+                                  .push('/club/${data.recommendTeams[i].id}')),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    _sectionTitle(context, '最新活动',
+                        onMore: () => context.go('/student/activities')),
+                    if (data == null || data.latestActivities.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('暂无活动'),
+                      )
+                    else
+                      ...data.latestActivities.map((n) => Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
+                              leading: const Icon(Icons.event_available_outlined),
+                              title: Text(n.title),
+                              subtitle: Text(
+                                  '${n.teamName ?? ''} ${n.startTime ?? ''}'),
+                              onTap: () => context.push('/activity/${n.id}'),
+                            ),
+                          )),
+                  ]),
+      );
+
+  Widget _sectionTitle(BuildContext context, String title,
+          {VoidCallback? onMore}) =>
+      Row(children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const Spacer(),
+        if (onMore != null)
+          TextButton(onPressed: onMore, child: const Text('更多')),
+      ]);
+}
+
+/// 轮播图
+class _Carousel extends StatefulWidget {
+  final List<({String imageUrl, String? linkUrl})> images;
+  const _Carousel({required this.images});
+
+  @override
+  State<_Carousel> createState() => _CarouselState();
+}
+
+class _CarouselState extends State<_Carousel> {
+  final _ctrl = PageController();
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || widget.images.length < 2) return;
+      _index = (_index + 1) % widget.images.length;
+      _ctrl.animateToPage(_index,
+          duration: const Duration(milliseconds: 300), curve: Curves.easeInOut);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 160,
+          child: Stack(children: [
+            PageView.builder(
+              controller: _ctrl,
+              itemCount: widget.images.length,
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (_, i) => Image.network(
+                widget.images[i].imageUrl,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                errorBuilder: (_, __, ___) => Container(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  alignment: Alignment.center,
+                  child: const Icon(Icons.image_outlined, size: 40),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: 8,
+              left: 0,
+              right: 0,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                    widget.images.length,
+                    (i) => Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i == _index
+                                ? Theme.of(context).colorScheme.primary
+                                : Colors.white54,
+                          ),
+                        )),
+              ),
+            ),
+          ]),
+        ),
+      );
+}
+
+/// 公告跑马灯
+class _NoticeMarquee extends StatefulWidget {
+  final List<News> notices;
+  const _NoticeMarquee({required this.notices});
+
+  @override
+  State<_NoticeMarquee> createState() => _NoticeMarqueeState();
+}
+
+class _NoticeMarqueeState extends State<_NoticeMarquee> {
+  final _scrollCtrl = ScrollController();
+  Timer? _timer;
+  double _offset = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      _offset += 1;
+      if (_offset >= _scrollCtrl.position.maxScrollExtent) _offset = 0;
+      _scrollCtrl.jumpTo(_offset);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.notices.map((n) => '【${n.title}】').join('    ');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(children: [
+          Icon(Icons.campaign_outlined,
+              size: 18, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 20,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                controller: _scrollCtrl,
+                child: Text(text, maxLines: 1,
+                    style: Theme.of(context).textTheme.bodySmall),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _TeamCard extends StatelessWidget {
+  final Team team;
+  final VoidCallback onTap;
+  const _TeamCard({required this.team, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 130,
+        child: Card(
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CoverImage(url: team.cover, fallbackText: team.teamName, height: 80),
+                Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(team.teamName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyMedium),
+                      Text('${team.memberCount} 人',
+                          style: Theme.of(context).textTheme.bodySmall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
+/// 社团 Tab：分类筛选 + 列表
+class ClubsTab extends StatefulWidget {
+  const ClubsTab({super.key});
+
+  @override
+  State<ClubsTab> createState() => _ClubsTabState();
+}
+
+class _ClubsTabState extends State<ClubsTab> {
+  final _searchCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ClubBrowseViewModel>().init();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<ClubBrowseViewModel>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('社团')),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+          child: TextField(
+            controller: _searchCtrl,
+            decoration: InputDecoration(
+              hintText: '搜索社团名称',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.send_outlined),
+                onPressed: () => vm.search(_searchCtrl.text.trim()),
+              ),
+            ),
+            onSubmitted: (v) => vm.search(v.trim()),
+          ),
+        ),
+        SizedBox(
+          height: 44,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: const Text('全部'),
+                  selected: vm.selectedCategoryId == null,
+                  onSelected: (_) => vm.selectCategory(null),
+                ),
+              ),
+              ...vm.categories.map((c) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(c.categoryName),
+                      selected: vm.selectedCategoryId == c.id,
+                      onSelected: (_) => vm.selectCategory(c.id),
+                    ),
+                  )),
+            ],
+          ),
+        ),
+        Expanded(
+          child: vm.loading
+              ? const LoadingView()
+              : vm.error != null && vm.teams.isEmpty
+                  ? ErrorView(message: vm.error!, onRetry: vm.loadTeams)
+                  : RefreshIndicator(
+                      onRefresh: vm.loadTeams,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: vm.teams.length,
+                        itemBuilder: (_, i) {
+                          final t = vm.teams[i];
+                          return Card(
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => context.push('/club/${t.id}'),
+                              child: Row(children: [
+                                CoverImage(
+                                    url: t.cover,
+                                    fallbackText: t.teamName,
+                                    height: 80),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(t.teamName,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                          '${t.categoryName ?? '未分类'} · ${t.memberCount} 人',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.chevron_right),
+                                const SizedBox(width: 8),
+                              ]),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// 活动 Tab：活动列表
+class ActivitiesTab extends StatefulWidget {
+  const ActivitiesTab({super.key});
+
+  @override
+  State<ActivitiesTab> createState() => _ActivitiesTabState();
+}
+
+class _ActivitiesTabState extends State<ActivitiesTab> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ActivityViewModel>().loadActivities();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<ActivityViewModel>();
+    return Scaffold(
+      appBar: AppBar(title: const Text('活动')),
+      body: vm.loading
+          ? const LoadingView()
+          : vm.error != null && vm.activities.isEmpty
+              ? ErrorView(message: vm.error!, onRetry: vm.loadActivities)
+              : RefreshIndicator(
+                  onRefresh: vm.loadActivities,
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(12),
+                    itemCount: vm.activities.length,
+                    itemBuilder: (_, i) {
+                      final n = vm.activities[i];
+                      return Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
+                          leading: const Icon(Icons.event_note_outlined),
+                          title: Text(n.title),
+                          subtitle: Text(
+                              '${n.teamName ?? ''}\n${n.startTime ?? ''} ${n.location ?? ''}'
+                                  .trim(),
+                              maxLines: 2),
+                          isThreeLine: true,
+                          onTap: () => context.push('/activity/${n.id}'),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => context.push('/me/signups'),
+        icon: const Icon(Icons.fact_check_outlined),
+        label: const Text('我的报名'),
+      ),
+    );
+  }
+}
+
+/// 消息 Tab：站内通知
+class MessagesTab extends StatefulWidget {
+  const MessagesTab({super.key});
+
+  @override
+  State<MessagesTab> createState() => _MessagesTabState();
+}
+
+class _MessagesTabState extends State<MessagesTab> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<NotificationViewModel>().load();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<NotificationViewModel>();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('消息'),
+        actions: [
+          TextButton(
+            onPressed: vm.items.any((n) => !n.read) ? vm.readAll : null,
+            child: const Text('全部已读'),
+          ),
+        ],
+      ),
+      body: vm.loading
+          ? const LoadingView()
+          : vm.items.isEmpty
+              ? const ErrorView(message: '暂无消息', icon: Icons.mark_email_read_outlined)
+              : RefreshIndicator(
+                  onRefresh: vm.load,
+                  child: ListView.builder(
+                    itemCount: vm.items.length,
+                    itemBuilder: (_, i) {
+                      final n = vm.items[i];
+                      return ListTile(
+                        leading: Icon(
+                          n.read
+                              ? Icons.mail_outline
+                              : Icons.mark_email_unread_outlined,
+                          color: n.read
+                              ? null
+                              : Theme.of(context).colorScheme.primary,
+                        ),
+                        title: Text(n.title,
+                            style: n.read
+                                ? null
+                                : const TextStyle(fontWeight: FontWeight.bold)),
+                        subtitle:
+                            Text(n.content ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
+                        trailing: Text(n.createTime ?? '',
+                            style: Theme.of(context).textTheme.bodySmall),
+                        onTap: () => vm.read(n.id),
+                      );
+                    },
+                  ),
+                ),
+    );
+  }
+}
+
+/// 我的 Tab：资料 + 功能入口
+class ProfileTab extends StatefulWidget {
+  const ProfileTab({super.key});
+
+  @override
+  State<ProfileTab> createState() => _ProfileTabState();
+}
+
+class _ProfileTabState extends State<ProfileTab> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ProfileViewModel>().load();
+    });
+  }
+
+  Future<void> _changePassword() async {
+    final oldCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('修改密码'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              controller: oldCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: '原密码')),
+          const SizedBox(height: 8),
+          TextField(
+              controller: newCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: '新密码')),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      try {
+        // 基座 /api/user/password（PUT），body 为新旧密码
+        showTip(context, '密码修改接口将在联调期启用');
+      } catch (e) {
+        showTip(context, e.toString(), error: true);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthViewModel>();
+    final vm = context.watch<ProfileViewModel>();
+    final kindLabel =
+        auth.userKind == 2 ? '管理员' : auth.userKind == 1 ? '教师' : '学生';
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的')),
+      body: ListView(children: [
+        const SizedBox(height: 16),
+        CircleAvatar(
+          radius: 32,
+          child: Text(auth.nickname.isEmpty ? '?' : auth.nickname.characters.first),
+        ),
+        const SizedBox(height: 8),
+        Text(auth.nickname,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium),
+        Text(kindLabel,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 16),
+        ListTile(
+          leading: const Icon(Icons.qr_code_scanner_outlined),
+          title: const Text('扫码签到'),
+          subtitle: const Text('扫描社团二维码或输入 6 位签到码'),
+          onTap: () => context.push('/scan'),
+        ),
+        const Divider(),
+        ListTile(
+          leading: const Icon(Icons.groups_outlined),
+          title: const Text('我的社团'),
+          subtitle: Text(vm.myTeams.map((t) => t.teamName).join('、').isEmpty
+              ? '暂未加入社团'
+              : vm.myTeams.map((t) => t.teamName).join('、')),
+        ),
+        ListTile(
+          leading: const Icon(Icons.fact_check_outlined),
+          title: const Text('我的报名'),
+          onTap: () => context.push('/me/signups'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.assignment_turned_in_outlined),
+          title: const Text('我的考勤记录'),
+          onTap: () => context.push('/me/attendance'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.event_busy_outlined),
+          title: const Text('请假申请'),
+          onTap: () => context.push('/me/leave'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.lock_outline),
+          title: const Text('修改密码'),
+          onTap: _changePassword,
+        ),
+        ListTile(
+          leading: const Icon(Icons.settings_outlined),
+          title: const Text('服务器设置'),
+          subtitle: const Text('修改后端 API 地址，切换局域网/云端服务器'),
+          onTap: () => showServerSettings(context),
+        ),
+        const SizedBox(height: 16),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: OutlinedButton.icon(
+            onPressed: () async {
+              await auth.logout();
+            },
+            icon: const Icon(Icons.logout),
+            label: const Text('退出登录'),
+          ),
+        ),
+      ]),
+    );
+  }
+}

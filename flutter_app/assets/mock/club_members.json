@@ -1,0 +1,7 @@
+[
+  {"userId": 2001, "nickName": "李老师", "role": 3, "status": 1, "joinTime": "2025-09-10 10:00:00"},
+  {"userId": 1001, "nickName": "张三", "role": 1, "status": 1, "joinTime": "2025-09-11 12:00:00"},
+  {"userId": 1002, "nickName": "李四", "role": 2, "status": 1, "joinTime": "2025-09-15 16:00:00"},
+  {"userId": 1003, "nickName": "王五", "role": 2, "status": 1, "joinTime": "2025-09-20 09:00:00"},
+  {"userId": 1004, "nickName": "赵六", "role": 2, "status": 1, "joinTime": "2025-10-01 10:00:00"}
+]

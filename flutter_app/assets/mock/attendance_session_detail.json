@@ -1,0 +1,12 @@
+{
+  "id": 101, "teamId": 1, "teamName": "程序设计社团", "title": "第 8 周例行考勤", "code": "483920", "qrToken": "a7f3c2e1b94d",
+  "serverTime": "2026-12-01 12:00:00", "startTime": "2026-12-01 12:00:00", "expireTime": "2026-12-01 12:30:00",
+  "lateMinutes": 5, "status": 1,
+  "members": [
+    {"userId": 2001, "nickName": "李老师", "status": 0, "method": null, "checkinTime": null},
+    {"userId": 1001, "nickName": "张三", "status": 1, "method": "qr", "checkinTime": "2026-12-01 12:02:11"},
+    {"userId": 1002, "nickName": "李四", "status": 1, "method": "code", "checkinTime": "2026-12-01 12:06:40"},
+    {"userId": 1003, "nickName": "王五", "status": 2, "method": "qr", "checkinTime": "2026-12-01 12:09:05"},
+    {"userId": 1004, "nickName": "赵六", "status": 0, "method": null, "checkinTime": null}
+  ]
+}

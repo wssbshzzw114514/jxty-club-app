@@ -1,0 +1,10 @@
+[
+  {"id": 1, "className": "计算机2401", "realName": "张三", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 2, "className": "计算机2401", "realName": "李四", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 3, "className": "计算机2401", "realName": "王五", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 4, "className": "计算机2402", "realName": "赵六", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 5, "className": "计算机2402", "realName": "陈晨", "status": 0, "createTime": "2026-09-01 08:00:00"},
+  {"id": 6, "className": "电子商务2401", "realName": "刘洋", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 7, "className": "机电2401", "realName": "黄敏", "status": 1, "createTime": "2026-09-01 08:00:00"},
+  {"id": 8, "className": "铜加工2401", "realName": "周杰", "status": 1, "createTime": "2026-09-01 08:00:00"}
+]

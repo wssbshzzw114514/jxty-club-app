@@ -1,0 +1,9 @@
+{
+  "id": 501, "teamId": 1, "teamName": "程序设计社团", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "periodType": "monthly", "createTime": "2026-12-01 02:00:00",
+  "items": [
+    {"userId": 1001, "nickName": "张三", "shouldAttend": 4, "attended": 4, "absent": 0, "late": 0, "leave": 0, "rate": 100.0},
+    {"userId": 1002, "nickName": "李四", "shouldAttend": 4, "attended": 3, "absent": 1, "late": 1, "leave": 0, "rate": 75.0},
+    {"userId": 1003, "nickName": "王五", "shouldAttend": 4, "attended": 3, "absent": 0, "late": 1, "leave": 1, "rate": 75.0},
+    {"userId": 1004, "nickName": "赵六", "shouldAttend": 4, "attended": 2, "absent": 2, "late": 0, "leave": 0, "rate": 50.0}
+  ]
+}

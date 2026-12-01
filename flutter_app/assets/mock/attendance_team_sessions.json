@@ -1,0 +1,5 @@
+[
+  {"id": 98, "teamId": 1, "title": "第 7 周加时训练", "code": "112233", "startTime": "2026-11-27 19:00:00", "expireTime": "2026-11-27 19:30:00", "status": 0},
+  {"id": 97, "teamId": 1, "title": "第 7 周例行考勤", "code": "778899", "startTime": "2026-11-25 19:00:00", "expireTime": "2026-11-25 19:15:00", "status": 0},
+  {"id": 96, "teamId": 1, "title": "第 6 周例行考勤", "code": "445566", "startTime": "2026-11-18 19:00:00", "expireTime": "2026-11-18 19:15:00", "status": 0}
+]

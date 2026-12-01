@@ -1,0 +1,22 @@
+{
+  "welcome": "欢迎回来，愿社团生活丰富多彩！",
+  "carousels": [
+    {"imageUrl": "https://picsum.photos/seed/club1/800/400", "linkUrl": ""},
+    {"imageUrl": "https://picsum.photos/seed/club2/800/400", "linkUrl": ""},
+    {"imageUrl": "https://picsum.photos/seed/club3/800/400", "linkUrl": ""}
+  ],
+  "notices": [
+    {"id": 21, "title": "关于 12 月考勤安排的通知", "newsType": "notice", "createTime": "2026-11-30 09:00:00"},
+    {"id": 22, "title": "冬季训练时间调整", "newsType": "notice", "createTime": "2026-11-29 16:00:00"}
+  ],
+  "recommendTeams": [
+    {"id": 1, "teamName": "程序设计社团", "categoryName": "学术科技", "memberCount": 32},
+    {"id": 5, "teamName": "青年志愿者协会", "categoryName": "公益实践", "memberCount": 60},
+    {"id": 6, "teamName": "铜艺创新社团", "categoryName": "学术科技", "memberCount": 18}
+  ],
+  "latestActivities": [
+    {"id": 14, "teamId": 1, "teamName": "程序设计社团", "title": "社团月度例会", "newsType": "activity", "startTime": "2026-12-02 19:00:00", "location": "实训楼 302"},
+    {"id": 11, "teamId": 1, "teamName": "程序设计社团", "title": "2026 秋季算法训练营", "newsType": "activity", "startTime": "2026-12-05 19:00:00", "location": "实训楼 302"},
+    {"id": 12, "teamId": 2, "teamName": "篮球协会", "title": "校际篮球友谊赛", "newsType": "activity", "startTime": "2026-12-10 15:00:00", "location": "体育馆"}
+  ]
+}

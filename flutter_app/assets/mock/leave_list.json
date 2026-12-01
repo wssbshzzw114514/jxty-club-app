@@ -1,0 +1,5 @@
+[
+  {"id": 81, "teamId": 1, "teamName": "程序设计社团", "userId": 1002, "nickName": "李四", "startTime": "2026-11-28 19:00:00", "endTime": "2026-11-28 21:00:00", "reason": "家中有事，需请假一次。", "status": 0, "comment": null, "createTime": "2026-11-27 20:10:00"},
+  {"id": 82, "teamId": 1, "teamName": "程序设计社团", "userId": 1003, "nickName": "王五", "startTime": "2026-12-02 19:00:00", "endTime": "2026-12-02 20:00:00", "reason": "参加技能竞赛集训。", "status": 0, "comment": null, "createTime": "2026-12-01 09:30:00"},
+  {"id": 83, "teamId": 1, "teamName": "程序设计社团", "userId": 1004, "nickName": "赵六", "startTime": "2026-11-20 19:00:00", "endTime": "2026-11-20 21:00:00", "reason": "感冒发烧，需就医。", "status": 1, "comment": "同意，注意身体。", "createTime": "2026-11-20 10:00:00"}
+]

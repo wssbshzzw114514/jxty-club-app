@@ -1,0 +1,47 @@
+# 上云部署编排（v1 交付但不依赖；本地开发用 H2 文件库零依赖启动）
+# 用法：先在项目根目录创建 .env（JWT_SECRET/DB_PASSWORD），再 docker compose up -d
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-club123456}
+      MYSQL_DATABASE: club
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 首次启动自动建表（MySQL 8 直接执行方言中立的 schema + 迁移）
+      - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./backend/db/migration-v1.sql:/docker-entrypoint-initdb.d/02-migration-v1.sql:ro
+      - ./backend/db/seed-admin.sql:/docker-entrypoint-initdb.d/03-seed-admin.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${DB_PASSWORD:-club123456}"]
+      interval: 10s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8888:8888"
+    environment:
+      # 一行切换数据库：本地 H2 → 云上 MySQL 8
+      DB_URL: jdbc:mysql://mysql:3306/club?characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      DB_USERNAME: root
+      DB_PASSWORD: ${DB_PASSWORD:-club123456}
+      DB_DRIVER: com.mysql.cj.jdbc.Driver
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中设置 JWT_SECRET（>=32字节）}
+      UPLOAD_PATH: /app/uploads/
+      CORS_ORIGINS: "*"
+      # 云上由 MySQL 初始化脚本建表，关闭应用侧 sql.init 避免重复
+      SPRING_SQL_INIT_MODE: never
+    volumes:
+      - uploads:/app/uploads
+
+volumes:
+  mysql-data:
+  uploads:

@@ -1,0 +1,8 @@
+[
+  {"id": 1, "teamName": "程序设计社团", "categoryId": 1, "categoryName": "学术科技", "memberCount": 32, "intro": "面向全校同学的程序设计兴趣社团，定期举办算法训练与项目实战。", "createTime": "2025-09-10 10:00:00"},
+  {"id": 2, "teamName": "篮球协会", "categoryId": 4, "categoryName": "体育竞技", "memberCount": 45, "intro": "校内篮球爱好者聚集地，每周三、五下午集训。", "createTime": "2025-09-12 15:00:00"},
+  {"id": 3, "teamName": "文学社", "categoryId": 2, "categoryName": "文化艺术", "memberCount": 28, "intro": "读书、写作、朗诵，每月一期社刊。", "createTime": "2025-09-15 09:30:00"},
+  {"id": 4, "teamName": "摄影协会", "categoryId": 2, "categoryName": "文化艺术", "memberCount": 21, "intro": "用镜头记录校园生活，定期组织外拍。", "createTime": "2025-10-08 14:00:00"},
+  {"id": 5, "teamName": "青年志愿者协会", "categoryId": 3, "categoryName": "公益实践", "memberCount": 60, "intro": "服务校园、回馈社会，长期开展志愿服务项目。", "createTime": "2025-09-01 08:00:00"},
+  {"id": 6, "teamName": "铜艺创新社团", "categoryId": 1, "categoryName": "学术科技", "memberCount": 18, "intro": "结合铜产业特色，开展铜工艺设计与创新实践。", "createTime": "2026-03-01 10:00:00"}
+]

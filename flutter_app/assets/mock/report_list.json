@@ -1,0 +1,6 @@
+[
+  {"id": 501, "teamId": 1, "teamName": "程序设计社团", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "periodType": "monthly", "createTime": "2026-12-01 02:00:00"},
+  {"id": 502, "teamId": 1, "teamName": "程序设计社团", "periodStart": "2026-11-24", "periodEnd": "2026-11-30", "periodType": "weekly", "createTime": "2026-12-01 02:00:00"},
+  {"id": 503, "teamId": 1, "teamName": "程序设计社团", "periodStart": "2026-11-30", "periodEnd": "2026-11-30", "periodType": "daily", "createTime": "2026-12-01 02:00:00"},
+  {"id": 504, "teamId": 2, "teamName": "篮球协会", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "periodType": "monthly", "createTime": "2026-12-01 02:00:00"}
+]

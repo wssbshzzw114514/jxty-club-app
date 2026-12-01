@@ -1,0 +1,5 @@
+[
+  {"id": 901, "sessionId": 96, "teamName": "程序设计社团", "title": "第 6 周例行考勤", "status": 1, "method": "qr", "checkinTime": "2026-11-18 19:01:12"},
+  {"id": 902, "sessionId": 97, "teamName": "程序设计社团", "title": "第 7 周例行考勤", "status": 2, "method": "code", "checkinTime": "2026-11-25 19:08:47"},
+  {"id": 903, "sessionId": 98, "teamName": "程序设计社团", "title": "第 7 周加时训练", "status": 0, "method": null, "checkinTime": null}
+]

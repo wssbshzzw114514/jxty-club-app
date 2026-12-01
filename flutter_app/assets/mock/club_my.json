@@ -1,0 +1,4 @@
+[
+  {"id": 1, "teamName": "程序设计社团", "categoryId": 1, "categoryName": "学术科技", "memberCount": 32},
+  {"id": 2, "teamName": "篮球协会", "categoryId": 4, "categoryName": "体育竞技", "memberCount": 45}
+]

@@ -1,0 +1,8 @@
+[
+  {"id": 11, "teamId": 1, "teamName": "程序设计社团", "title": "2026 秋季算法训练营", "newsType": "activity", "location": "实训楼 302", "startTime": "2026-12-05 19:00:00", "endTime": "2026-12-05 21:00:00", "content": "面向全校的算法入门训练营，请携带笔记本电脑。", "createTime": "2026-11-20 10:00:00"},
+  {"id": 12, "teamId": 2, "teamName": "篮球协会", "title": "校际篮球友谊赛", "newsType": "activity", "location": "体育馆", "startTime": "2026-12-10 15:00:00", "endTime": "2026-12-10 17:00:00", "content": "与市技师学院篮球队友谊赛，欢迎观战。", "createTime": "2026-11-25 09:00:00"},
+  {"id": 13, "teamId": 5, "teamName": "青年志愿者协会", "title": "社区敬老志愿服务", "newsType": "activity", "location": "铜官区敬老院", "startTime": "2026-12-15 08:30:00", "endTime": "2026-12-15 11:30:00", "content": "敬老院陪伴服务，报名后统一乘车前往。", "createTime": "2026-11-28 14:00:00"},
+  {"id": 14, "teamId": 1, "teamName": "程序设计社团", "title": "社团月度例会", "newsType": "activity", "location": "实训楼 302", "startTime": "2026-12-02 19:00:00", "endTime": "2026-12-02 20:00:00", "content": "月度工作总结与下期计划讨论。", "createTime": "2026-11-29 08:00:00"},
+  {"id": 21, "teamId": 1, "teamName": "程序设计社团", "title": "关于 12 月考勤安排的通知", "newsType": "notice", "content": "本月考勤改为每周二晚 7 点，请相互转告。", "createTime": "2026-11-30 09:00:00"},
+  {"id": 22, "teamId": 2, "teamName": "篮球协会", "title": "冬季训练时间调整", "newsType": "notice", "content": "因天气原因，冬季训练调整至室内馆。", "createTime": "2026-11-29 16:00:00"}
+]

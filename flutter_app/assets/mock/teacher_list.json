@@ -1,0 +1,5 @@
+[
+  {"id": 301, "username": "teacher01", "realName": "李老师", "phone": "13800000001", "createTime": "2026-08-20 09:00:00"},
+  {"id": 302, "username": "teacher02", "realName": "王老师", "phone": "13800000002", "createTime": "2026-08-20 09:00:00"},
+  {"id": 303, "username": "teacher03", "realName": "赵老师", "phone": "13800000003", "createTime": "2026-08-25 10:30:00"}
+]

@@ -1,0 +1,268 @@
+// 登录页：学生三步核验（班级→姓名→身份证）+ 教师/管理员账号密码
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/models/models.dart';
+import '../../data/repositories/repositories.dart';
+import '../../viewmodels/auth_view_model.dart';
+import '../widgets/common.dart';
+import '../widgets/server_settings.dart';
+
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  AuthProviders _providers = AuthProviders(wechat: false);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProviders();
+  }
+
+  Future<void> _loadProviders() async {
+    try {
+      final p = await Repos.auth.providers();
+      if (mounted) setState(() => _providers = p);
+    } catch (_) {
+      // providers 失败不阻塞登录
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthViewModel>();
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(Icons.groups_rounded,
+                      size: 64, color: Theme.of(context).colorScheme.primary),
+                  const SizedBox(height: 8),
+                  Text('校园社团管理',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  const SizedBox(height: 24),
+                  DefaultTabController(
+                    length: 2,
+                    child: Column(children: [
+                      const TabBar(tabs: [
+                        Tab(text: '学生登录'),
+                        Tab(text: '教师 / 管理员'),
+                      ]),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        height: 380,
+                        child: TabBarView(children: [
+                          _StudentLoginForm(auth: auth),
+                          _TeacherLoginForm(auth: auth),
+                        ]),
+                      ),
+                    ]),
+                  ),
+                  if (_providers.wechat) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          showTip(context, '微信登录将于 v2 版本开放'),
+                      icon: const Icon(Icons.wechat),
+                      label: const Text('微信登录'),
+                    ),
+                  ],
+                  if (auth.error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(auth.error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ],
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () => showServerSettings(context),
+                    icon: const Icon(Icons.settings_outlined, size: 18),
+                    label: const Text('服务器设置'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 学生三步核验：选班级 → 选姓名 → 输身份证号
+class _StudentLoginForm extends StatefulWidget {
+  final AuthViewModel auth;
+  const _StudentLoginForm({required this.auth});
+
+  @override
+  State<_StudentLoginForm> createState() => _StudentLoginFormState();
+}
+
+class _StudentLoginFormState extends State<_StudentLoginForm> {
+  final _idCardCtrl = TextEditingController();
+  List<String> _classes = [];
+  List<String> _names = [];
+  String? _className;
+  String? _realName;
+  bool _loadingRoster = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadClasses();
+  }
+
+  Future<void> _loadClasses() async {
+    setState(() => _loadingRoster = true);
+    try {
+      final classes = await Repos.roster.classes();
+      if (mounted) setState(() => _classes = classes);
+    } catch (_) {
+      if (mounted) showTip(context, '班级列表加载失败', error: true);
+    }
+    if (mounted) setState(() => _loadingRoster = false);
+  }
+
+  Future<void> _loadNames(String className) async {
+    try {
+      final names = await Repos.roster.names(className);
+      if (mounted) setState(() => _names = names);
+    } catch (_) {
+      if (mounted) showTip(context, '学生名单加载失败', error: true);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_className == null || _realName == null || _idCardCtrl.text.isEmpty) {
+      showTip(context, '请完整选择班级、姓名并输入身份证号', error: true);
+      return;
+    }
+    final ok = await widget.auth
+        .studentLogin(_className!, _realName!, _idCardCtrl.text.trim());
+    if (!ok && mounted) {
+      showTip(context, widget.auth.error ?? '登录失败', error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loadingRoster) return const LoadingView(tip: '加载班级…');
+    return ListView(children: [
+      DropdownButtonFormField<String>(
+        initialValue: _className,
+        decoration: const InputDecoration(labelText: '第一步：选择班级', prefixIcon: Icon(Icons.class_)),
+        items: _classes
+            .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+            .toList(),
+        onChanged: (v) => setState(() {
+          _className = v;
+          _realName = null;
+          _names = [];
+          if (v != null) _loadNames(v);
+        }),
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        initialValue: _realName,
+        decoration: const InputDecoration(
+            labelText: '第二步：选择姓名', prefixIcon: Icon(Icons.person_outline)),
+        items: _names
+            .map((n) => DropdownMenuItem(value: n, child: Text(n)))
+            .toList(),
+        onChanged: _className == null
+            ? null
+            : (v) => setState(() => _realName = v),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _idCardCtrl,
+        obscureText: true,
+        keyboardType: TextInputType.number,
+        maxLength: 18,
+        decoration: const InputDecoration(
+            labelText: '第三步：输入身份证号', prefixIcon: Icon(Icons.badge_outlined)),
+      ),
+      const SizedBox(height: 8),
+      FilledButton(
+        onPressed: widget.auth.loading ? null : _submit,
+        child: widget.auth.loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : const Text('核验登录'),
+      ),
+    ]);
+  }
+}
+
+/// 教师 / 管理员账号密码登录
+class _TeacherLoginForm extends StatefulWidget {
+  final AuthViewModel auth;
+  const _TeacherLoginForm({required this.auth});
+
+  @override
+  State<_TeacherLoginForm> createState() => _TeacherLoginFormState();
+}
+
+class _TeacherLoginFormState extends State<_TeacherLoginForm> {
+  final _userCtrl = TextEditingController();
+  final _pwdCtrl = TextEditingController();
+
+  Future<void> _submit() async {
+    if (_userCtrl.text.isEmpty || _pwdCtrl.text.isEmpty) {
+      showTip(context, '请输入账号和密码', error: true);
+      return;
+    }
+    final ok = await widget.auth
+        .teacherLogin(_userCtrl.text.trim(), _pwdCtrl.text.trim());
+    if (!ok && mounted) {
+      showTip(context, widget.auth.error ?? '登录失败', error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(children: [
+      TextField(
+        controller: _userCtrl,
+        decoration: const InputDecoration(
+            labelText: '账号', prefixIcon: Icon(Icons.account_circle_outlined)),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _pwdCtrl,
+        obscureText: true,
+        decoration: const InputDecoration(
+            labelText: '密码', prefixIcon: Icon(Icons.lock_outline)),
+        onSubmitted: (_) => _submit(),
+      ),
+      const SizedBox(height: 8),
+      Text('管理员创建的初始账号，登录后可在"我的"修改密码',
+          style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 12),
+      FilledButton(
+        onPressed: widget.auth.loading ? null : _submit,
+        child: widget.auth.loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : const Text('登录'),
+      ),
+    ]);
+  }
+}
