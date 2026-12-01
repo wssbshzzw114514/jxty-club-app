@@ -683,12 +683,73 @@ class _MyClubsPageState extends State<MyClubsPage> {
                       leading: const Icon(Icons.groups_outlined),
                       title: Text(team.teamName),
                       subtitle: Text(team.categoryName ?? '未分类'),
+                      // v1.4：点进查看成员（不含联系方式）
+                      onTap: () =>
+                          context.push('/club/${team.id}/members'),
                       trailing: TextButton(
                         onPressed: () => _quit(team),
                         child: const Text('申请退出'),
                       ),
                     );
                   },
+                ),
+    );
+  }
+}
+
+/// 社团成员列表（学生视角，v1.4）：可查看成员与身份，不展示联系方式
+class ClubMembersPage extends StatefulWidget {
+  final int clubId;
+  const ClubMembersPage({super.key, required this.clubId});
+
+  @override
+  State<ClubMembersPage> createState() => _ClubMembersPageState();
+}
+
+class _ClubMembersPageState extends State<ClubMembersPage> {
+  List<Member> _members = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _members = await Repos.club.members(widget.clubId);
+    } catch (_) {
+      _members = [];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('社团成员')),
+      body: _loading
+          ? const LoadingView()
+          : _members.isEmpty
+              ? const ErrorView(message: '暂无成员', icon: Icons.groups_outlined)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView.separated(
+                    itemCount: _members.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final m = _members[i];
+                      return ListTile(
+                        leading: CircleAvatar(
+                            child: Text(m.nickName.characters.first)),
+                        title: Text(m.nickName),
+                        // 学生不可见联系方式，仅展示身份
+                        trailing: Text(m.roleLabel),
+                      );
+                    },
+                  ),
                 ),
     );
   }

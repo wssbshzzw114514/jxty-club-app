@@ -219,6 +219,12 @@ abstract class TeacherDataSource {
   Future<List<Teacher>> list();
   Future<void> bindTeam(int id, int teamId);
   Future<void> unbindTeam(int id, int teamId);
+  /// v1.4 编辑教师信息（姓名/手机号/可选密码）
+  Future<void> update(int id, {String? realName, String? phone, String? password});
+  /// v1.4 删除教师（逻辑删除）
+  Future<void> delete(int id);
+  /// v1.4 批量删除教师
+  Future<void> batchDelete(List<int> ids);
 }
 
 class TeacherApiDataSource extends ApiDataSource implements TeacherDataSource {
@@ -231,9 +237,13 @@ class TeacherApiDataSource extends ApiDataSource implements TeacherDataSource {
           data: {'username': username, 'password': password, 'realName': realName, 'phone': phone});
 
   @override
-  Future<List<Teacher>> list() async => (await api.get('/api/teacher/list') as List)
-      .map((e) => Teacher.fromJson((e as Map).cast<String, dynamic>()))
-      .toList();
+  Future<List<Teacher>> list() async {
+    final data = await api.get('/api/teacher/list');
+    final list = data is Map ? (data['records'] as List? ?? []) : (data as List);
+    return list
+        .map((e) => Teacher.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
 
   @override
   Future<void> bindTeam(int id, int teamId) =>
@@ -242,6 +252,21 @@ class TeacherApiDataSource extends ApiDataSource implements TeacherDataSource {
   @override
   Future<void> unbindTeam(int id, int teamId) =>
       api.put('/api/teacher/$id/unbind-team', data: {'teamId': teamId});
+
+  @override
+  Future<void> update(int id, {String? realName, String? phone, String? password}) =>
+      api.put('/api/teacher/$id', data: {
+        if (realName != null) 'realName': realName,
+        if (phone != null) 'phone': phone,
+        if (password != null) 'password': password,
+      });
+
+  @override
+  Future<void> delete(int id) => api.delete('/api/teacher/$id');
+
+  @override
+  Future<void> batchDelete(List<int> ids) =>
+      api.post('/api/teacher/batch-delete', data: {'ids': ids});
 }
 
 class TeacherMockDataSource implements TeacherDataSource {
@@ -273,14 +298,52 @@ class TeacherMockDataSource implements TeacherDataSource {
   }
 
   @override
-  Future<List<Teacher>> list() async =>
-      _store.teachers.map((e) => Teacher.fromJson(e)).toList();
+  Future<List<Teacher>> list() async => _store.teachers
+      .where((e) => (e['deleted'] ?? 0) != 1)
+      .map((e) => Teacher.fromJson(e))
+      .toList();
 
   @override
   Future<void> bindTeam(int id, int teamId) async => _setTeam(id, teamId);
 
   @override
   Future<void> unbindTeam(int id, int teamId) async => _setTeam(id, null);
+
+  @override
+  Future<void> update(int id, {String? realName, String? phone, String? password}) async {
+    final t = _store.teachers.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (t.isEmpty) return;
+    if (realName != null && realName.trim().isNotEmpty) t['realName'] = realName.trim();
+    if (phone != null) t['phone'] = phone.trim();
+    if (password != null && password.isNotEmpty) t['password'] = password;
+    await _store.persist();
+  }
+
+  @override
+  Future<void> delete(int id) async => _markDeleted(id);
+
+  @override
+  Future<void> batchDelete(List<int> ids) async {
+    for (final id in ids) {
+      await _markDeleted(id, persist: false);
+    }
+    await _store.persist();
+  }
+
+  Future<void> _markDeleted(int id, {bool persist = true}) async {
+    final t = _store.teachers.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (t.isNotEmpty) {
+      t['deleted'] = 1;
+      // 同步禁用登录账号
+      final acc = _store.accounts.firstWhere(
+          (a) => a['username'] == t['username'],
+          orElse: () => <String, dynamic>{});
+      if (acc.isNotEmpty) acc['disabled'] = 1;
+    }
+    if (persist) await _store.persist();
+  }
 
   Future<void> _setTeam(int id, int? teamId) async {
     final t = _store.teachers.firstWhere((x) => x['id'] == id,
@@ -817,10 +880,22 @@ abstract class ConfigDataSource {
   Future<void> update(Map<String, dynamic> configs);
   Future<ReportSchedule> getSchedule();
   Future<void> saveSchedule(ReportSchedule schedule);
+  /// v1.4：管理员联系方式（学生"联系管理员成立社团"用）
+  Future<({String name, String phone})> adminContact();
 }
 
 class ConfigApiDataSource extends ApiDataSource implements ConfigDataSource {
   ConfigApiDataSource(super.api);
+
+  @override
+  Future<({String name, String phone})> adminContact() async {
+    final data = (await api.get('/api/config/admin-contact') as Map)
+        .cast<String, dynamic>();
+    return (
+      name: (data['name'] ?? '社团管理员').toString(),
+      phone: (data['phone'] ?? '').toString(),
+    );
+  }
 
   @override
   Future<Map<String, dynamic>> getAll() async =>
@@ -842,6 +917,26 @@ class ConfigApiDataSource extends ApiDataSource implements ConfigDataSource {
 
 class ConfigMockDataSource implements ConfigDataSource {
   final LocalStore _store = LocalStore.instance;
+
+  @override
+  Future<({String name, String phone})> adminContact() async {
+    final cfg = _store.configs;
+    final phone = (cfg['admin.contact'] ?? '').toString();
+    final name = (cfg['admin.contactName'] ?? '社团管理员').toString();
+    if (phone.isNotEmpty) {
+      return (name: name, phone: phone);
+    }
+    // 回落：取第一个管理员账号的手机号
+    final admins = _store.admins;
+    if (admins.isNotEmpty) {
+      final a = admins.first;
+      return (
+        name: (a['realName'] ?? name).toString(),
+        phone: (a['phone'] ?? '').toString(),
+      );
+    }
+    return (name: name, phone: '');
+  }
 
   @override
   Future<Map<String, dynamic>> getAll() async => Map.of(_store.configs);

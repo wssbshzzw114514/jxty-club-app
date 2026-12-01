@@ -282,6 +282,8 @@ class AppNotification {
 
 /// 社团成员：role 0 普通成员 / 1 社团管理员 / 2 社长 / 3 指导教师（对齐后端契约）
 class Member {
+  /// member 表主键（批量移除/改角色需要）
+  final int id;
   final int userId;
   final String nickName;
   final int role;
@@ -289,6 +291,7 @@ class Member {
   final String? joinTime;
 
   Member({
+    this.id = 0,
     required this.userId,
     required this.nickName,
     this.role = 0,
@@ -304,7 +307,10 @@ class Member {
               ? '管理员'
               : '成员';
 
+  bool get isPresident => role == 2;
+
   factory Member.fromJson(Map<String, dynamic> json) => Member(
+        id: json['id'] as int? ?? 0,
         userId: json['userId'] as int? ?? 0,
         nickName: (json['nickName'] ?? json['nickname'] ?? '').toString(),
         role: json['role'] as int? ?? 0,
@@ -467,6 +473,8 @@ class AttendanceSession {
 class SessionMember {
   final int userId;
   final String nickName;
+  final String? className;
+  final String? phone;
   final int status;
   final String? method; // qr / code / manual
   final String? checkinTime;
@@ -474,6 +482,8 @@ class SessionMember {
   SessionMember({
     required this.userId,
     required this.nickName,
+    this.className,
+    this.phone,
     this.status = 0,
     this.method,
     this.checkinTime,
@@ -481,9 +491,19 @@ class SessionMember {
 
   bool get checked => status == 1 || status == 2;
 
+  String get statusLabel => status == 1
+      ? '出勤'
+      : status == 2
+          ? '迟到'
+          : status == 3
+              ? '请假'
+              : '缺勤';
+
   factory SessionMember.fromJson(Map<String, dynamic> json) => SessionMember(
         userId: json['userId'] as int? ?? 0,
         nickName: (json['nickName'] ?? '').toString(),
+        className: json['className']?.toString(),
+        phone: json['phone']?.toString(),
         status: json['status'] as int? ?? 0,
         method: json['method']?.toString(),
         checkinTime: json['checkinTime']?.toString(),

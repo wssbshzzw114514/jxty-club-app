@@ -53,6 +53,7 @@ public class AttendanceController {
     private final PermissionService permissionService;
     private final MemberService memberService;
     private final UserService userService;
+    private final fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper;
 
     /** HMAC 密钥与 JWT 同源（环境变量 JWT_SECRET） */
     private final String jwtSecret;
@@ -62,17 +63,49 @@ public class AttendanceController {
                                 PermissionService permissionService,
                                 MemberService memberService,
                                 UserService userService,
+                                fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper,
                                 @Value("${jwt.secret}") String jwtSecret) {
         this.sessionMapper = sessionMapper;
         this.recordMapper = recordMapper;
         this.permissionService = permissionService;
         this.memberService = memberService;
         this.userService = userService;
+        this.studentRosterMapper = studentRosterMapper;
         this.jwtSecret = jwtSecret;
     }
 
     private static String now() {
         return LocalDateTime.now(ZONE).format(TIME_FORMAT);
+    }
+
+    /**
+     * 反查学生身份 [className, phone]：username=stu_{rosterId} → 花名册；回落 user.phone
+     */
+    private String[] resolveIdentity(Long userId) {
+        User user = userService.getById(userId);
+        if (user == null) {
+            return new String[]{null, null};
+        }
+        String className = null;
+        String phone = user.getPhone();
+        String username = user.getUsername();
+        if (username != null && username.startsWith("stu_")) {
+            try {
+                long rosterId = Long.parseLong(username.substring("stu_".length()));
+                fun.wsss.web.roster.entity.StudentRoster roster = studentRosterMapper.selectById(rosterId);
+                if (roster != null) {
+                    if (roster.getClassName() != null) {
+                        className = roster.getClassName();
+                    }
+                    if (roster.getPhone() != null) {
+                        phone = roster.getPhone();
+                    }
+                }
+            } catch (NumberFormatException ignore) {
+                // 非标准 stu_ 前缀，忽略
+            }
+        }
+        return new String[]{className, phone};
     }
 
     private static String fmt(Date date) {
@@ -176,6 +209,10 @@ public class AttendanceController {
                         User user = userService.getById(uid);
                         return user == null ? null : user.getNickname();
                     }));
+            // v1.4：补充班级/手机号，便于场次报表精确识别（班级+姓名+手机号）
+            String[] identity = resolveIdentity(member.getUserId());
+            item.put("className", identity[0]);
+            item.put("phone", identity[1]);
             item.put("role", member.getRole());
             AttendanceRecord record = byUser.get(member.getUserId());
             item.put("status", record == null ? null : record.getStatus());

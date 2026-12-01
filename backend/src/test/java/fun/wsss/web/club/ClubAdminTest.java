@@ -145,13 +145,14 @@ class ClubAdminTest {
                         .content("{\"role\":0}"))
                 .andExpect(jsonPath("$.msg").value("不能修改自己的角色"));
 
-        // 换个目标：同为社长
+        // 换个目标：同为社长 —— v1.4 允许管理社长（可降级为社团管理员）
         given(memberService.getById(109L)).willReturn(membership(9L, TEAM_ID, 2));
+        given(memberService.updateById(any())).willReturn(true);
         mockMvc.perform(put("/api/club/" + TEAM_ID + "/member/109")
                         .header("token", token(PRESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"role\":1}"))
-                .andExpect(jsonPath("$.msg").value("不能修改社长"));
+                .andExpect(jsonPath("$.code").value(200));
     }
 
     @Test

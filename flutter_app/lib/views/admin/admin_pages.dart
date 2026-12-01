@@ -6,9 +6,9 @@ import 'package:provider/provider.dart';
 
 import '../../core/session.dart';
 import '../../data/models/models.dart';
+import '../../data/repositories/repositories.dart';
+import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
-import '../../viewmodels/student_viewmodels.dart';
-import '../student/student_tabs.dart';
 import '../widgets/common.dart';
 
 /// 工作台：总览统计 + 待审批社团
@@ -122,7 +122,7 @@ class _AdminWorkbenchTabState extends State<AdminWorkbenchTab> {
       );
 }
 
-/// 社团与分类 Tab（管理员）：复用社团浏览组件
+/// 社团管理 Tab（管理员）：列出全部社团，支持批量增删与重命名（v1.4）
 class AdminTeamsTab extends StatefulWidget {
   const AdminTeamsTab({super.key});
 
@@ -131,16 +131,217 @@ class AdminTeamsTab extends StatefulWidget {
 }
 
 class _AdminTeamsTabState extends State<AdminTeamsTab> {
+  List<Team> _teams = [];
+  bool _loading = true;
+  bool _selectMode = false;
+  final Set<int> _selected = {};
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<ClubBrowseViewModel>().init();
-    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final page = await Repos.club.teamList(currentPage: 1);
+      _teams = page.records;
+    } catch (_) {
+      _teams = [];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _batchCreate() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量新增社团'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 6,
+          decoration: const InputDecoration(
+            labelText: '社团名称（一行一个）',
+            alignLabelWithHint: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('创建')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final names = ctrl.text
+          .split(RegExp(r'[\n,，]'))
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (names.isEmpty) return;
+      try {
+        await Repos.club.batchCreateTeams(names);
+        if (mounted) {
+          showTip(context, '已创建 ${names.length} 个社团');
+          _load();
+        }
+      } catch (e) {
+        if (mounted) showTip(context, e.toString(), error: true);
+      }
+    }
+  }
+
+  Future<void> _batchDelete() async {
+    if (_selected.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除社团'),
+        content: Text('确定删除选中的 ${_selected.length} 个社团吗？其成员关系也会一并清理。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      try {
+        await Repos.club.batchDeleteTeams(_selected.toList());
+        if (mounted) {
+          setState(() {
+            _selected.clear();
+            _selectMode = false;
+          });
+          showTip(context, '已删除');
+          _load();
+        }
+      } catch (e) {
+        if (mounted) showTip(context, e.toString(), error: true);
+      }
+    }
+  }
+
+  Future<void> _rename(Team t) async {
+    final ctrl = TextEditingController(text: t.teamName);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名社团'),
+        content: TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(labelText: '社团名称')),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty && mounted) {
+      try {
+        await Repos.club.updateTeam(t.id, ctrl.text.trim());
+        if (mounted) {
+          showTip(context, '已保存');
+          _load();
+        }
+      } catch (e) {
+        if (mounted) showTip(context, e.toString(), error: true);
+      }
+    }
   }
 
   @override
-  Widget build(BuildContext context) => const ClubsTab();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_selectMode ? '已选 ${_selected.length} 个' : '社团管理'),
+        actions: [
+          if (_selectMode)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              onPressed: _selected.isEmpty ? null : _batchDelete,
+            ),
+          TextButton(
+            onPressed: () => setState(() {
+              _selectMode = !_selectMode;
+              _selected.clear();
+            }),
+            child: Text(_selectMode ? '取消' : '多选'),
+          ),
+        ],
+      ),
+      floatingActionButton: _selectMode
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _batchCreate,
+              icon: const Icon(Icons.add),
+              label: const Text('批量新增'),
+            ),
+      body: _loading
+          ? const LoadingView()
+          : _teams.isEmpty
+              ? const ErrorView(message: '暂无社团', icon: Icons.groups_outlined)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView.builder(
+                    itemCount: _teams.length,
+                    itemBuilder: (_, i) {
+                      final t = _teams[i];
+                      final checked = _selected.contains(t.id);
+                      return ListTile(
+                        leading: _selectMode
+                            ? Checkbox(
+                                value: checked,
+                                onChanged: (v) => setState(() {
+                                  if (v == true) {
+                                    _selected.add(t.id);
+                                  } else {
+                                    _selected.remove(t.id);
+                                  }
+                                }),
+                              )
+                            : const Icon(Icons.groups_outlined),
+                        title: Text(t.teamName),
+                        subtitle: Text(
+                            '${t.categoryName ?? '未分类'} · ${t.memberCount} 人'),
+                        trailing: _selectMode
+                            ? null
+                            : PopupMenuButton<String>(
+                                onSelected: (v) {
+                                  if (v == 'open') context.go('/admin/more');
+                                  if (v == 'rename') _rename(t);
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'rename', child: Text('重命名')),
+                                ],
+                              ),
+                        onTap: _selectMode
+                            ? () => setState(() {
+                                  if (checked) {
+                                    _selected.remove(t.id);
+                                  } else {
+                                    _selected.add(t.id);
+                                  }
+                                })
+                            : () => context.push('/club/${t.id}'),
+                      );
+                    },
+                  ),
+                ),
+    );
+  }
 }
 
 /// 教师管理（§2.3）
@@ -152,6 +353,9 @@ class TeacherManagePage extends StatefulWidget {
 }
 
 class _TeacherManagePageState extends State<TeacherManagePage> {
+  final Set<int> _selected = {};
+  bool _selectMode = false;
+
   @override
   void initState() {
     super.initState();
@@ -203,15 +407,131 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
     }
   }
 
+  Future<void> _edit(Teacher t) async {
+    final nameCtrl = TextEditingController(text: t.realName);
+    final phoneCtrl = TextEditingController(text: t.phone ?? '');
+    final pwdCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('编辑教师 · ${t.username}'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: '姓名')),
+          TextField(
+              controller: phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: '手机号')),
+          TextField(
+              controller: pwdCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                  labelText: '重置密码（留空不修改）')),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final vm = context.read<TeacherViewModel>();
+      final err = await vm.update(
+        t.id,
+        realName: nameCtrl.text.trim(),
+        phone: phoneCtrl.text.trim(),
+        password: pwdCtrl.text.trim().isEmpty ? null : pwdCtrl.text.trim(),
+      );
+      if (mounted) showTip(context, err ?? '已保存', error: err != null);
+    }
+  }
+
+  Future<void> _delete(Teacher t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除教师'),
+        content: Text('确定删除「${t.realName}」吗？删除后该账号将无法登录。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final vm = context.read<TeacherViewModel>();
+      final err = await vm.remove(t.id);
+      if (mounted) showTip(context, err ?? '已删除', error: err != null);
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selected.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除教师'),
+        content: Text('确定删除选中的 ${_selected.length} 位教师吗？'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final vm = context.read<TeacherViewModel>();
+      final err = await vm.batchRemove(_selected.toList());
+      if (mounted) {
+        setState(() {
+          _selected.clear();
+          _selectMode = false;
+        });
+        showTip(context, err ?? '已删除', error: err != null);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TeacherViewModel>();
     return Scaffold(
-      appBar: AppBar(title: const Text('教师管理')),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _create,
-        child: const Icon(Icons.person_add_alt),
+      appBar: AppBar(
+        title: Text(_selectMode ? '已选 ${_selected.length} 位' : '教师管理'),
+        actions: [
+          if (_selectMode)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: '批量删除',
+              onPressed: _selected.isEmpty ? null : _deleteSelected,
+            ),
+          TextButton(
+            onPressed: () => setState(() {
+              _selectMode = !_selectMode;
+              _selected.clear();
+            }),
+            child: Text(_selectMode ? '取消' : '多选'),
+          ),
+        ],
       ),
+      floatingActionButton: _selectMode
+          ? null
+          : FloatingActionButton(
+              onPressed: _create,
+              child: const Icon(Icons.person_add_alt),
+            ),
       body: vm.loading
           ? const LoadingView()
           : vm.error != null && vm.teachers.isEmpty
@@ -222,11 +542,44 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
                     itemCount: vm.teachers.length,
                     itemBuilder: (_, i) {
                       final t = vm.teachers[i];
+                      final checked = _selected.contains(t.id);
                       return ListTile(
-                        leading:
-                            CircleAvatar(child: Text(t.realName.characters.first)),
+                        leading: _selectMode
+                            ? Checkbox(
+                                value: checked,
+                                onChanged: (v) => setState(() {
+                                  if (v == true) {
+                                    _selected.add(t.id);
+                                  } else {
+                                    _selected.remove(t.id);
+                                  }
+                                }),
+                              )
+                            : CircleAvatar(
+                                child: Text(t.realName.characters.first)),
                         title: Text(t.realName),
                         subtitle: Text('${t.username} · ${t.phone ?? '-'}'),
+                        trailing: _selectMode
+                            ? null
+                            : PopupMenuButton<String>(
+                                onSelected: (v) {
+                                  if (v == 'edit') _edit(t);
+                                  if (v == 'delete') _delete(t);
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'edit', child: Text('编辑信息')),
+                                  PopupMenuItem(value: 'delete', child: Text('删除')),
+                                ],
+                              ),
+                        onTap: _selectMode
+                            ? () => setState(() {
+                                  if (checked) {
+                                    _selected.remove(t.id);
+                                  } else {
+                                    _selected.add(t.id);
+                                  }
+                                })
+                            : null,
                       );
                     },
                   ),
@@ -503,6 +856,34 @@ class AdminMoreTab extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+              // v1.4：超级管理员退出登录
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('退出登录'),
+                        content: const Text('确定要退出当前账号吗？'),
+                        actions: [
+                          TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('取消')),
+                          FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('退出')),
+                        ],
+                      ),
+                    );
+                    if (ok == true && context.mounted) {
+                      await context.read<AuthViewModel>().logout();
+                    }
+                  },
+                  icon: const Icon(Icons.logout),
+                  label: const Text('退出登录'),
+                ),
+              ),
             ]),
     );
   }
@@ -759,7 +1140,17 @@ class _AdminReportListPageState extends State<AdminReportListPage> {
   Widget build(BuildContext context) {
     final vm = context.watch<ReportViewModel>();
     return Scaffold(
-      appBar: AppBar(title: const Text('签到数据总览')),
+      appBar: AppBar(
+        title: const Text('签到数据总览'),
+        actions: [
+          // v1.4：按场次查看（每次开课签到情况）
+          TextButton.icon(
+            onPressed: () => context.push('/manager/sessions'),
+            icon: const Icon(Icons.event_repeat_outlined, size: 18),
+            label: const Text('按场次'),
+          ),
+        ],
+      ),
       body: vm.loading
           ? const LoadingView()
           : vm.reports.isEmpty

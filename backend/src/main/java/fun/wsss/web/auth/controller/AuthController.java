@@ -40,14 +40,25 @@ public class AuthController {
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
 
+    /** 微信登录配置（预留） */
+    private final boolean wechatEnabled;
+    private final String wechatAppid;
+    private final String wechatSecret;
+
     public AuthController(StudentRosterMapper studentRosterMapper,
                           UserService userService,
                           JwtUtils jwtUtils,
-                          PasswordEncoder passwordEncoder) {
+                          PasswordEncoder passwordEncoder,
+                          @org.springframework.beans.factory.annotation.Value("${wechat.enabled:false}") boolean wechatEnabled,
+                          @org.springframework.beans.factory.annotation.Value("${wechat.appid:}") String wechatAppid,
+                          @org.springframework.beans.factory.annotation.Value("${wechat.secret:}") String wechatSecret) {
         this.studentRosterMapper = studentRosterMapper;
         this.userService = userService;
         this.jwtUtils = jwtUtils;
         this.passwordEncoder = passwordEncoder;
+        this.wechatEnabled = wechatEnabled;
+        this.wechatAppid = wechatAppid;
+        this.wechatSecret = wechatSecret;
     }
 
     /**
@@ -124,14 +135,39 @@ public class AuthController {
     }
 
     /**
-     * 登录页可用方式（v2 接入微信后再放开）
+     * 登录页可用方式（微信需配置 appid/secret 并启用后才会返回 true）
      *
      * @return 可用方式
      */
     @GetMapping("/providers")
     public ResultVo providers() {
         Map<String, Object> data = new HashMap<>();
-        data.put("wechat", false);
+        boolean available = wechatEnabled
+                && wechatAppid != null && !wechatAppid.isBlank()
+                && wechatSecret != null && !wechatSecret.isBlank();
+        data.put("wechat", available);
         return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 微信登录（预留）：未配置时返回明确提示；配置后可在此接入 code2Session 换取 openid。
+     *
+     * @param body {code}
+     * @return 结果
+     */
+    @PostMapping("/wechat-login")
+    public ResultVo wechatLogin(@RequestBody(required = false) Map<String, String> body) {
+        boolean enabled = wechatEnabled
+                && wechatAppid != null && !wechatAppid.isBlank()
+                && wechatSecret != null && !wechatSecret.isBlank();
+        if (!enabled) {
+            return ResultUtils.error("微信登录未配置，请在服务端设置 WECHAT_APPID/WECHAT_SECRET 并启用");
+        }
+        String code = body == null ? null : body.get("code");
+        if (code == null || code.isBlank()) {
+            return ResultUtils.error("缺少微信登录 code");
+        }
+        // 预留接入点：调用微信 code2Session 获取 openid 后在此完成绑定/建号
+        return ResultUtils.error("微信登录对接待接入 code2Session");
     }
 }

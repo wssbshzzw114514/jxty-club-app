@@ -128,6 +128,12 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
           builder: (_, s) =>
               ClubDetailPage(clubId: int.parse(s.pathParameters['id']!)),
         ),
+        // v1.4：学生查看社团成员（不含联系方式）
+        GoRoute(
+          path: '/club/:id/members',
+          builder: (_, s) =>
+              ClubMembersPage(clubId: int.parse(s.pathParameters['id']!)),
+        ),
         GoRoute(
           path: '/activity/:id',
           builder: (_, s) =>
@@ -174,6 +180,15 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
           path: '/manager/report/:id',
           builder: (_, s) =>
               ReportDetailPage(reportId: int.parse(s.pathParameters['id']!)),
+        ),
+        // v1.4：场次报表（每次开课的签到情况）
+        GoRoute(
+            path: '/manager/sessions',
+            builder: (_, __) => const SessionReportPage()),
+        GoRoute(
+          path: '/report/session/:id',
+          builder: (_, s) => SessionDetailReportPage(
+              sessionId: int.parse(s.pathParameters['id']!)),
         ),
 
         // 管理员子页面

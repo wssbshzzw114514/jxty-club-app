@@ -9,7 +9,6 @@ import 'package:club_app/core/session.dart';
 import 'package:club_app/data/datasources/admin_account_datasource.dart';
 import 'package:club_app/data/datasources/apply_datasources.dart';
 import 'package:club_app/data/datasources/browse_datasources.dart';
-import 'package:club_app/data/models/models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

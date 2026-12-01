@@ -51,6 +51,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             new Rule("GET", "/api/signup/count"),
             // 学生核验登录与登录页可用方式（本项目新增）
             new Rule("POST", "/api/auth/student-login"),
+            new Rule("POST", "/api/auth/wechat-login"),
             new Rule("GET", "/api/auth/providers"),
             // 学生登录前需要选班级、姓名（本项目新增，仅返回姓名不含身份证）
             new Rule("GET", "/api/roster/classes"),

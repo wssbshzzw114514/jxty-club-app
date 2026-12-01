@@ -25,9 +25,12 @@ import java.util.Map;
 public class ConfigController {
 
     private final SysConfigService sysConfigService;
+    private final fun.wsss.web.user.service.UserService userService;
 
-    public ConfigController(SysConfigService sysConfigService) {
+    public ConfigController(SysConfigService sysConfigService,
+                            fun.wsss.web.user.service.UserService userService) {
         this.sysConfigService = sysConfigService;
+        this.userService = userService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -35,6 +38,38 @@ public class ConfigController {
             return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
         }
         return null;
+    }
+
+    /**
+     * 管理员联系方式（登录用户可读，供学生"联系管理员成立社团"）
+     *
+     * <p>优先取 sys_config 的 admin.contact / admin.contactName；未配置时回落到第一个平台管理员的手机号。
+     *
+     * @return {name, phone}
+     */
+    @GetMapping("/admin-contact")
+    public ResultVo adminContact() {
+        String phone = sysConfigService.getValue("admin.contact", "");
+        String name = sysConfigService.getValue("admin.contactName", "社团管理员");
+        if (phone == null || phone.isBlank()) {
+            // 回落：找第一个平台管理员
+            var admin = userService.lambdaQuery()
+                    .eq(fun.wsss.web.user.entity.User::getIsAdmin, 1)
+                    .eq(fun.wsss.web.user.entity.User::getStatus, 1)
+                    .orderByAsc(fun.wsss.web.user.entity.User::getUserId)
+                    .last("LIMIT 1")
+                    .one();
+            if (admin != null) {
+                phone = admin.getPhone();
+                if (name == null || name.isBlank() || "社团管理员".equals(name)) {
+                    name = admin.getNickname() == null ? name : admin.getNickname();
+                }
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("name", name);
+        data.put("phone", phone == null ? "" : phone);
+        return ResultUtils.success("查询成功", data);
     }
 
     /**

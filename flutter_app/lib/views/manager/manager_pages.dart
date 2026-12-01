@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
 
+import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
@@ -20,6 +21,9 @@ class MembersPage extends StatefulWidget {
 }
 
 class _MembersPageState extends State<MembersPage> {
+  bool _selectMode = false;
+  final Set<int> _selected = {};
+
   @override
   void initState() {
     super.initState();
@@ -66,43 +70,160 @@ class _MembersPageState extends State<MembersPage> {
     }
   }
 
+  /// 移除成员并在 5 秒内提供「撤回」
+  Future<void> _remove(Member m) async {
+    final vm = context.read<ManagerViewModel>();
+    final err = await vm.removeMember(m.id);
+    if (!mounted) return;
+    if (err != null) {
+      showTip(context, err, error: true);
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('已移除 ${m.nickName}'),
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: '撤回',
+        onPressed: () async {
+          final e = await vm.restoreMember(m.userId);
+          if (mounted && e != null) showTip(context, e, error: true);
+        },
+      ),
+    ));
+  }
+
+  Future<void> _batchRemove() async {
+    if (_selected.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量移除成员'),
+        content: Text('确定移除选中的 ${_selected.length} 位成员吗？（社长会被跳过）'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('移除')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final vm = context.read<ManagerViewModel>();
+      final err = await vm.batchRemoveMembers(_selected.toList());
+      if (mounted) {
+        setState(() {
+          _selected.clear();
+          _selectMode = false;
+        });
+        showTip(context, err ?? '已批量移除', error: err != null);
+      }
+    }
+  }
+
+  Future<void> _setRole(Member m, int role) async {
+    final vm = context.read<ManagerViewModel>();
+    final err = await vm.setMemberRole(m.id, role);
+    if (mounted) showTip(context, err ?? '已设置', error: err != null);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<ManagerViewModel>();
     return Scaffold(
-      appBar: AppBar(title: Text('成员管理 · ${vm.currentTeam?.teamName ?? ''}')),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addMember,
-        child: const Icon(Icons.person_add_alt),
+      appBar: AppBar(
+        title: Text(_selectMode
+            ? '已选 ${_selected.length} 人'
+            : '成员管理 · ${vm.currentTeam?.teamName ?? ''}'),
+        actions: [
+          if (_selectMode)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              onPressed: _selected.isEmpty ? null : _batchRemove,
+            ),
+          TextButton(
+            onPressed: () => setState(() {
+              _selectMode = !_selectMode;
+              _selected.clear();
+            }),
+            child: Text(_selectMode ? '取消' : '多选'),
+          ),
+        ],
       ),
-      body: ListView.builder(
-        itemCount: vm.members.length,
-        itemBuilder: (_, i) {
-          final m = vm.members[i];
-          return ListTile(
-            leading: CircleAvatar(child: Text(m.nickName.characters.first)),
-            title: Text(m.nickName),
-            subtitle: Text('加入于 ${m.joinTime ?? '-'}'),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              RoleChip(role: m.role),
-              PopupMenuButton<String>(
-                onSelected: (v) async {
-                  String? err;
-                  if (v == 'remove') {
-                    err = await vm.removeMember(m.userId);
-                  }
-                  if (context.mounted) {
-                    showTip(context, err ?? '操作成功', error: err != null);
-                  }
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'remove', child: Text('移除成员')),
-                ],
-              ),
-            ]),
-          );
-        },
-      ),
+      floatingActionButton: _selectMode
+          ? null
+          : FloatingActionButton(
+              onPressed: _addMember,
+              child: const Icon(Icons.person_add_alt),
+            ),
+      body: vm.members.isEmpty
+          ? const ErrorView(message: '暂无成员', icon: Icons.people_outline)
+          : ListView.builder(
+              itemCount: vm.members.length,
+              itemBuilder: (_, i) {
+                final m = vm.members[i];
+                final checked = _selected.contains(m.id);
+                // 社长不可勾选（批量移除会跳过）；不可对自己操作
+                final selectable = !m.isPresident;
+                return ListTile(
+                  leading: _selectMode
+                      ? Checkbox(
+                          value: checked,
+                          onChanged: selectable
+                              ? (v) => setState(() {
+                                    if (v == true) {
+                                      _selected.add(m.id);
+                                    } else {
+                                      _selected.remove(m.id);
+                                    }
+                                  })
+                              : null,
+                        )
+                      : CircleAvatar(child: Text(m.nickName.characters.first)),
+                  title: Text(m.nickName),
+                  subtitle: Text('加入于 ${m.joinTime ?? '-'}'),
+                  trailing: _selectMode
+                      ? null
+                      : Row(mainAxisSize: MainAxisSize.min, children: [
+                          RoleChip(role: m.role),
+                          PopupMenuButton<String>(
+                            onSelected: (v) {
+                              if (v == 'remove') _remove(m);
+                              if (v == 'president') _setRole(m, 2);
+                              if (v == 'admin') _setRole(m, 1);
+                              if (v == 'member') _setRole(m, 0);
+                            },
+                            itemBuilder: (_) => [
+                              if (!m.isPresident)
+                                const PopupMenuItem(
+                                    value: 'president', child: Text('设为社长')),
+                              if (m.isPresident)
+                                const PopupMenuItem(
+                                    value: 'member', child: Text('取消社长')),
+                              if (!m.isPresident) ...[
+                                const PopupMenuItem(
+                                    value: 'admin', child: Text('设为社团管理员')),
+                                const PopupMenuItem(
+                                    value: 'member', child: Text('设为普通成员')),
+                                const PopupMenuItem(
+                                    value: 'remove', child: Text('移除成员')),
+                              ],
+                            ],
+                          ),
+                        ]),
+                  onTap: _selectMode && selectable
+                      ? () => setState(() {
+                            if (checked) {
+                              _selected.remove(m.id);
+                            } else {
+                              _selected.add(m.id);
+                            }
+                          })
+                      : null,
+                );
+              },
+            ),
     );
   }
 }
@@ -405,7 +526,17 @@ class _ManagerReportListPageState extends State<ManagerReportListPage> {
   Widget build(BuildContext context) {
     final vm = context.watch<ReportViewModel>();
     return Scaffold(
-      appBar: AppBar(title: const Text('报表查询')),
+      appBar: AppBar(
+        title: const Text('报表查询'),
+        actions: [
+          // v1.4：按场次查看（每次开课签到情况）
+          TextButton.icon(
+            onPressed: () => context.push('/manager/sessions'),
+            icon: const Icon(Icons.event_repeat_outlined, size: 18),
+            label: const Text('按场次'),
+          ),
+        ],
+      ),
       body: Column(children: [
         SizedBox(
           height: 44,
@@ -505,7 +636,8 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
     final d = vm.detail;
     return Scaffold(
       appBar: AppBar(title: const Text('报表明细')),
-      floatingActionButton: d == null
+      // v1.4：导出仅平台管理员可见（学生/社长不显示导出）
+      floatingActionButton: (d == null || Session.userKind != 2)
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _exportCsv(d),
@@ -547,6 +679,181 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
                         ]),
                     ]),
                   ),
+                ]),
+    );
+  }
+}
+
+/// 场次报表（v1.4）：按每次社团开课查看当次人员签到情况
+/// teamId 为空时（管理员）先选社团。
+class SessionReportPage extends StatefulWidget {
+  final int? teamId;
+  const SessionReportPage({super.key, this.teamId});
+
+  @override
+  State<SessionReportPage> createState() => _SessionReportPageState();
+}
+
+class _SessionReportPageState extends State<SessionReportPage> {
+  List<Team> _teams = [];
+  int? _teamId;
+  List<AttendanceSession> _sessions = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _teamId = widget.teamId;
+    _init();
+  }
+
+  Future<void> _init() async {
+    setState(() => _loading = true);
+    try {
+      if (widget.teamId == null) {
+        final page = await Repos.club.teamList(currentPage: 1);
+        _teams = page.records;
+        _teamId ??= _teams.isNotEmpty ? _teams.first.id : null;
+      }
+      if (_teamId != null) {
+        _sessions = await Repos.attendance.teamSessions(_teamId!);
+      }
+    } catch (_) {
+      _sessions = [];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _loadSessions() async {
+    if (_teamId == null) return;
+    setState(() => _loading = true);
+    try {
+      _sessions = await Repos.attendance.teamSessions(_teamId!);
+    } catch (_) {
+      _sessions = [];
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('按场次查看')),
+      body: Column(children: [
+        if (widget.teamId == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: DropdownButtonFormField<int>(
+              value: _teamId,
+              decoration: const InputDecoration(labelText: '选择社团'),
+              items: _teams
+                  .map((t) =>
+                      DropdownMenuItem(value: t.id, child: Text(t.teamName)))
+                  .toList(),
+              onChanged: (v) {
+                setState(() => _teamId = v);
+                _loadSessions();
+              },
+            ),
+          ),
+        Expanded(
+          child: _loading
+              ? const LoadingView()
+              : _sessions.isEmpty
+                  ? const ErrorView(
+                      message: '暂无场次记录', icon: Icons.event_note_outlined)
+                  : RefreshIndicator(
+                      onRefresh: _loadSessions,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: _sessions.length,
+                        itemBuilder: (_, i) {
+                          final s = _sessions[i];
+                          return Card(
+                            child: ListTile(
+                              leading: const Icon(Icons.event_available_outlined),
+                              title: Text(s.title.isEmpty ? '签到场次' : s.title),
+                              subtitle: Text(s.startTime ?? ''),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => context.push('/report/session/${s.id}'),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// 单场次签到明细：应到 / 出勤 / 迟到 / 请假 / 缺勤（按当次在册人数）
+class SessionDetailReportPage extends StatefulWidget {
+  final int sessionId;
+  const SessionDetailReportPage({super.key, required this.sessionId});
+
+  @override
+  State<SessionDetailReportPage> createState() =>
+      _SessionDetailReportPageState();
+}
+
+class _SessionDetailReportPageState extends State<SessionDetailReportPage> {
+  SessionDetail? _detail;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      _detail = await Repos.attendance.sessionDetail(widget.sessionId);
+      _error = null;
+    } catch (e) {
+      _error = e.toString();
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = _detail;
+    final members = d?.members ?? const <SessionMember>[];
+    final attended = members.where((m) => m.status == 1).length;
+    final late = members.where((m) => m.status == 2).length;
+    final leave = members.where((m) => m.status == 3).length;
+    final absent = members
+        .where((m) => m.status != 1 && m.status != 2 && m.status != 3)
+        .length;
+    return Scaffold(
+      appBar: AppBar(title: Text(d?.session.title ?? '场次明细')),
+      body: _loading
+          ? const LoadingView()
+          : _error != null
+              ? ErrorView(message: _error!, onRetry: _load)
+              : ListView(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      '应到 ${members.length} 人 · 出勤 $attended · 迟到 $late · '
+                      '请假 $leave · 缺勤 $absent',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  ...members.map((m) => ListTile(
+                        leading: const Icon(Icons.person_outline),
+                        title: Text(
+                            '${m.nickName}${m.className != null && m.className!.isNotEmpty ? '（${m.className}）' : ''}'),
+                        subtitle: Text(
+                            '${m.statusLabel}${m.checkinTime != null ? ' · ${m.checkinTime}' : ''}'),
+                        trailing: m.phone != null && m.phone!.isNotEmpty
+                            ? Text(m.phone!)
+                            : null,
+                      )),
                 ]),
     );
   }

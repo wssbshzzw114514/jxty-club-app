@@ -49,6 +49,12 @@ security:
   audit:
     retention-days: ${AUDIT_RETENTION_DAYS:90}
 
+# 微信登录（预留）：配置 appid/secret 并把 enabled 置 true 即可启用
+wechat:
+  enabled: ${WECHAT_ENABLED:false}
+  appid: ${WECHAT_APPID:}
+  secret: ${WECHAT_SECRET:}
+
 logging:
   pattern:
     console: '%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger - %msg%n'

@@ -123,11 +123,138 @@ public class TeacherController {
         QueryWrapper<User> query = new QueryWrapper<>();
         query.lambda()
                 .eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
+                .eq(User::getStatus, 1)
                 .like(StringUtils.isNotEmpty(nickName), User::getNickname, nickName)
                 .orderByDesc(User::getUserId);
         IPage<User> list = userService.page(page, query);
         list.getRecords().forEach(item -> item.setPassword(null));
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 编辑教师信息（姓名、手机号；可选重置密码）
+     *
+     * @param id      教师用户ID
+     * @param body    {realName?, phone?, password?}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PutMapping("/{id}")
+    public ResultVo update(@PathVariable("id") Long id,
+                           @RequestBody Map<String, String> body,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        User teacher = userService.getById(id);
+        if (teacher == null || UserKindUtils.resolve(teacher) != UserKindUtils.KIND_TEACHER) {
+            return ResultUtils.error("教师不存在");
+        }
+        String realName = body == null ? null : body.get("realName");
+        String phone = body == null ? null : body.get("phone");
+        String password = body == null ? null : body.get("password");
+        UpdateWrapper<User> update = new UpdateWrapper<>();
+        update.lambda().eq(User::getUserId, id);
+        boolean changed = false;
+        if (realName != null && !realName.isBlank()) {
+            update.lambda().set(User::getNickname, realName.trim());
+            changed = true;
+        }
+        if (phone != null) {
+            update.lambda().set(User::getPhone, phone.trim());
+            changed = true;
+        }
+        if (password != null && !password.isBlank()) {
+            if (password.length() < 8) {
+                return ResultUtils.error("密码至少 8 位");
+            }
+            update.lambda().set(User::getPassword, passwordEncoder.encode(password));
+            changed = true;
+        }
+        if (!changed) {
+            return ResultUtils.error("没有需要修改的内容");
+        }
+        return userService.update(update)
+                ? ResultUtils.success("已保存")
+                : ResultUtils.error("保存失败");
+    }
+
+    /**
+     * 删除教师（逻辑删除：status=0、user_kind 保留；同时解绑其全部指导教师关系）
+     *
+     * @param id      教师用户ID
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/{id}")
+    public ResultVo delete(@PathVariable("id") Long id,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        User teacher = userService.getById(id);
+        if (teacher == null || UserKindUtils.resolve(teacher) != UserKindUtils.KIND_TEACHER) {
+            return ResultUtils.error("教师不存在");
+        }
+        UpdateWrapper<User> update = new UpdateWrapper<>();
+        update.lambda().eq(User::getUserId, id).set(User::getStatus, 0);
+        userService.update(update);
+        // 解绑全部指导教师关系
+        UpdateWrapper<Member> unbind = new UpdateWrapper<>();
+        unbind.lambda()
+                .eq(Member::getUserId, id)
+                .eq(Member::getRole, 3)
+                .eq(Member::getStatus, 1)
+                .set(Member::getStatus, 0);
+        memberService.update(unbind);
+        return ResultUtils.success("已删除");
+    }
+
+    /**
+     * 批量删除教师
+     *
+     * @param body    {ids: [userId...]}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PostMapping("/batch-delete")
+    public ResultVo batchDelete(@RequestBody Map<String, java.util.List<Integer>> body,
+                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        java.util.List<Integer> ids = body == null ? null : body.get("ids");
+        if (ids == null || ids.isEmpty()) {
+            return ResultUtils.error("请选择要删除的教师");
+        }
+        int deleted = 0;
+        for (Integer rawId : ids) {
+            if (rawId == null) {
+                continue;
+            }
+            Long id = rawId.longValue();
+            User teacher = userService.getById(id);
+            if (teacher == null || UserKindUtils.resolve(teacher) != UserKindUtils.KIND_TEACHER) {
+                continue;
+            }
+            UpdateWrapper<User> update = new UpdateWrapper<>();
+            update.lambda().eq(User::getUserId, id).set(User::getStatus, 0);
+            userService.update(update);
+            UpdateWrapper<Member> unbind = new UpdateWrapper<>();
+            unbind.lambda()
+                    .eq(Member::getUserId, id)
+                    .eq(Member::getRole, 3)
+                    .eq(Member::getStatus, 1)
+                    .set(Member::getStatus, 0);
+            memberService.update(unbind);
+            deleted++;
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("deleted", deleted);
+        return ResultUtils.success("已删除 " + deleted + " 位教师", data);
     }
 
     /**

@@ -2,10 +2,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/models/models.dart';
+import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/student_viewmodels.dart';
 import '../widgets/common.dart';
@@ -296,6 +298,47 @@ class ClubsTab extends StatefulWidget {
 class _ClubsTabState extends State<ClubsTab> {
   final _searchCtrl = TextEditingController();
 
+  /// 申请成立社团：弹管理员联系方式（v1.4 一.5）
+  Future<void> _applyFound() async {
+    String name = '社团管理员';
+    String phone = '';
+    try {
+      final c = await Repos.config.adminContact();
+      name = c.name;
+      phone = c.phone;
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('申请成立社团'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('社团成立需联系管理员办理，请联系：'),
+          const SizedBox(height: 12),
+          ListTile(
+            leading: const Icon(Icons.admin_panel_settings_outlined),
+            title: Text(name),
+            subtitle: Text(phone.isEmpty ? '暂未配置联系方式' : phone),
+          ),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+          if (phone.isNotEmpty)
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: phone));
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) showTip(context, '手机号已复制');
+              },
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('复制手机号'),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -309,6 +352,12 @@ class _ClubsTabState extends State<ClubsTab> {
     final vm = context.watch<ClubBrowseViewModel>();
     return Scaffold(
       appBar: AppBar(title: const Text('社团')),
+      // v1.4：申请成立社团改为联系管理员（弹管理员联系方式）
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _applyFound,
+        icon: const Icon(Icons.add_business_outlined),
+        label: const Text('申请成立社团'),
+      ),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

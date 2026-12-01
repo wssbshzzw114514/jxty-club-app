@@ -86,6 +86,84 @@ public class TeamController {
     }
 
     /**
+     * 批量删除社团（超管/有社团权限的管理员）
+     *
+     * @param body {ids: [teamId...]}
+     * @return 结果
+     */
+    @PostMapping("/batch-delete")
+    public ResultVo batchDelete(@RequestBody Map<String, List<Integer>> body) {
+        List<Integer> ids = body == null ? null : body.get("ids");
+        if (ids == null || ids.isEmpty()) {
+            return ResultUtils.error("请选择要删除的社团");
+        }
+        int deleted = 0;
+        for (Integer rawId : ids) {
+            if (rawId == null) {
+                continue;
+            }
+            if (teamService.removeById(rawId.longValue())) {
+                deleted++;
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("deleted", deleted);
+        return ResultUtils.success("已删除 " + deleted + " 个社团", data);
+    }
+
+    /**
+     * 批量新增社团
+     *
+     * @param body {names: ["社团A", "社团B"], categoryId?}
+     * @return 结果 {created, skipped}
+     */
+    @PostMapping("/batch-create")
+    public ResultVo batchCreate(@RequestBody Map<String, Object> body) {
+        Object namesObj = body == null ? null : body.get("names");
+        if (!(namesObj instanceof List) || ((List<?>) namesObj).isEmpty()) {
+            return ResultUtils.error("请提供社团名称列表");
+        }
+        Long categoryId = null;
+        Object catObj = body.get("categoryId");
+        if (catObj != null && !String.valueOf(catObj).isBlank()) {
+            try {
+                categoryId = Long.valueOf(String.valueOf(catObj));
+            } catch (NumberFormatException ignore) {
+                // 忽略非法分类
+            }
+        }
+        int created = 0;
+        int skipped = 0;
+        for (Object raw : (List<?>) namesObj) {
+            String name = raw == null ? "" : String.valueOf(raw).trim();
+            if (name.isEmpty() || name.length() > 100) {
+                skipped++;
+                continue;
+            }
+            QueryWrapper<Team> same = new QueryWrapper<>();
+            same.lambda().eq(Team::getName, name);
+            if (teamService.count(same) > 0) {
+                skipped++;
+                continue;
+            }
+            Team team = new Team();
+            team.setName(name);
+            team.setCategoryId(categoryId);
+            team.setHasTop("0");
+            team.setCreateTime(new Date());
+            if (teamService.save(team)) {
+                created++;
+            } else {
+                skipped++;
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("created", created);
+        data.put("skipped", skipped);
+        return ResultUtils.success("已创建 " + created + " 个社团" + (skipped > 0 ? "，跳过 " + skipped + " 个" : ""), data);
+    }
+
+    /**
      * 社团详情（门户/后台共用）
      *
      * @param id 社团ID

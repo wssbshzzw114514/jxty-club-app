@@ -112,6 +112,9 @@ class AuthMockDataSource implements AuthDataSource {
       orElse: () => null,
     );
     if (matched == null) throw ApiException(400, '账号或密码错误');
+    if ((matched['disabled'] as int? ?? 0) == 1) {
+      throw ApiException(403, '账号已被禁用');
+    }
     final kind = matched['userKind'] as int? ?? 1;
     return LoginResult(
       token: kind == 2 ? 'offline-admin-token' : 'offline-teacher-token',
@@ -170,7 +173,18 @@ abstract class ClubDataSource {
   Future<void> quit(int teamId);
   Future<List<Member>> members(int teamId);
   Future<void> addMember(int teamId, int userId, {int role = 2});
-  Future<void> removeMember(int teamId, int userId);
+  /// 移出成员（按 member 主键）
+  Future<void> removeMember(int teamId, int memberId);
+  /// v1.4：批量移出成员（按 member 主键）
+  Future<void> batchRemoveMembers(int teamId, List<int> memberIds);
+  /// v1.4：设置成员角色（0 普通 / 1 管理员 / 2 社长）
+  Future<void> setMemberRole(int teamId, int memberId, int role);
+  /// v1.4：批量删除社团
+  Future<void> batchDeleteTeams(List<int> ids);
+  /// v1.4：批量创建社团（按名称，重名自动跳过）
+  Future<void> batchCreateTeams(List<String> names);
+  /// v1.4：重命名社团
+  Future<void> updateTeam(int id, String name);
   Future<PageData<Member>> memberPage(int teamId, {int currentPage = 1});
   Future<void> publishActivity(
       int teamId, String title, String content, String? location, String? startTime);
@@ -242,8 +256,28 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
       api.post('/api/club/$teamId/members', data: {'userId': userId, 'role': role});
 
   @override
-  Future<void> removeMember(int teamId, int userId) =>
-      api.delete('/api/club/$teamId/members/$userId');
+  Future<void> removeMember(int teamId, int memberId) =>
+      api.delete('/api/club/$teamId/member/$memberId');
+
+  @override
+  Future<void> batchRemoveMembers(int teamId, List<int> memberIds) =>
+      api.post('/api/club/$teamId/members/batch-remove', data: {'ids': memberIds});
+
+  @override
+  Future<void> setMemberRole(int teamId, int memberId, int role) =>
+      api.put('/api/club/$teamId/member/$memberId', data: {'role': role});
+
+  @override
+  Future<void> batchDeleteTeams(List<int> ids) =>
+      api.post('/api/team/batch-delete', data: {'ids': ids});
+
+  @override
+  Future<void> batchCreateTeams(List<String> names) =>
+      api.post('/api/team/batch-create', data: {'names': names});
+
+  @override
+  Future<void> updateTeam(int id, String name) =>
+      api.put('/api/team', data: {'id': id, 'name': name});
 
   @override
   Future<void> publishActivity(int teamId, String title, String content,
@@ -382,10 +416,64 @@ class ClubMockDataSource implements ClubDataSource {
   }
 
   @override
-  Future<void> removeMember(int teamId, int userId) async {
+  Future<void> removeMember(int teamId, int memberId) async {
     _store.members.removeWhere(
-        (m) => m['teamId'] == teamId && m['userId'] == userId);
+        (m) => m['teamId'] == teamId && m['id'] == memberId);
     await _store.persist();
+  }
+
+  @override
+  Future<void> batchRemoveMembers(int teamId, List<int> memberIds) async {
+    final ids = memberIds.toSet();
+    _store.members.removeWhere((m) => m['teamId'] == teamId && ids.contains(m['id']));
+    await _store.persist();
+  }
+
+  @override
+  Future<void> setMemberRole(int teamId, int memberId, int role) async {
+    final m = _store.members.firstWhere(
+        (x) => x['teamId'] == teamId && x['id'] == memberId,
+        orElse: () => <String, dynamic>{});
+    if (m.isNotEmpty) {
+      m['role'] = role;
+      await _store.persist();
+    }
+  }
+
+  @override
+  Future<void> batchDeleteTeams(List<int> ids) async {
+    final set = ids.toSet();
+    _store.teams.removeWhere((t) => set.contains(t['id']));
+    _store.members.removeWhere((m) => set.contains(m['teamId']));
+    await _store.persist();
+  }
+
+  @override
+  Future<void> batchCreateTeams(List<String> names) async {
+    for (final raw in names) {
+      final name = raw.trim();
+      if (name.isEmpty) continue;
+      if (_store.teams.any((t) => t['teamName'] == name)) continue;
+      _store.teams.add({
+        'id': _store.nextId('teams'),
+        'teamName': name,
+        'categoryName': '未分类',
+        'memberCount': 0,
+        'createTime': _nowText(),
+        'hasTop': '0',
+      });
+    }
+    await _store.persist();
+  }
+
+  @override
+  Future<void> updateTeam(int id, String name) async {
+    final t = _store.teams.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (t.isNotEmpty) {
+      t['teamName'] = name.trim();
+      await _store.persist();
+    }
   }
 
   @override
@@ -710,7 +798,42 @@ class TeamApplyMockDataSource implements TeamApplyDataSource {
   }
 
   @override
-  Future<void> approve(int id) async => _setStatus(id, 1);
+  Future<void> approve(int id) async {
+    final a = _store.teamApplies.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (a.isEmpty) return;
+    a['status'] = 1;
+    // v1.4 修复：通过时真正创建社团，并把申请人设为社长（否则"通过了但社团里没有"）
+    final name = (a['teamName'] ?? a['name'] ?? '').toString().trim();
+    if (name.isNotEmpty &&
+        !_store.teams.any((t) => t['teamName'] == name)) {
+      final teamId = _store.nextId('teams');
+      _store.teams.add({
+        'id': teamId,
+        'teamName': name,
+        'categoryId': a['categoryId'],
+        'categoryName': a['categoryName'] ?? '未分类',
+        'memberCount': 1,
+        'createTime': _nowText(),
+        'hasTop': '0',
+      });
+      final applicantId =
+          a['applicantId'] ?? a['userId'] ?? a['applyUserId'];
+      // 离线种子没有申请人 id 时，合成一个 userId，保证社团里能看到社长
+      final presidentUserId =
+          (applicantId is int && applicantId > 0) ? applicantId : (90000 + teamId);
+      _store.members.add({
+        'id': _store.nextId('members'),
+        'teamId': teamId,
+        'userId': presidentUserId,
+        'nickName': (a['applyName'] ?? a['applicantName'] ?? '社长').toString(),
+        'role': 2,
+        'status': 1,
+        'joinTime': _nowText(),
+      });
+    }
+    await _store.persist();
+  }
 
   @override
   Future<void> reject(int id) async => _setStatus(id, 2);

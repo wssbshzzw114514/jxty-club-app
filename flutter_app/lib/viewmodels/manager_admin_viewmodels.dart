@@ -45,10 +45,46 @@ class ManagerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String?> removeMember(int userId) async {
+  Future<String?> removeMember(int memberId) async {
     if (currentTeam == null) return '未选择社团';
     try {
-      await Repos.club.removeMember(currentTeam!.id, userId);
+      await Repos.club.removeMember(currentTeam!.id, memberId);
+      await loadMembers();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.4 批量移出成员
+  Future<String?> batchRemoveMembers(List<int> memberIds) async {
+    if (currentTeam == null) return '未选择社团';
+    try {
+      await Repos.club.batchRemoveMembers(currentTeam!.id, memberIds);
+      await loadMembers();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.4 设置成员角色（0 普通 / 1 管理员 / 2 社长）
+  Future<String?> setMemberRole(int memberId, int role) async {
+    if (currentTeam == null) return '未选择社团';
+    try {
+      await Repos.club.setMemberRole(currentTeam!.id, memberId, role);
+      await loadMembers();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// 撤回移除：把成员重新加入（按 userId）
+  Future<String?> restoreMember(int userId) async {
+    if (currentTeam == null) return '未选择社团';
+    try {
+      await Repos.club.addMember(currentTeam!.id, userId, role: 0);
       await loadMembers();
       return null;
     } catch (e) {
@@ -507,6 +543,40 @@ class TeacherViewModel extends ChangeNotifier {
   Future<void> unbind(int teacherId, int teamId) async {
     await Repos.teacher.unbindTeam(teacherId, teamId);
     await load();
+  }
+
+  /// v1.4 编辑教师
+  Future<String?> update(int id,
+      {String? realName, String? phone, String? password}) async {
+    try {
+      await Repos.teacher.update(id, realName: realName, phone: phone, password: password);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.4 删除教师
+  Future<String?> remove(int id) async {
+    try {
+      await Repos.teacher.delete(id);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.4 批量删除教师
+  Future<String?> batchRemove(List<int> ids) async {
+    try {
+      await Repos.teacher.batchDelete(ids);
+      await load();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
   }
 }
 

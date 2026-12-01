@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -168,8 +169,8 @@ public class ClubController {
             return forbidden("没有该社团的管理权限");
         }
         Integer role = body.get("role");
-        if (role == null || role < 0 || role > 1) {
-            return ResultUtils.error("只能设置为普通成员或社团管理员");
+        if (role == null || role < 0 || role > 2) {
+            return ResultUtils.error("角色只能是普通成员(0)、社团管理员(1)或社长(2)");
         }
         Member target = memberService.getById(id);
         if (target == null || !Objects.equals(target.getTeamId(), teamId)
@@ -179,13 +180,60 @@ public class ClubController {
         if (Objects.equals(target.getUserId(), userId)) {
             return ResultUtils.error("不能修改自己的角色");
         }
-        if (Objects.equals(target.getRole(), 2)) {
-            return ResultUtils.error("不能修改社长");
-        }
         target.setRole(role);
         return memberService.updateById(target)
-                ? ResultUtils.success("设置成功")
+                ? ResultUtils.success(role == 2 ? "已设为社长" : "设置成功")
                 : ResultUtils.error("设置失败");
+    }
+
+    /**
+     * 批量移出成员（跳过社长与自己；逻辑删除，记录保留）
+     *
+     * @param teamId 社团ID
+     * @param body   {ids: [memberId...]}
+     * @param userId 当前用户
+     * @return 结果
+     */
+    @PostMapping("/{teamId}/members/batch-remove")
+    public ResultVo batchRemoveMembers(@PathVariable("teamId") Long teamId,
+                                       @RequestBody Map<String, List<Integer>> body,
+                                       @RequestAttribute(value = "userId", required = false) Long userId) {
+        ResultVo unauthorized = checkLogin(userId);
+        if (unauthorized != null) {
+            return unauthorized;
+        }
+        if (!clubAuthService.isManager(userId, teamId)) {
+            return forbidden("没有该社团的管理权限");
+        }
+        List<Integer> ids = body == null ? null : body.get("ids");
+        if (ids == null || ids.isEmpty()) {
+            return ResultUtils.error("请选择要移出的成员");
+        }
+        int removed = 0;
+        int skipped = 0;
+        for (Integer rawId : ids) {
+            if (rawId == null) {
+                continue;
+            }
+            Member target = memberService.getById(rawId.longValue());
+            if (target == null || !Objects.equals(target.getTeamId(), teamId)
+                    || target.getStatus() == null || target.getStatus() != 1) {
+                skipped++;
+                continue;
+            }
+            // 跳过社长与操作者自己
+            if (Objects.equals(target.getRole(), 2) || Objects.equals(target.getUserId(), userId)) {
+                skipped++;
+                continue;
+            }
+            target.setStatus(0);
+            memberService.updateById(target);
+            removed++;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("removed", removed);
+        data.put("skipped", skipped);
+        return ResultUtils.success("已移出 " + removed + " 人" + (skipped > 0 ? "，跳过 " + skipped + " 人" : ""), data);
     }
 
     /**
