@@ -2,6 +2,7 @@
 import 'package:flutter/foundation.dart' hide Category;
 
 import '../core/api_client.dart';
+import '../core/session.dart';
 import '../data/models/models.dart';
 import '../data/repositories/repositories.dart';
 
@@ -13,11 +14,16 @@ class ManagerViewModel extends ChangeNotifier {
   bool loading = false;
   String? error;
 
+  /// 平台管理员（管理员/超管）无需加入社团即可直管任意社团
+  bool get isPlatformAdmin => Session.userKind == 2;
+
   Future<void> loadTeams() async {
     loading = true;
     notifyListeners();
     try {
-      myTeams = await Repos.club.myTeams();
+      myTeams = isPlatformAdmin
+          ? (await Repos.club.teamList(currentPage: 1)).records
+          : await Repos.club.myTeams();
       error = null;
       if (currentTeam == null && myTeams.isNotEmpty) {
         currentTeam = myTeams.first;

@@ -322,8 +322,16 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
                                 onSelected: (v) {
                                   if (v == 'open') context.go('/admin/more');
                                   if (v == 'rename') _rename(t);
+                                  if (v == 'manage') {
+                                    // ManagerViewModel 在 main.dart 全局注册，
+                                    // 管理员无需加入社团即可直管该社团
+                                    context.read<ManagerViewModel>().selectTeam(t);
+                                    context.push('/manager/members');
+                                  }
                                 },
                                 itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                      value: 'manage', child: Text('管理该社团')),
                                   PopupMenuItem(value: 'rename', child: Text('重命名')),
                                 ],
                               ),
@@ -830,6 +838,12 @@ class AdminMoreTab extends StatelessWidget {
       if (Session.hasPermission('team'))
         _entry(context, Icons.fact_check_outlined, '社团成立审批', '审批学生提交的社团成立申请',
             '/admin/applies'),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.how_to_vote_outlined, '入团审批', '审批学生提交的入团申请',
+            '/manager/join-approvals'),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.exit_to_app_outlined, '退团审批', '审批学生提交的退团申请',
+            '/manager/quit-approvals'),
       if (Session.hasPermission('report'))
         _entry(context, Icons.insights_outlined, '签到数据总览（全社团报表）', '生成并查看考勤报表',
             '/admin/reports'),

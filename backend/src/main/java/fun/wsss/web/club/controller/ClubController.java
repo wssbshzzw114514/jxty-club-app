@@ -30,7 +30,7 @@ import java.util.Objects;
 /**
  * 社团管理员接口
  *
- * <p>社长（role=2）与社团管理员（role=1）管理自己社团：成员、社团自建活动、活动报名名单。
+ * <p>社长（role=2）与指导教师（role=3）管理自己社团：成员、社团自建活动、活动报名名单。
  * 权限不依赖平台的管理员标识，而是按 member 表里的归属判断，所以普通学生只要当上社长就能用。
  *
  * @author Wsssfun
@@ -72,7 +72,7 @@ public class ClubController {
     }
 
     /**
-     * 我管理的社团（社长 / 社团管理员）
+     * 我管理的社团（社长 / 指导教师）
      *
      * @param userId 当前用户
      * @return 社团列表
@@ -148,11 +148,11 @@ public class ClubController {
     }
 
     /**
-     * 设置成员角色（仅普通成员与管理员之间切换，社长不能在这里改）
+     * 设置成员角色（普通成员 0 ↔ 社长 2；历史 role=1 社团管理员已废除）
      *
      * @param teamId 社团ID
      * @param id     member 主键
-     * @param body   { "role": 0|1 }
+     * @param body   { "role": 0|2 }
      * @param userId 当前用户
      * @return 结果
      */
@@ -169,8 +169,9 @@ public class ClubController {
             return forbidden("没有该社团的管理权限");
         }
         Integer role = body.get("role");
-        if (role == null || role < 0 || role > 2) {
-            return ResultUtils.error("角色只能是普通成员(0)、社团管理员(1)或社长(2)");
+        // v1.5：role=1（社团管理员）已废除，只允许普通成员(0)与社长(2)
+        if (role == null || (role != 0 && role != 2)) {
+            return ResultUtils.error("角色只能是普通成员(0)或社长(2)", StatusCode.BAD_REQUEST);
         }
         Member target = memberService.getById(id);
         if (target == null || !Objects.equals(target.getTeamId(), teamId)
@@ -447,7 +448,7 @@ public class ClubController {
     /**
      * 核销签到
      *
-     * <p>社团管理员在报名名单里给到场的人打勾；重复点击就是改回未签到。
+     * <p>社长/指导教师（社团管理员）在报名名单里给到场的人打勾；重复点击就是改回未签到。
      *
      * @param teamId   社团ID
      * @param newsId   活动ID

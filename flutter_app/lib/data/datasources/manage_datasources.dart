@@ -317,6 +317,14 @@ class TeacherMockDataSource implements TeacherDataSource {
     if (realName != null && realName.trim().isNotEmpty) t['realName'] = realName.trim();
     if (phone != null) t['phone'] = phone.trim();
     if (password != null && password.isNotEmpty) t['password'] = password;
+    // 同步登录账号：教师改名/改密后仍可用新凭据登录
+    final acc = _store.accounts.firstWhere(
+        (a) => a['username'] == t['username'],
+        orElse: () => <String, dynamic>{});
+    if (acc.isNotEmpty) {
+      acc['password'] = t['password'];
+      acc['nickname'] = t['realName'];
+    }
     await _store.persist();
   }
 

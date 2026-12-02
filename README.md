@@ -36,7 +36,7 @@ Club Management/
 └── README.md
 ```
 
-主工作区（交付物）：`apk/` 放 APK 与版本说明，`logs/` 工作日志，`docs/` 需求/契约/验收文档，`plans/` 计划。
+主工作区（交付物）：`apk/` 放 APK 与版本说明，`logs/` 工作日志，`docs/` 需求/契约/验收文档，`plans/` 计划。本机完整路径索引见主工作区 [`PROJECT_PATHS.md`](../社团管理软件%20江西铜产业高级技工学校/PROJECT_PATHS.md)（模型开工先读）。
 
 ## 快速开始（本地开发）
 

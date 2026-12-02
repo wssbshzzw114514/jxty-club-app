@@ -39,7 +39,7 @@
         INNER JOIN team t ON m.team_id = t.id
         WHERE m.user_id = #{userId}
           AND m.status = 1
-          AND m.role >= 1
+          AND m.role >= 2
         ORDER BY m.role DESC, m.join_time ASC
     </select>
 

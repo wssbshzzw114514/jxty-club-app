@@ -191,7 +191,6 @@ class _MembersPageState extends State<MembersPage> {
                             onSelected: (v) {
                               if (v == 'remove') _remove(m);
                               if (v == 'president') _setRole(m, 2);
-                              if (v == 'admin') _setRole(m, 1);
                               if (v == 'member') _setRole(m, 0);
                             },
                             itemBuilder: (_) => [
@@ -202,8 +201,6 @@ class _MembersPageState extends State<MembersPage> {
                                 const PopupMenuItem(
                                     value: 'member', child: Text('取消社长')),
                               if (!m.isPresident) ...[
-                                const PopupMenuItem(
-                                    value: 'admin', child: Text('设为社团管理员')),
                                 const PopupMenuItem(
                                     value: 'member', child: Text('设为普通成员')),
                                 const PopupMenuItem(

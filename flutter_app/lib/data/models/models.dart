@@ -280,7 +280,7 @@ class AppNotification {
       );
 }
 
-/// 社团成员：role 0 普通成员 / 1 社团管理员 / 2 社长 / 3 指导教师（对齐后端契约）
+/// 社团成员：role 0 普通成员 / 2 社长 / 3 指导教师（v1.5 起 role=1 已删除，2 与 3 即社团管理员）
 class Member {
   /// member 表主键（批量移除/改角色需要）
   final int id;
@@ -303,9 +303,7 @@ class Member {
       ? '社长'
       : role == 3
           ? '指导教师'
-          : role == 1
-              ? '管理员'
-              : '成员';
+          : '成员';
 
   bool get isPresident => role == 2;
 

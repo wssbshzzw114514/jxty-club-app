@@ -30,7 +30,7 @@ public interface MemberMapper extends BaseMapper<Member> {
      * @return 成员列表
      */
     /**
-     * 我管理的社团（role >= 1）
+     * 我管理的社团（role >= 2，v1.5 起 role=1 已废除）
      *
      * @param userId 当前用户
      * @return 社团列表

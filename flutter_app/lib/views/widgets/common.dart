@@ -77,19 +77,20 @@ class CoverImage extends StatelessWidget {
   }
 }
 
-/// 角色标签：社长 / 指导教师
+/// 角色标签：社长(role=2) / 指导教师(role=3) / 普通成员(role=0)
+/// v1.5：role=1 已删除，二者即社团管理员。
 class RoleChip extends StatelessWidget {
   final int role;
   const RoleChip({super.key, required this.role});
 
   @override
   Widget build(BuildContext context) {
-    final label = role == 1
+    final label = role == 2
         ? '社长'
         : role == 3
             ? '指导教师'
             : '成员';
-    final color = role == 1
+    final color = role == 2
         ? Colors.amber
         : role == 3
             ? Colors.teal

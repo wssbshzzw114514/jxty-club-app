@@ -14,7 +14,7 @@ import java.util.Objects;
 /**
  * 社团管理员权限判断
  *
- * <p>member.role：2-社长、1-社团管理员、3-指导教师、0-普通成员。
+ * <p>member.role：2-社长、3-指导教师、0-普通成员（v1.5 起 role=1 已废除，社长与指导教师即社团管理员）。
  * 这里只判断"是否某个社团的管理者"，平台管理员那套权限仍由 AdminInterceptor 负责。
  *
  * @author Wsssfun
@@ -52,7 +52,7 @@ public class ClubAuthService {
      *
      * @param userId 当前用户
      * @param teamId 社团ID
-     * @return 0/1/2，不是成员返回 null
+     * @return 0-普通成员 / 2-社长 / 3-指导教师，不是成员返回 null
      */
     public Integer roleIn(Long userId, Long teamId) {
         if (userId == null || teamId == null) {
@@ -70,8 +70,8 @@ public class ClubAuthService {
     /**
      * 是否是某个社团的管理者
      *
-     * <p>统一走 PermissionService：平台管理员，或 member 中 role∈{1,2,3} 且 status=1
-     * （社团管理员/社长/指导教师同权）。
+     * <p>统一走 PermissionService：平台管理员，或 member 中 role∈{2,3} 且 status=1
+     * （社长/指导教师即社团管理员，同权）。
      *
      * @param userId 当前用户
      * @param teamId 社团ID

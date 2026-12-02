@@ -143,7 +143,7 @@ class MemberAuthTest {
 
         mockMvc.perform(post("/api/member")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"teamId\":1,\"userId\":999,\"role\":1}")
+                        .content("{\"teamId\":1,\"userId\":999,\"role\":2}")
                         .header("token", adminToken()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200));
@@ -151,7 +151,7 @@ class MemberAuthTest {
         ArgumentCaptor<Member> captor = ArgumentCaptor.forClass(Member.class);
         verify(memberService).save(captor.capture());
         assertThat(captor.getValue().getUserId()).isEqualTo(999L);
-        assertThat(captor.getValue().getRole()).isEqualTo(1);
+        assertThat(captor.getValue().getRole()).isEqualTo(2);
     }
 
     @Test

@@ -6,7 +6,6 @@ import 'package:club_app/core/local_store.dart';
 import 'package:club_app/core/session.dart';
 import 'package:club_app/data/datasources/browse_datasources.dart';
 import 'package:club_app/data/datasources/manage_datasources.dart';
-import 'package:club_app/data/models/models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

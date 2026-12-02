@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
@@ -28,7 +29,10 @@ class _JoinApprovalPageState extends State<JoinApprovalPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final teamId = context.read<ManagerViewModel>().currentTeam?.id;
+      // 管理员/超管无需选择社团，直接拉取全部待审申请
+      final isAdmin = Session.userKind == 2;
+      final teamId =
+          isAdmin ? null : context.read<ManagerViewModel>().currentTeam?.id;
       _items = await Repos.joinApply.list(teamId: teamId, status: 0);
     } catch (_) {
       _items = [];
@@ -38,13 +42,15 @@ class _JoinApprovalPageState extends State<JoinApprovalPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = Session.userKind == 2;
     final team = context.read<ManagerViewModel>().currentTeam;
+    final needTeam = !isAdmin && team == null;
     return Scaffold(
       appBar: AppBar(title: const Text('加入审批')),
       body: _loading
           ? const LoadingView()
-          : team == null
-              ? const ErrorView(message: '请先在社团管理页选择社圑', icon: Icons.manage_accounts_outlined)
+          : needTeam
+              ? const ErrorView(message: '请先在社团管理页选择社团', icon: Icons.manage_accounts_outlined)
               : _items.isEmpty
                   ? const ErrorView(
                       message: '暂无待审批的入团申请',
@@ -133,7 +139,10 @@ class _QuitApprovalPageState extends State<QuitApprovalPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final teamId = context.read<ManagerViewModel>().currentTeam?.id;
+      // 管理员/超管无需选择社团，直接拉取全部待审申请
+      final isAdmin = Session.userKind == 2;
+      final teamId =
+          isAdmin ? null : context.read<ManagerViewModel>().currentTeam?.id;
       _items = await Repos.quitApply.list(teamId: teamId, status: 0);
     } catch (_) {
       _items = [];
@@ -143,13 +152,15 @@ class _QuitApprovalPageState extends State<QuitApprovalPage> {
 
   @override
   Widget build(BuildContext context) {
+    final isAdmin = Session.userKind == 2;
     final team = context.read<ManagerViewModel>().currentTeam;
+    final needTeam = !isAdmin && team == null;
     return Scaffold(
       appBar: AppBar(title: const Text('退出审批')),
       body: _loading
           ? const LoadingView()
-          : team == null
-              ? const ErrorView(message: '请先在社团管理页选择社圑', icon: Icons.manage_accounts_outlined)
+          : needTeam
+              ? const ErrorView(message: '请先在社团管理页选择社团', icon: Icons.manage_accounts_outlined)
               : _items.isEmpty
                   ? const ErrorView(
                       message: '暂无待审批的退团申请',

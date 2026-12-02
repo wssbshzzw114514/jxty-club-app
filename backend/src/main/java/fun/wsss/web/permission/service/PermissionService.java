@@ -11,8 +11,8 @@ import org.springframework.stereotype.Service;
  * 统一权限判定
  *
  * <p>社团管理操作的唯一入口：当前用户 is_admin=1（平台管理员），
- * 或在该社团的 member 记录中 role ∈ {1,2,3} 且 status=1
- * （1-社团管理员 2-社长 3-指导教师，三者完全同权）。
+ * 或在该社团的 member 记录中 role ∈ {2,3} 且 status=1
+ * （2-社长 3-指导教师，二者完全同权；历史 role=1 社团管理员已废除）。
  *
  * @author backend-dev（jxty-club-app 阶段2）
  */
@@ -29,6 +29,9 @@ public class PermissionService {
 
     /**
      * 是否可管理指定社团
+     *
+     * <p>社团管理员仅指社长（role=2）与指导教师（role=3）；
+     * 历史 role=1 已废除，不再视为社团管理员。
      *
      * @param userId 当前用户
      * @param teamId 社团ID
@@ -52,14 +55,14 @@ public class PermissionService {
         // 角色过滤放在 Java 侧：member 同一 (team,user) 可能有多行历史记录，
         // 且便于复用基座 ClubAuthService 的语义
         return member != null && member.getRole() != null
-                && member.getRole() >= 1 && member.getRole() <= 3;
+                && (member.getRole() == 2 || member.getRole() == 3);
     }
 
     /**
      * 是否可发起/管理考勤（v1.3 收紧）
      *
      * <p>仅平台管理员（is_admin=1）、社长（role=2）、指导教师（role=3）可发起签到；
-     * 社团内管理员（role=1）与普通成员（role=0）不可。
+     * 历史角色（role=1，已废除）与普通成员（role=0）不可。
      *
      * @param userId 当前用户
      * @param teamId 社团ID

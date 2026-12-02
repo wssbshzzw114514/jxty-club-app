@@ -36,15 +36,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 社团管理员权限：社长/社团管理员能管自己社团，普通成员和非本社团成员不能。
+ * 社团管理员权限：社长/指导教师能管自己社团，普通成员和非本社团成员不能；
+ * 已废除的历史角色 role=1 不再拥有管理权。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class ClubAdminTest {
 
     private static final long PRESIDENT = 5L;
-    private static final long MANAGER = 6L;
+    /** 历史 role=1 社团管理员（已废除，用于验证其不再拥有管理权） */
+    private static final long LEGACY_MANAGER = 6L;
     private static final long NORMAL = 7L;
+    /** 指导教师（role=3） */
+    private static final long ADVISOR = 8L;
     private static final long TEAM_ID = 1L;
 
     @Autowired
@@ -126,12 +130,26 @@ class ClubAdminTest {
         mockMvc.perform(put("/api/club/" + TEAM_ID + "/member/107")
                         .header("token", token(PRESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":1}"))
+                        .content("{\"role\":2}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         ArgumentCaptor<Member> captor = ArgumentCaptor.forClass(Member.class);
         verify(memberService).updateById(captor.capture());
-        assertThat(captor.getValue().getRole()).isEqualTo(1);
+        assertThat(captor.getValue().getRole()).isEqualTo(2);
+    }
+
+    @Test
+    void canNotSetLegacyManagerRole() throws Exception {
+        givenRole(PRESIDENT, 2);
+
+        // role=1 社团管理员已废除：设置时返回 400
+        mockMvc.perform(put("/api/club/" + TEAM_ID + "/member/107")
+                        .header("token", token(PRESIDENT))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":1}"))
+                .andExpect(jsonPath("$.code").value(400));
+
+        verify(memberService, never()).updateById(any(Member.class));
     }
 
     @Test
@@ -145,13 +163,13 @@ class ClubAdminTest {
                         .content("{\"role\":0}"))
                 .andExpect(jsonPath("$.msg").value("不能修改自己的角色"));
 
-        // 换个目标：同为社长 —— v1.4 允许管理社长（可降级为社团管理员）
+        // 换个目标：同为社长 —— v1.4 允许管理社长（可降级为普通成员）
         given(memberService.getById(109L)).willReturn(membership(9L, TEAM_ID, 2));
         given(memberService.updateById(any())).willReturn(true);
         mockMvc.perform(put("/api/club/" + TEAM_ID + "/member/109")
                         .header("token", token(PRESIDENT))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":1}"))
+                        .content("{\"role\":0}"))
                 .andExpect(jsonPath("$.code").value(200));
     }
 
@@ -202,15 +220,31 @@ class ClubAdminTest {
     }
 
     @Test
-    void managerCanSeeSignupListOfOwnActivity() throws Exception {
-        givenRole(MANAGER, 1);
+    void legacyRoleOneCanNotSeeSignupList() throws Exception {
+        // 历史 role=1 社团管理员已废除：不再拥有社团管理权
+        givenRole(LEGACY_MANAGER, 1);
+        News activity = new News();
+        activity.setId(30L);
+        activity.setTeamId(TEAM_ID);
+        given(newsService.getById(30L)).willReturn(activity);
+
+        mockMvc.perform(get("/api/club/" + TEAM_ID + "/news/30/signups").header("token", token(LEGACY_MANAGER)))
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(signupMapper, never()).selectSignupsByNews(any(), eq(30L));
+    }
+
+    @Test
+    void advisorCanSeeSignupListOfOwnActivity() throws Exception {
+        // 指导教师（role=3）是现行的社团管理员之一
+        givenRole(ADVISOR, 3);
         News activity = new News();
         activity.setId(30L);
         activity.setTeamId(TEAM_ID);
         given(newsService.getById(30L)).willReturn(activity);
         given(signupMapper.selectSignupsByNews(any(), eq(30L))).willReturn(new Page<>());
 
-        mockMvc.perform(get("/api/club/" + TEAM_ID + "/news/30/signups").header("token", token(MANAGER)))
+        mockMvc.perform(get("/api/club/" + TEAM_ID + "/news/30/signups").header("token", token(ADVISOR)))
                 .andExpect(jsonPath("$.code").value(200));
     }
 

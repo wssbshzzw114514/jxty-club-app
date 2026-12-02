@@ -33,11 +33,12 @@ void main() {
     );
   }
 
-  test('种子数据：3 班级 / 3 社团 / 3 学生 / admin + teacher', () {
+  test('种子数据：班级/社团/学生已扩充，admin + teacher 存在', () {
     final s = LocalStore.instance;
-    expect(s.classes.length, 3);
-    expect(s.teams.length, 3);
-    expect(s.roster.length, 3);
+    // v1.5 扩充测试数据后：4 班级 / 8 社团 / 10 学生
+    expect(s.classes.length, greaterThanOrEqualTo(4));
+    expect(s.teams.length, greaterThanOrEqualTo(8));
+    expect(s.roster.length, greaterThanOrEqualTo(10));
     expect(s.accounts.any((a) => a['username'] == 'admin'), isTrue);
     expect(s.accounts.any((a) => a['username'] == 'teacher'), isTrue);
   });

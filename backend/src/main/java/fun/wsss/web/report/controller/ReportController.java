@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 /**
  * 考勤报表控制器
  *
- * <p>查询权限：管理员看全社团；教师/社长仅自己管理的社团（member role∈{1,2,3}）。
+ * <p>查询权限：管理员看全社团；教师/社长仅自己管理的社团（member role∈{2,3}）。
  *
  * @author backend-dev（jxty-club-app 阶段2）
  */
