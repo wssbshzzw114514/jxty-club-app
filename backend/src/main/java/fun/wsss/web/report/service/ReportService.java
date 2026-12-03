@@ -75,26 +75,174 @@ public class ReportService {
      * @return 生成结果 {generated, teams:[{teamId, sessions, members}]}
      */
     public Map<String, Object> generate(Date from, Date to, String periodType) {
-        // 找出周期内有场次的社团
-        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
-        sessionQuery.select("DISTINCT team_id")
-                .ge("start_time", from)
-                .le("start_time", to);
-        List<Object> teamIds = sessionMapper.selectObjs(sessionQuery);
+        return generate(from, to, periodType, null);
+    }
+
+    /**
+     * 为时间范围内的社团生成报表快照（可限定单个社团，v1.6 手动生成用）
+     *
+     * @param from       周期开始（含）
+     * @param to         周期结束（含）
+     * @param periodType 周期类型（daily/weekly/monthly/custom）
+     * @param onlyTeamId 只生成该社团（null 表示全部社团）
+     * @return 生成结果 {generated, skipped, teams:[{teamId, sessions, members}]}
+     */
+    public Map<String, Object> generate(Date from, Date to, String periodType, Long onlyTeamId) {
+        List<Long> teamIds;
+        if (onlyTeamId != null) {
+            teamIds = List.of(onlyTeamId);
+        } else {
+            // 找出周期内有场次的社团
+            QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+            sessionQuery.select("DISTINCT team_id")
+                    .ge("start_time", from)
+                    .le("start_time", to);
+            teamIds = sessionMapper.selectObjs(sessionQuery).stream()
+                    .map(obj -> ((Number) obj).longValue())
+                    .collect(Collectors.toList());
+        }
 
         List<Map<String, Object>> teams = new ArrayList<>();
-        for (Object teamIdObj : teamIds) {
-            Long teamId = ((Number) teamIdObj).longValue();
-            teams.add(generateTeam(teamId, from, to, periodType));
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        for (Long teamId : teamIds) {
+            Map<String, Object> item = generateTeam(teamId, from, to, periodType);
+            if (item == null) {
+                Map<String, Object> empty = new LinkedHashMap<>();
+                empty.put("teamId", teamId);
+                empty.put("reason", "周期内没有考勤场次");
+                skipped.add(empty);
+            } else {
+                teams.add(item);
+            }
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("generated", teams.size());
         result.put("teams", teams);
+        result.put("skipped", skipped);
         return result;
     }
 
+    /**
+     * 手动调取数据（预览，不落库）
+     *
+     * <p>按选定时间段统计每个社团的场次、成员、应到/实到/迟到/缺勤/请假，
+     * 供后台在生成报表前先核对数据；口径与正式生成完全一致。
+     *
+     * @param from     周期开始（含）
+     * @param to       周期结束（含）
+     * @param onlyTeam 只统计该社团（null 表示全部社团）
+     * @return 每个社团一行的统计
+     */
+    public List<Map<String, Object>> preview(Date from, Date to, Long onlyTeam) {
+        List<Long> teamIds;
+        if (onlyTeam != null) {
+            teamIds = List.of(onlyTeam);
+        } else {
+            QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+            sessionQuery.select("DISTINCT team_id")
+                    .ge("start_time", from)
+                    .le("start_time", to);
+            teamIds = sessionMapper.selectObjs(sessionQuery).stream()
+                    .map(obj -> ((Number) obj).longValue())
+                    .collect(Collectors.toList());
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Long teamId : teamIds) {
+            Map<String, Object> row = summarize(teamId, from, to);
+            if (row != null) {
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 单社团统计（不落库）
+     *
+     * @return {teamId, sessions, members, shouldAttend, attended, late, absent, leave, rate}
+     */
+    public Map<String, Object> summarize(Long teamId, Date from, Date to) {
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, teamId).eq(Member::getStatus, 1);
+        List<Member> members = memberService.list(memberQuery);
+
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .eq(LeaveRequest::getTeamId, teamId)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        Map<Long, List<AttendanceRecord>> recordsBySession = new HashMap<>();
+        if (!sessionIds.isEmpty()) {
+            QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+            recordQuery.lambda().in(AttendanceRecord::getSessionId, sessionIds);
+            recordsBySession = recordMapper.selectList(recordQuery).stream()
+                    .collect(Collectors.groupingBy(AttendanceRecord::getSessionId));
+        }
+
+        int should = 0;
+        int attended = 0;
+        int late = 0;
+        int absent = 0;
+        int leave = 0;
+        for (AttendanceSession session : sessions) {
+            Map<Long, AttendanceRecord> byUser = recordsBySession.getOrDefault(session.getId(), List.of())
+                    .stream().collect(Collectors.toMap(AttendanceRecord::getUserId, r -> r, (a, b) -> a));
+            for (Member member : members) {
+                if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                should++;
+                AttendanceRecord record = byUser.get(member.getUserId());
+                if (record != null) {
+                    attended++;
+                    if (record.getStatus() != null && record.getStatus() == 2) {
+                        late++;
+                    }
+                } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
+                    leave++;
+                } else {
+                    absent++;
+                }
+            }
+        }
+
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("teamId", teamId);
+        row.put("sessions", sessions.size());
+        row.put("members", members.size());
+        row.put("shouldAttend", should);
+        row.put("attended", attended);
+        row.put("late", late);
+        row.put("absent", absent);
+        row.put("leave", leave);
+        row.put("rate", should == 0 ? 0.0
+                : BigDecimal.valueOf(attended * 100.0 / should).setScale(1, RoundingMode.HALF_UP).doubleValue());
+        return row;
+    }
+
     private Map<String, Object> generateTeam(Long teamId, Date from, Date to, String periodType) {
+        // 周期内没有任何场次时不生成空报表（手动指定社团时尤为常见）
+        QueryWrapper<AttendanceSession> existQuery = new QueryWrapper<>();
+        existQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to);
+        if (sessionMapper.selectCount(existQuery) == 0) {
+            return null;
+        }
+
         // 先删旧快照（同社团同周期）
         QueryWrapper<AttendanceReport> old = new QueryWrapper<>();
         old.lambda()

@@ -4,6 +4,7 @@ import fun.wsss.config.interceptor.AdminInterceptor;
 import fun.wsss.config.interceptor.AuditInterceptor;
 import fun.wsss.config.interceptor.AuthInterceptor;
 import fun.wsss.config.interceptor.RateLimitInterceptor;
+import fun.wsss.config.webui.WebUiAccessInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -30,15 +31,18 @@ public class WebMvcConfig implements WebMvcConfigurer {
     private final AdminInterceptor adminInterceptor;
     private final RateLimitInterceptor rateLimitInterceptor;
     private final AuditInterceptor auditInterceptor;
+    private final WebUiAccessInterceptor webUiAccessInterceptor;
 
     public WebMvcConfig(AuthInterceptor authInterceptor,
                         AdminInterceptor adminInterceptor,
                         RateLimitInterceptor rateLimitInterceptor,
-                        AuditInterceptor auditInterceptor) {
+                        AuditInterceptor auditInterceptor,
+                        WebUiAccessInterceptor webUiAccessInterceptor) {
         this.authInterceptor = authInterceptor;
         this.adminInterceptor = adminInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
         this.auditInterceptor = auditInterceptor;
+        this.webUiAccessInterceptor = webUiAccessInterceptor;
     }
 
     @Override
@@ -51,13 +55,18 @@ public class WebMvcConfig implements WebMvcConfigurer {
         register.addMapping("/**")
                 .allowedOrigins(origins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("token", "Content-Type")
+                .allowedHeaders("token", "Authorization", "Content-Type")
                 .maxAge(3600)
                 .allowCredentials(false);
     }
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        // WebUI 开关：WEBUI_ENABLED=false 时只关闭页面，不影响 /api/webui/access-info 诊断
+        registry.addInterceptor(webUiAccessInterceptor)
+                .addPathPatterns("/", "/index.html", "/app.js", "/app.css", "/webui", "/webui/**")
+                .order(-10);
+
         // 限流最外层：先挡住刷接口的请求，后面的解析和查库都不用做了
         registry.addInterceptor(rateLimitInterceptor)
                 .addPathPatterns("/api/**")

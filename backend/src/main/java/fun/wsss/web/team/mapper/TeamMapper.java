@@ -26,4 +26,12 @@ public interface TeamMapper extends BaseMapper<Team> {
      */
     List<TeamMemberVo> selectMembers(@Param("teamId") Long teamId);
 
+    /**
+     * 管理端成员列表（带 member 主键、手机号、花名册班级）
+     *
+     * @param teamId 社团ID
+     * @return 成员行
+     */
+    List<fun.wsss.web.team.entity.TeamMemberRow> selectMemberRows(@Param("teamId") Long teamId);
+
 }

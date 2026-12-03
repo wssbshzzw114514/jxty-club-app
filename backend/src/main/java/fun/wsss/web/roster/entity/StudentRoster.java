@@ -1,9 +1,11 @@
 package fun.wsss.web.roster.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.util.Date;
@@ -11,9 +13,10 @@ import java.util.Date;
 /**
  * 学生花名册实体
  *
- * <p>身份证号只存 SHA-256 哈希（id_card_hash），库里与日志都不出现明文。
+ * <p>身份证号只存 SHA-256 哈希（id_card_hash），库里与日志都不出现明文；
+ * 对外只暴露 {@code hasIdCard} 布尔标记，编辑时提供新身份证号才会重新计算哈希。
  *
- * @author backend-dev（jxty-club-app 阶段2）
+ * @author backend-dev（jxty-club-app 阶段2 / v1.6 增加性别与更新时间）
  */
 @Data
 @TableName("student_roster")
@@ -38,12 +41,18 @@ public class StudentRoster {
     private String realName;
 
     /**
+     * 性别：男 / 女（可为空）
+     */
+    private String gender;
+
+    /**
      * 身份证号 SHA-256 哈希（hex），严禁输出明文
      */
+    @JsonIgnore
     private String idCardHash;
 
     /**
-     * 手机号（身份识别与联系，同学期唯一）
+     * 手机号（身份识别与联系，同学期唯一；真实名单可能缺失，允许为空）
      */
     private String phone;
 
@@ -54,4 +63,19 @@ public class StudentRoster {
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private Date createTime;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private Date updateTime;
+
+    /**
+     * 是否已录入真实身份证号（仅用于展示，不落库）
+     */
+    @TableField(exist = false)
+    private Boolean hasIdCard;
+
+    /**
+     * 身份证号后四位（脱敏展示，仅内存计算，不落库）
+     */
+    @TableField(exist = false)
+    private String idCardTail;
 }

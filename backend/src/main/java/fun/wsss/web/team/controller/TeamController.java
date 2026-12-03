@@ -1,18 +1,31 @@
 package fun.wsss.web.team.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.club.entity.ClubMemberVo;
+import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.mapper.MemberMapper;
+import fun.wsss.web.news.entity.News;
+import fun.wsss.web.news.mapper.NewsMapper;
+import fun.wsss.web.roster.entity.StudentRoster;
+import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.team.entity.Team;
+import fun.wsss.web.team.entity.TeamMemberRow;
 import fun.wsss.web.team.entity.TeamMemberVo;
-import fun.wsss.web.team.mapper.TeamMapper;
 import fun.wsss.web.team.entity.TeamPage;
+import fun.wsss.web.team.mapper.TeamMapper;
 import fun.wsss.web.team.service.TeamService;
+import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.entity.UserKindUtils;
+import fun.wsss.web.user.service.UserService;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
@@ -24,6 +37,9 @@ import java.util.stream.Collectors;
 /**
  * 社团控制器
  *
+ * <p>v1.6 起补齐后台工作台需要的完整管理能力：社团增删改查、置顶切换、
+ * 成员增删与角色调整；删除社团时级联清理成员记录（新闻保留但解除社团归属）。
+ *
  * @author Wsssfun
  * @date 2024/11/1 21:26
  */
@@ -34,12 +50,22 @@ public class TeamController {
     private final TeamService teamService;
     private final TeamMapper teamMapper;
     private final MemberMapper memberMapper;
+    private final NewsMapper newsMapper;
+    private final StudentRosterMapper studentRosterMapper;
+    private final UserService userService;
+    private final PasswordEncoder passwordEncoder;
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
-                          MemberMapper memberMapper) {
+                          MemberMapper memberMapper, NewsMapper newsMapper,
+                          StudentRosterMapper studentRosterMapper,
+                          UserService userService, PasswordEncoder passwordEncoder) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.memberMapper = memberMapper;
+        this.newsMapper = newsMapper;
+        this.studentRosterMapper = studentRosterMapper;
+        this.userService = userService;
+        this.passwordEncoder = passwordEncoder;
     }
 
     /**
@@ -50,9 +76,24 @@ public class TeamController {
      */
     @PostMapping
     public ResultVo add(@RequestBody Team team) {
+        if (StringUtils.isEmpty(team.getName())) {
+            return ResultUtils.error("社团名称不能为空");
+        }
+        QueryWrapper<Team> same = new QueryWrapper<>();
+        same.lambda().eq(Team::getName, team.getName().trim());
+        if (teamService.count(same) > 0) {
+            return ResultUtils.error("已存在同名社团");
+        }
+        team.setId(null);
+        team.setName(team.getName().trim());
+        if (team.getHasTop() == null) {
+            team.setHasTop("0");
+        }
         team.setCreateTime(new Date());
         if (teamService.save(team)) {
-            return ResultUtils.success("新增成功");
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("id", team.getId());
+            return ResultUtils.success("新增成功", data);
         }
         return ResultUtils.error("新增失败");
     }
@@ -65,6 +106,23 @@ public class TeamController {
      */
     @PutMapping
     public ResultVo edit(@RequestBody Team team) {
+        if (team.getId() == null) {
+            return ResultUtils.error("缺少社团ID");
+        }
+        Team exist = teamService.getById(team.getId());
+        if (exist == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        if (StringUtils.isNotEmpty(team.getName())) {
+            QueryWrapper<Team> same = new QueryWrapper<>();
+            same.lambda().eq(Team::getName, team.getName().trim()).ne(Team::getId, team.getId());
+            if (teamService.count(same) > 0) {
+                return ResultUtils.error("已存在同名社团");
+            }
+            team.setName(team.getName().trim());
+        }
+        // 创建时间不允许被编辑覆盖
+        team.setCreateTime(null);
         if (teamService.updateById(team)) {
             return ResultUtils.success("编辑成功");
         }
@@ -72,15 +130,26 @@ public class TeamController {
     }
 
     /**
-     * 删除社团
+     * 删除社团（级联清理成员，新闻保留但解除社团归属）
      *
      * @param id 社团ID
      * @return 结果
      */
     @DeleteMapping("/{id}")
+    @Transactional(rollbackFor = Exception.class)
     public ResultVo delete(@PathVariable("id") Long id) {
+        Team team = teamService.getById(id);
+        if (team == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        int members = memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, id));
+        UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
+        newsUpdate.lambda().eq(News::getTeamId, id).set(News::getTeamId, null);
+        newsMapper.update(null, newsUpdate);
         if (teamService.removeById(id)) {
-            return ResultUtils.success("删除成功");
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("removedMembers", members);
+            return ResultUtils.success("已删除社团「" + team.getName() + "」", data);
         }
         return ResultUtils.error("删除失败");
     }
@@ -92,6 +161,7 @@ public class TeamController {
      * @return 结果
      */
     @PostMapping("/batch-delete")
+    @Transactional(rollbackFor = Exception.class)
     public ResultVo batchDelete(@RequestBody Map<String, List<Integer>> body) {
         List<Integer> ids = body == null ? null : body.get("ids");
         if (ids == null || ids.isEmpty()) {
@@ -102,7 +172,12 @@ public class TeamController {
             if (rawId == null) {
                 continue;
             }
-            if (teamService.removeById(rawId.longValue())) {
+            Long teamId = rawId.longValue();
+            memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, teamId));
+            UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
+            newsUpdate.lambda().eq(News::getTeamId, teamId).set(News::getTeamId, null);
+            newsMapper.update(null, newsUpdate);
+            if (teamService.removeById(teamId)) {
                 deleted++;
             }
         }
@@ -164,6 +239,36 @@ public class TeamController {
     }
 
     /**
+     * 切换推荐（置顶）状态
+     *
+     * @param id     社团ID
+     * @param body   {hasTop: "0"/"1"}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PutMapping("/{id}/top")
+    public ResultVo toggleTop(@PathVariable("id") Long id,
+                              @RequestBody(required = false) Map<String, String> body,
+                              @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        Team exist = teamService.getById(id);
+        if (exist == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        String target = body == null ? null : body.get("hasTop");
+        if (target == null) {
+            target = "1".equals(exist.getHasTop()) ? "0" : "1";
+        }
+        UpdateWrapper<Team> update = new UpdateWrapper<>();
+        update.lambda().eq(Team::getId, id).set(Team::getHasTop, "1".equals(target) ? "1" : "0");
+        return teamService.update(update)
+                ? ResultUtils.success("已" + ("1".equals(target) ? "设为推荐" : "取消推荐"))
+                : ResultUtils.error("操作失败");
+    }
+
+    /**
      * 社团详情（门户/后台共用）
      *
      * @param id 社团ID
@@ -188,6 +293,137 @@ public class TeamController {
     public ResultVo members(@PathVariable("id") Long id) {
         List<TeamMemberVo> list = teamMapper.selectMembers(id);
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 社团成员（管理端，带 member 主键与班级手机号，可改角色/移除）
+     *
+     * @param id      社团ID
+     * @param isAdmin 是否管理员
+     * @return 成员行
+     */
+    @GetMapping("/{id}/member-rows")
+    public ResultVo memberRows(@PathVariable("id") Long id,
+                               @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        List<TeamMemberRow> rows = teamMapper.selectMemberRows(id);
+        return ResultUtils.success("查询成功", rows);
+    }
+
+    /**
+     * 添加成员（管理员）：可用 rosterId（花名册学生）或 userId 指定
+     *
+     * <p>学生首次加入时会自动建号（username=stu_{rosterId}，与学生端核验登录一致）。
+     *
+     * @param id      社团ID
+     * @param body    {rosterId?/userId?, role?}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PostMapping("/{id}/member")
+    @Transactional(rollbackFor = Exception.class)
+    public ResultVo addMember(@PathVariable("id") Long id,
+                              @RequestBody Map<String, String> body,
+                              @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        Team team = teamService.getById(id);
+        if (team == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        Long userId = parseLong(body.get("userId"));
+        Long rosterId = parseLong(body.get("rosterId"));
+        if (rosterId != null) {
+            StudentRoster roster = studentRosterMapper.selectById(rosterId);
+            if (roster == null) {
+                return ResultUtils.error("花名册中找不到该学生");
+            }
+            userId = findOrCreateStudentUser(roster).getUserId();
+        }
+        if (userId == null) {
+            return ResultUtils.error("请选择要加入的学生或用户");
+        }
+        QueryWrapper<Member> active = new QueryWrapper<>();
+        active.lambda().eq(Member::getTeamId, id).eq(Member::getUserId, userId).eq(Member::getStatus, 1);
+        if (memberMapper.selectCount(active) > 0) {
+            return ResultUtils.error("该成员已在社团中");
+        }
+        int role = parseRole(body.get("role"));
+
+        Member member = new Member();
+        member.setTeamId(id);
+        member.setUserId(userId);
+        member.setRole(role);
+        member.setStatus(1);
+        member.setJoinTime(new Date());
+        return memberMapper.insert(member) > 0
+                ? ResultUtils.success("已加入社团")
+                : ResultUtils.error("添加失败");
+    }
+
+    /**
+     * 修改成员角色 / 状态（管理员）
+     *
+     * @param id       社团ID
+     * @param memberId 成员记录ID
+     * @param body     {role?, status?}
+     * @param isAdmin  是否管理员
+     * @return 结果
+     */
+    @PutMapping("/{id}/member/{memberId}")
+    public ResultVo updateMember(@PathVariable("id") Long id,
+                                 @PathVariable("memberId") Long memberId,
+                                 @RequestBody Map<String, String> body,
+                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        Member member = memberMapper.selectById(memberId);
+        if (member == null || !id.equals(member.getTeamId())) {
+            return ResultUtils.error("成员记录不存在");
+        }
+        UpdateWrapper<Member> update = new UpdateWrapper<>();
+        update.lambda().eq(Member::getId, memberId);
+        Long role = parseLong(body.get("role"));
+        if (role != null) {
+            update.lambda().set(Member::getRole, role.intValue());
+        }
+        Long status = parseLong(body.get("status"));
+        if (status != null) {
+            update.lambda().set(Member::getStatus, status.intValue());
+        }
+        return memberMapper.update(null, update) > 0
+                ? ResultUtils.success("已保存")
+                : ResultUtils.error("保存失败");
+    }
+
+    /**
+     * 移除成员（管理员，逻辑退出 status=0）
+     *
+     * @param id       社团ID
+     * @param memberId 成员记录ID
+     * @param isAdmin  是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/{id}/member/{memberId}")
+    public ResultVo removeMember(@PathVariable("id") Long id,
+                                 @PathVariable("memberId") Long memberId,
+                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        Member member = memberMapper.selectById(memberId);
+        if (member == null || !id.equals(member.getTeamId())) {
+            return ResultUtils.error("成员记录不存在");
+        }
+        UpdateWrapper<Member> update = new UpdateWrapper<>();
+        update.lambda().eq(Member::getId, memberId).set(Member::getStatus, 0);
+        return memberMapper.update(null, update) > 0
+                ? ResultUtils.success("已移除")
+                : ResultUtils.error("移除失败");
     }
 
     /**
@@ -240,5 +476,52 @@ public class TeamController {
                 .eq(Team::getHasTop, "1")
                 .orderByAsc(Team::getCreateTime);
         return ResultUtils.success("查询成功", teamService.list(query));
+    }
+
+    private Long parseLong(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 角色解析：只允许 0 普通成员 / 1 管理员 / 2 社长 / 3 指导教师，非法值按普通成员
+     */
+    private int parseRole(String value) {
+        Long role = parseLong(value);
+        if (role == null) {
+            return 0;
+        }
+        int code = role.intValue();
+        return (code >= 0 && code <= 3) ? code : 0;
+    }
+
+    /**
+     * 学生首次加入社团时建号，账号名与学生端核验登录一致（stu_{rosterId}）
+     */
+    private User findOrCreateStudentUser(StudentRoster roster) {
+        String username = "stu_" + roster.getId();
+        QueryWrapper<User> query = new QueryWrapper<>();
+        query.lambda().eq(User::getUsername, username).last("LIMIT 1");
+        User user = userService.getOne(query);
+        if (user != null) {
+            return user;
+        }
+        user = new User();
+        user.setUsername(username);
+        user.setPassword(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
+        user.setNickname(roster.getRealName());
+        user.setPhone(roster.getPhone());
+        user.setSex("0");
+        user.setStatus(1);
+        user.setIsAdmin(0);
+        user.setUserKind(UserKindUtils.KIND_STUDENT);
+        userService.save(user);
+        return user;
     }
 }

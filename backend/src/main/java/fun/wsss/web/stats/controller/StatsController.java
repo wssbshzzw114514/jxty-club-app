@@ -83,10 +83,25 @@ public class StatsController {
      */
     private List<Map<String, Object>> buildSignupTrend() {
         Map<String, Long> counted = new LinkedHashMap<>();
+        LocalDate from = LocalDate.now().minusDays(6);
+        // 不依赖数据库方言函数：取最近 7 天的原始时间，在 Java 里按日期分组（H2 / MySQL 通用）
         for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT DATE_FORMAT(create_time, '%Y-%m-%d') AS d, COUNT(*) AS c FROM activity_signup "
-                        + "WHERE status = 1 AND create_time >= DATE_SUB(CURDATE(), INTERVAL 6 DAY) GROUP BY d")) {
-            counted.put(String.valueOf(row.get("d")), toLong(row.get("c")));
+                "SELECT create_time FROM activity_signup WHERE status = 1 AND create_time >= ?",
+                java.sql.Timestamp.valueOf(from.atStartOfDay()))) {
+            Object value = row.get("create_time");
+            if (value == null) {
+                continue;
+            }
+            String key;
+            if (value instanceof java.sql.Timestamp timestamp) {
+                key = timestamp.toLocalDateTime().toLocalDate().toString();
+            } else if (value instanceof java.time.LocalDateTime dateTime) {
+                key = dateTime.toLocalDate().toString();
+            } else {
+                String text = String.valueOf(value);
+                key = text.length() >= 10 ? text.substring(0, 10) : text;
+            }
+            counted.merge(key, 1L, Long::sum);
         }
 
         List<Map<String, Object>> trend = new ArrayList<>();

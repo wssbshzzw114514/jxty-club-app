@@ -1,5 +1,7 @@
 server:
-  port: 8888
+  # 0.0.0.0 表示监听所有网卡，局域网设备可访问；只监听本机时改为 127.0.0.1
+  address: ${SERVER_ADDRESS:0.0.0.0}
+  port: ${SERVER_PORT:8888}
 
 spring:
   datasource:
@@ -10,11 +12,15 @@ spring:
     driver-class-name: ${DB_DRIVER:org.h2.Driver}
   sql:
     init:
-      # 每次启动确保表结构与初始管理员存在（全部 IF NOT EXISTS / 不存在才插入，幂等）
+      # 每次启动确保表结构与初始数据存在（全部 IF NOT EXISTS / 不存在才插入，幂等）
       mode: always
-      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql
-      # 默认只初始化管理员；需要开箱演示数据时用 DATA_LOCATIONS 追加 seed-demo.sql
-      data-locations: ${DATA_LOCATIONS:file:./db/seed-admin.sql}
+      # 必须显式指定 UTF-8：Windows 默认按 GBK 读取脚本，中文班级/姓名会写成乱码，
+      # 而且乱码行与正常行不相等，会绕过下面的判重逻辑产生重复数据（v1.6 修复）
+      encoding: UTF-8
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql, file:./db/migration-v5.sql
+      # 默认：初始管理员 + 真实社团档案 + 学校真实花名册（2579 人 / 67 个班）
+      # 需要演示数据时用 DATA_LOCATIONS 追加 seed-demo.sql，或只保留 seed-admin.sql 得到空库
+      data-locations: ${DATA_LOCATIONS:file:./db/seed-admin.sql, file:./db/seed-clubs.sql, file:./db/seed-roster.sql}
       continue-on-error: true
   servlet:
     multipart:
@@ -42,6 +48,14 @@ web:
   # 允许跨域的前端地址，逗号分隔
   cors:
     allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:8081}
+  # 内置 WebUI 与客户端连接地址显示
+  access:
+    # 关闭后访问 / 会返回 404；/api/webui/access-info 仍可用于诊断
+    enabled: ${WEBUI_ENABLED:true}
+    # 公网域名/反代地址，例如 https://club.example.com 或 http://1.2.3.4:8888
+    public-base-url: ${PUBLIC_BASE_URL:}
+    # 多网卡/容器环境下手动指定对外展示的局域网 IPv4，逗号分隔
+    advertise-ips: ${ADVERTISE_IPS:}
 
 # 安全相关
 security:

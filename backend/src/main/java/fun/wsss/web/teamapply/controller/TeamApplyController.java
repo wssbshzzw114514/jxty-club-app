@@ -218,6 +218,150 @@ public class TeamApplyController {
     }
 
     /**
+     * 后台代录成立申请（管理员）
+     *
+     * <p>与前台提交不同：不做“已有待审申请”限制，可代任意申请人生成，
+     * 申请人默认取当前登录的管理员。
+     *
+     * @param body    {name, categoryId?, reason?, applicantId?, applicantName?, applicantPhone?, applicantClass?}
+     * @param isAdmin 当前用户是否管理员
+     * @param userId  当前登录用户
+     * @return 结果
+     */
+    @PostMapping("/admin")
+    public ResultVo createByAdmin(@RequestBody Map<String, Object> body,
+                                  @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                                  @RequestAttribute(value = "userId", required = false) Long userId) {
+        if (isAdmin == null || isAdmin != 1) {
+            return forbidden("只有管理员可以录入申请");
+        }
+        String name = body.get("name") == null ? null : String.valueOf(body.get("name")).trim();
+        if (name == null || name.isEmpty()) {
+            return ResultUtils.error("请填写社团名称");
+        }
+        QueryWrapper<Team> sameName = new QueryWrapper<>();
+        sameName.lambda().eq(Team::getName, name);
+        if (teamService.count(sameName) > 0) {
+            return ResultUtils.error("已存在同名社团");
+        }
+        TeamApply apply = new TeamApply();
+        apply.setName(name);
+        Object categoryId = body.get("categoryId");
+        if (categoryId != null && !String.valueOf(categoryId).isBlank()) {
+            try {
+                apply.setCategoryId(Long.valueOf(String.valueOf(categoryId)));
+            } catch (NumberFormatException ignore) {
+                // 分类非法时按未分类处理
+            }
+        }
+        apply.setReason(text(body.get("reason")));
+        apply.setApplicantName(text(body.get("applicantName")));
+        apply.setApplicantPhone(text(body.get("applicantPhone")));
+        apply.setApplicantClass(text(body.get("applicantClass")));
+        Long applicantId = userId;
+        Object rawApplicant = body.get("applicantId");
+        if (rawApplicant != null && !String.valueOf(rawApplicant).isBlank()) {
+            try {
+                applicantId = Long.valueOf(String.valueOf(rawApplicant));
+            } catch (NumberFormatException ignore) {
+                // 非法申请人ID按当前登录用户
+            }
+        }
+        apply.setApplicantId(applicantId);
+        apply.setStatus(0);
+        apply.setCreateTime(new Date());
+        return teamApplyService.save(apply)
+                ? ResultUtils.success("已录入申请")
+                : ResultUtils.error("录入失败");
+    }
+
+    /**
+     * 修改待审申请（管理员）
+     *
+     * @param id      申请ID
+     * @param body    {name?, categoryId?, reason?, applicantName?, applicantPhone?, applicantClass?}
+     * @param isAdmin 当前用户是否管理员
+     * @return 结果
+     */
+    @PutMapping("/{id}")
+    public ResultVo updateApply(@PathVariable("id") Long id,
+                               @RequestBody Map<String, Object> body,
+                               @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return forbidden("只有管理员可以修改申请");
+        }
+        TeamApply apply = teamApplyService.getById(id);
+        if (apply == null) {
+            return ResultUtils.error("申请不存在");
+        }
+        String name = text(body.get("name"));
+        if (name != null && !name.isEmpty()) {
+            QueryWrapper<Team> same = new QueryWrapper<>();
+            same.lambda().eq(Team::getName, name);
+            if (teamService.count(same) > 0) {
+                return ResultUtils.error("已存在同名社团");
+            }
+            apply.setName(name);
+        }
+        Object categoryId = body.get("categoryId");
+        if (categoryId != null && !String.valueOf(categoryId).isBlank()) {
+            try {
+                apply.setCategoryId(Long.valueOf(String.valueOf(categoryId)));
+            } catch (NumberFormatException ignore) {
+                // 分类非法时保留原值
+            }
+        }
+        if (body.containsKey("reason")) {
+            apply.setReason(text(body.get("reason")));
+        }
+        if (body.containsKey("applicantName")) {
+            apply.setApplicantName(text(body.get("applicantName")));
+        }
+        if (body.containsKey("applicantPhone")) {
+            apply.setApplicantPhone(text(body.get("applicantPhone")));
+        }
+        if (body.containsKey("applicantClass")) {
+            apply.setApplicantClass(text(body.get("applicantClass")));
+        }
+        return teamApplyService.updateById(apply)
+                ? ResultUtils.success("已保存")
+                : ResultUtils.error("保存失败");
+    }
+
+    /**
+     * 删除申请记录（管理员，仅待审或已驳回可删）
+     *
+     * @param id      申请ID
+     * @param isAdmin 当前用户是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/{id}")
+    public ResultVo deleteApply(@PathVariable("id") Long id,
+                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return forbidden("只有管理员可以删除申请");
+        }
+        TeamApply apply = teamApplyService.getById(id);
+        if (apply == null) {
+            return ResultUtils.error("申请不存在");
+        }
+        if (apply.getStatus() != null && apply.getStatus() == 1) {
+            return ResultUtils.error("已通过的申请不能删除，请直接管理对应社团");
+        }
+        return teamApplyService.removeById(id)
+                ? ResultUtils.success("已删除")
+                : ResultUtils.error("删除失败");
+    }
+
+    private String text(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    /**
      * 驳回申请
      *
      * @param id      申请ID

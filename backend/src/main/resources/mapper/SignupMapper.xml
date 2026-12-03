@@ -11,10 +11,10 @@
             s.status,
             n.title,
             n.image,
-            DATE_FORMAT(n.create_time, '%Y-%m-%d')     AS activityTime,
-            DATE_FORMAT(s.create_time, '%Y-%m-%d %H:%i') AS signupTime,
+            n.create_time AS activityTime,
+            s.create_time AS signupTime,
             s.checked_in AS checkedIn,
-            DATE_FORMAT(s.checkin_time, '%Y-%m-%d %H:%i') AS checkinTime
+            s.checkin_time AS checkinTime
         FROM activity_signup s
         INNER JOIN news n ON s.news_id = n.id
         WHERE s.user_id = #{userId}
@@ -29,9 +29,9 @@
             s.news_id   AS newsId,
             s.user_id   AS userId,
             s.status,
-            DATE_FORMAT(s.create_time, '%Y-%m-%d %H:%i') AS signupTime,
+            s.create_time AS signupTime,
             s.checked_in AS checkedIn,
-            DATE_FORMAT(s.checkin_time, '%Y-%m-%d %H:%i') AS checkinTime,
+            s.checkin_time AS checkinTime,
             u.nick_name AS userName,
             u.phone
         FROM activity_signup s

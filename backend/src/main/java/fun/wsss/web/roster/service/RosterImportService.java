@@ -13,8 +13,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.BufferedReader;
-import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -25,11 +23,12 @@ import java.util.regex.Pattern;
 /**
  * 花名册导入服务
  *
- * <p>支持 .xlsx（poi-ooxml）与 .csv 两种模板（列：班级/姓名/身份证号/手机号）。
- * 逐行校验并返回错误明细；身份证号只存 SHA-256 哈希，日志严禁打印原始身份证号；
- * 手机号必填且同学期唯一，用于身份识别与联系。
+ * <p>支持 .xlsx（poi-ooxml）与 .csv 两种模板，列：班级/姓名/身份证号/手机号/性别
+ * （性别可选，缺列不影响导入）。逐行校验并返回错误明细；身份证号只存 SHA-256 哈希，
+ * 日志严禁打印原始身份证号；身份证与手机号均可留空（真实名单常有缺失），
+ * 填写时手机号同学期唯一。
  *
- * @author backend-dev（jxty-club-app 阶段2）
+ * @author backend-dev（jxty-club-app 阶段2 / v1.6 支持性别与可空字段）
  */
 @Service
 public class RosterImportService {
@@ -106,12 +105,14 @@ public class RosterImportService {
             studentRosterMapper.delete(delete);
         }
 
+        Date now = new Date();
         for (String[] row : rows) {
-            int rowNo = Integer.parseInt(row[4]);
             String className = row[0] == null ? "" : row[0].trim();
             String realName = row[1] == null ? "" : row[1].trim();
             String idCard = row[2] == null ? "" : row[2].trim();
             String phone = row[3] == null ? "" : row[3].trim();
+            String gender = row[4] == null ? "" : row[4].trim();
+            int rowNo = parseRowNo(row.length > 5 ? row[5] : null);
 
             String error = validate(className, realName, idCard, phone);
             if (error != null) {
@@ -130,24 +131,29 @@ public class RosterImportService {
                 continue;
             }
 
-            // 手机号同学期唯一（身份识别关键字段）
-            QueryWrapper<StudentRoster> phoneCheck = new QueryWrapper<>();
-            phoneCheck.lambda()
-                    .eq(StudentRoster::getSemester, semesterFinal)
-                    .eq(StudentRoster::getPhone, phone);
-            if (studentRosterMapper.selectCount(phoneCheck) > 0) {
-                addError(result, rowNo, "手机号已存在");
-                continue;
+            // 手机号同学期唯一（身份识别关键字段，仅在填写时校验）
+            if (!phone.isEmpty()) {
+                QueryWrapper<StudentRoster> phoneCheck = new QueryWrapper<>();
+                phoneCheck.lambda()
+                        .eq(StudentRoster::getSemester, semesterFinal)
+                        .eq(StudentRoster::getPhone, phone);
+                if (studentRosterMapper.selectCount(phoneCheck) > 0) {
+                    addError(result, rowNo, "手机号已存在");
+                    continue;
+                }
             }
 
             StudentRoster roster = new StudentRoster();
             roster.setSemester(semesterFinal);
             roster.setClassName(className);
             roster.setRealName(realName);
-            roster.setIdCardHash(RosterUtils.hashIdCard(idCard));
-            roster.setPhone(phone);
+            roster.setGender(normalizeGender(gender));
+            roster.setIdCardHash(idCard.isEmpty()
+                    ? "pending" : RosterUtils.hashIdCard(idCard));
+            roster.setPhone(phone.isEmpty() ? null : phone);
             roster.setStatus(1);
-            roster.setCreateTime(new Date());
+            roster.setCreateTime(now);
+            roster.setUpdateTime(now);
             try {
                 studentRosterMapper.insert(roster);
                 result.success++;
@@ -159,6 +165,30 @@ public class RosterImportService {
         return result;
     }
 
+    private int parseRowNo(String text) {
+        if (text == null || text.isBlank()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private String normalizeGender(String gender) {
+        if (gender == null || gender.isBlank()) {
+            return null;
+        }
+        if (gender.contains("男")) {
+            return "男";
+        }
+        if (gender.contains("女")) {
+            return "女";
+        }
+        return gender.trim();
+    }
+
     private String validate(String className, String realName, String idCard, String phone) {
         if (className.isEmpty()) {
             return "班级不能为空";
@@ -166,13 +196,10 @@ public class RosterImportService {
         if (realName.isEmpty()) {
             return "姓名不能为空";
         }
-        if (!ID_CARD_PATTERN.matcher(idCard).matches()) {
+        if (!idCard.isEmpty() && !ID_CARD_PATTERN.matcher(idCard).matches()) {
             return "身份证号格式不正确";
         }
-        if (phone.isEmpty()) {
-            return "手机号不能为空";
-        }
-        if (!PHONE_PATTERN.matcher(phone).matches()) {
+        if (!phone.isEmpty() && !PHONE_PATTERN.matcher(phone).matches()) {
             return "手机号格式不正确";
         }
         return null;
@@ -190,15 +217,13 @@ public class RosterImportService {
      * 解析 CSV（默认 UTF-8；若出现解码替换字符则回退 GBK，兼容 Excel 另存的 ANSI 文件）
      */
     private List<String[]> parseCsv(MultipartFile file) {
-        List<String[]> rows = new ArrayList<>();
         try {
             byte[] bytes = file.getBytes();
-            String content = new String(bytes, StandardCharsets.UTF_8);
-            if (content.indexOf('�') >= 0) {
+            String content = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            if (content.indexOf('\uFFFD') >= 0) {
                 content = new String(bytes, java.nio.charset.Charset.forName("GBK"));
             }
-            try (BufferedReader reader = new BufferedReader(
-                    new java.io.StringReader(content))) {
+            try (BufferedReader reader = new BufferedReader(new java.io.StringReader(content))) {
                 return readRows(reader);
             }
         } catch (IllegalArgumentException e) {
@@ -216,7 +241,7 @@ public class RosterImportService {
         while ((line = reader.readLine()) != null) {
             rowNo++;
             // 去掉 UTF-8 BOM
-            if (first && line.startsWith("﻿")) {
+            if (first && line.startsWith("\uFEFF")) {
                 line = line.substring(1);
             }
             first = false;
@@ -228,10 +253,11 @@ public class RosterImportService {
             String realName = cells.length > 1 ? cells[1].trim().replace("\"", "") : "";
             String idCard = cells.length > 2 ? cells[2].trim().replace("\"", "") : "";
             String phone = cells.length > 3 ? cells[3].trim().replace("\"", "") : "";
+            String gender = cells.length > 4 ? cells[4].trim().replace("\"", "") : "";
             if (isHeader(className, realName)) {
                 continue;
             }
-            rows.add(new String[]{className, realName, idCard, phone, String.valueOf(rowNo)});
+            rows.add(new String[]{className, realName, idCard, phone, gender, String.valueOf(rowNo)});
         }
         return rows;
     }
@@ -253,13 +279,14 @@ public class RosterImportService {
                 String realName = readCell(row.getCell(1));
                 String idCard = readCell(row.getCell(2));
                 String phone = readCell(row.getCell(3));
+                String gender = readCell(row.getCell(4));
                 if (className.isEmpty() && realName.isEmpty() && idCard.isEmpty()) {
                     continue;
                 }
                 if (rowNo == 1 && isHeader(className, realName)) {
                     continue;
                 }
-                rows.add(new String[]{className, realName, idCard, phone, String.valueOf(rowNo)});
+                rows.add(new String[]{className, realName, idCard, phone, gender, String.valueOf(rowNo)});
             }
         } catch (IllegalArgumentException e) {
             throw e;

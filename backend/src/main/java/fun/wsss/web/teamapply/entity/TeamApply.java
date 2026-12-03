@@ -42,5 +42,14 @@ public class TeamApply {
     /** 通过后创建的社团 */
     private Long teamId;
 
+    /** 申请人姓名（后台代录时手填，v1.6） */
+    private String applicantName;
+
+    /** 申请人联系电话（v1.6） */
+    private String applicantPhone;
+
+    /** 申请人班级（v1.6） */
+    private String applicantClass;
+
     private Date createTime;
 }

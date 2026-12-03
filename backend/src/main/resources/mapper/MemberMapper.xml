@@ -50,7 +50,7 @@
             u.nick_name AS userName,
             u.phone     AS phone,
             m.role      AS role,
-            DATE_FORMAT(m.join_time, '%Y-%m-%d') AS joinTime
+            m.join_time AS joinTime
         FROM member m
         LEFT JOIN sys_user u ON m.user_id = u.user_id
         WHERE m.team_id = #{teamId}

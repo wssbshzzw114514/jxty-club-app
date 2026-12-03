@@ -30,6 +30,8 @@ class ApiClient {
         options.baseUrl = Session.apiBase;
         final token = Session.token;
         if (token != null && token.isNotEmpty) {
+          // 后端鉴权拦截器读取 token 头；Authorization 保留用于兼容旧版网关/代理
+          options.headers['token'] = token;
           options.headers['Authorization'] = token;
         }
         handler.next(options);

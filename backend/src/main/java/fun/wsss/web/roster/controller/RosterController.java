@@ -3,8 +3,8 @@ package fun.wsss.web.roster.controller;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
@@ -23,23 +23,31 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 花名册控制器（管理员）
  *
  * <p>学生登录前的班级/姓名下拉是公开接口（AuthInterceptor 放行），
- * 其余导入、补录、停用、分页查询均为管理员操作。
- * 身份证号只存 SHA-256 哈希，任何响应与日志都不含明文。
+ * 其余查询、新增、编辑、删除、启停、导入导出均为管理员操作。
+ * 身份证号只存 SHA-256 哈希，任何响应与日志都不含明文；未录入身份证的行
+ * 用占位标记 {@link #ID_CARD_PENDING} 表示，前端据此显示“未录入”。
  *
- * @author backend-dev（jxty-club-app 阶段2）
+ * @author backend-dev（jxty-club-app 阶段2 / v1.6 支持完整增删改查）
  */
 @RestController
 @RequestMapping("/api/roster")
 public class RosterController {
+
+    /** 未录入身份证时的占位标记（永远不会与真实哈希相同） */
+    public static final String ID_CARD_PENDING = "pending";
 
     private final StudentRosterMapper studentRosterMapper;
     private final RosterImportService rosterImportService;
@@ -58,14 +66,33 @@ public class RosterController {
     }
 
     /**
+     * 标记是否已录入身份证
+     */
+    private void decorate(StudentRoster roster) {
+        if (roster == null) {
+            return;
+        }
+        String hash = roster.getIdCardHash();
+        boolean has = hash != null && !hash.isBlank() && !ID_CARD_PENDING.equals(hash);
+        roster.setHasIdCard(has);
+    }
+
+    private void decorate(List<StudentRoster> list) {
+        for (StudentRoster roster : list) {
+            decorate(roster);
+        }
+    }
+
+    /**
      * 班级下拉（学生登录前可访问，仅返回当前学期有学生的班级）
+     *
+     * <p>学期为空时取库中最新学期，避免部署包里的名单学期与“当前自然学期”不一致导致下拉空白。
      *
      * @return 班级列表
      */
     @GetMapping("/classes")
     public ResultVo classes(@RequestParam(required = false) String semester) {
-        String semesterFinal = StringUtils.isEmpty(semester)
-                ? RosterUtils.currentSemester() : semester.trim();
+        String semesterFinal = resolveSemester(semester);
         QueryWrapper<StudentRoster> query = new QueryWrapper<>();
         query.select("DISTINCT class_name")
                 .eq("semester", semesterFinal)
@@ -74,6 +101,7 @@ public class RosterController {
         List<Object> values = studentRosterMapper.selectObjs(query);
         Map<String, Object> data = new HashMap<>();
         data.put("classes", values);
+        data.put("semester", semesterFinal);
         return ResultUtils.success("查询成功", data);
     }
 
@@ -89,14 +117,60 @@ public class RosterController {
         if (StringUtils.isEmpty(className)) {
             return ResultUtils.error("班级不能为空");
         }
-        String semesterFinal = StringUtils.isEmpty(semester)
-                ? RosterUtils.currentSemester() : semester.trim();
+        String semesterFinal = resolveSemester(semester);
         QueryWrapper<StudentRoster> query = new QueryWrapper<>();
         query.select("real_name")
                 .eq("semester", semesterFinal)
                 .eq("class_name", className)
                 .eq("status", 1)
                 .orderByAsc("real_name");
+        return ResultUtils.success("查询成功", studentRosterMapper.selectObjs(query));
+    }
+
+    /**
+     * 学期下拉（管理员）：库中已有的全部学期，倒序
+     *
+     * @param isAdmin 是否管理员
+     * @return 学期列表
+     */
+    @GetMapping("/semesters")
+    public ResultVo semesters(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.select("DISTINCT semester").orderByDesc("semester");
+        List<Object> values = studentRosterMapper.selectObjs(query);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("semesters", values);
+        // 当前学期以库里最新学期为准：真实名单只有 2025-2026-1 时，不能拿系统日期算出的
+        // 2026-2027-1 当默认值，否则前端标记不上“（当前）”、默认筛选也会落到空数据上。
+        String current = values.isEmpty() || values.get(0) == null
+                ? RosterUtils.currentSemester()
+                : String.valueOf(values.get(0));
+        data.put("current", current);
+        return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 班级下拉（管理员，用于筛选，不区分状态）
+     *
+     * @param semester 学期（空则全部）
+     * @param isAdmin  是否管理员
+     * @return 班级列表
+     */
+    @GetMapping("/admin-classes")
+    public ResultVo adminClasses(@RequestParam(required = false) String semester,
+                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.select("DISTINCT class_name")
+                .eq(StringUtils.isNotEmpty(semester), "semester", semester)
+                .orderByAsc("class_name");
         return ResultUtils.success("查询成功", studentRosterMapper.selectObjs(query));
     }
 
@@ -130,18 +204,20 @@ public class RosterController {
     /**
      * 分页查询花名册（管理员）
      *
-     * @param className 班级筛选
-     * @param realName  姓名筛选
-     * @param semester  学期筛选
+     * @param className 班级筛选（模糊）
+     * @param realName  姓名筛选（模糊）
+     * @param semester  学期筛选（精确）
+     * @param status    状态筛选（0 停用 / 1 正常）
      * @param isAdmin   是否管理员（来自 token）
      * @return 分页结果
      */
     @GetMapping("/list")
     public ResultVo list(@RequestParam(defaultValue = "1") Integer currentPage,
-                         @RequestParam(defaultValue = "10") Integer pageSize,
+                         @RequestParam(defaultValue = "20") Integer pageSize,
                          @RequestParam(required = false) String className,
                          @RequestParam(required = false) String realName,
                          @RequestParam(required = false) String semester,
+                         @RequestParam(required = false) Integer status,
                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
@@ -153,15 +229,40 @@ public class RosterController {
                 .eq(StringUtils.isNotEmpty(semester), StudentRoster::getSemester, semester)
                 .like(StringUtils.isNotEmpty(className), StudentRoster::getClassName, className)
                 .like(StringUtils.isNotEmpty(realName), StudentRoster::getRealName, realName)
-                .orderByDesc(StudentRoster::getId);
+                .eq(status != null, StudentRoster::getStatus, status)
+                .orderByAsc(StudentRoster::getClassName)
+                .orderByAsc(StudentRoster::getId);
         IPage<StudentRoster> list = studentRosterMapper.selectPage(page, query);
+        decorate(list.getRecords());
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 学生详情（管理员）
+     *
+     * @param id      花名册ID
+     * @param isAdmin 是否管理员
+     * @return 学生信息
+     */
+    @GetMapping("/{id}")
+    public ResultVo detail(@PathVariable("id") Long id,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        StudentRoster roster = studentRosterMapper.selectById(id);
+        if (roster == null) {
+            return ResultUtils.error("学生不存在");
+        }
+        decorate(roster);
+        return ResultUtils.success("查询成功", roster);
     }
 
     /**
      * 单个补录学生（管理员）
      *
-     * @param body  {className, realName, idCard, phone, semester?}
+     * @param body    {className, realName, gender?, idCard?, phone?, semester?}
      * @param isAdmin 是否管理员（来自 token）
      * @return 结果
      */
@@ -172,25 +273,27 @@ public class RosterController {
         if (forbidden != null) {
             return forbidden;
         }
-        String className = body.get("className");
-        String realName = body.get("realName");
-        String idCard = body.get("idCard");
-        String phone = body.get("phone");
-        String semester = body.get("semester");
-        if (StringUtils.isEmpty(className) || StringUtils.isEmpty(realName) || StringUtils.isEmpty(idCard)) {
-            return ResultUtils.error("班级、姓名、身份证号不能为空");
+        String className = trim(body.get("className"));
+        String realName = trim(body.get("realName"));
+        String gender = normalizeGender(body.get("gender"));
+        String idCard = trim(body.get("idCard"));
+        String phone = trim(body.get("phone"));
+        String semester = trim(body.get("semester"));
+
+        if (className.isEmpty() || realName.isEmpty()) {
+            return ResultUtils.error("班级、姓名不能为空");
         }
-        if (!idCard.matches("^\\d{17}[\\dXx]$")) {
-            return ResultUtils.error("身份证号格式不正确");
+        String idError = checkIdCard(idCard);
+        if (idError != null) {
+            return ResultUtils.error(idError);
         }
-        if (StringUtils.isEmpty(phone)) {
-            return ResultUtils.error("手机号不能为空");
+        String phoneError = checkPhone(phone);
+        if (phoneError != null) {
+            return ResultUtils.error(phoneError);
         }
-        if (!phone.matches("^1\\d{10}$")) {
-            return ResultUtils.error("手机号格式不正确");
-        }
-        String semesterFinal = StringUtils.isEmpty(semester)
-                ? RosterUtils.currentSemester() : semester.trim();
+        // 未指定学期时跟随库里最新学期，避免新补录的学生落到系统日期算出的学期里、
+        // 在默认筛选（最新学期）之外看不见
+        String semesterFinal = resolveSemester(semester);
 
         QueryWrapper<StudentRoster> check = new QueryWrapper<>();
         check.lambda()
@@ -200,25 +303,141 @@ public class RosterController {
         if (studentRosterMapper.selectCount(check) > 0) {
             return ResultUtils.error("该学期下已存在相同班级姓名的学生");
         }
-        QueryWrapper<StudentRoster> phoneCheck = new QueryWrapper<>();
-        phoneCheck.lambda()
-                .eq(StudentRoster::getSemester, semesterFinal)
-                .eq(StudentRoster::getPhone, phone.trim());
-        if (studentRosterMapper.selectCount(phoneCheck) > 0) {
+        if (!phone.isEmpty() && countByPhone(semesterFinal, phone, null) > 0) {
             return ResultUtils.error("手机号已存在");
         }
 
         StudentRoster roster = new StudentRoster();
         roster.setSemester(semesterFinal);
-        roster.setClassName(className.trim());
-        roster.setRealName(realName.trim());
-        roster.setIdCardHash(RosterUtils.hashIdCard(idCard.trim()));
-        roster.setPhone(phone.trim());
+        roster.setClassName(className);
+        roster.setRealName(realName);
+        roster.setGender(gender);
+        roster.setIdCardHash(idCard.isEmpty() ? ID_CARD_PENDING : RosterUtils.hashIdCard(idCard));
+        roster.setPhone(phone.isEmpty() ? null : phone);
         roster.setStatus(1);
         roster.setCreateTime(new Date());
+        roster.setUpdateTime(new Date());
         return studentRosterMapper.insert(roster) > 0
                 ? ResultUtils.success("补录成功")
                 : ResultUtils.error("补录失败");
+    }
+
+    /**
+     * 编辑学生（管理员）
+     *
+     * <p>身份证号留空表示不修改；填写则重新计算哈希。手机号留空表示清空。
+     *
+     * @param id      花名册ID
+     * @param body    {className, realName, gender, idCard?, phone?, semester, status}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PutMapping("/student/{id}")
+    public ResultVo updateStudent(@PathVariable("id") Long id,
+                                  @RequestBody Map<String, String> body,
+                                  @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        StudentRoster exist = studentRosterMapper.selectById(id);
+        if (exist == null) {
+            return ResultUtils.error("学生不存在");
+        }
+        String className = trim(body.get("className"));
+        String realName = trim(body.get("realName"));
+        String gender = normalizeGender(body.get("gender"));
+        String idCard = trim(body.get("idCard"));
+        String phone = trim(body.get("phone"));
+        String semester = trim(body.get("semester"));
+        if (className.isEmpty() || realName.isEmpty()) {
+            return ResultUtils.error("班级、姓名不能为空");
+        }
+        String idError = checkIdCard(idCard);
+        if (idError != null) {
+            return ResultUtils.error(idError);
+        }
+        String phoneError = checkPhone(phone);
+        if (phoneError != null) {
+            return ResultUtils.error(phoneError);
+        }
+        String semesterFinal = semester.isEmpty() ? exist.getSemester() : semester;
+
+        QueryWrapper<StudentRoster> same = new QueryWrapper<>();
+        same.lambda()
+                .eq(StudentRoster::getSemester, semesterFinal)
+                .eq(StudentRoster::getClassName, className)
+                .eq(StudentRoster::getRealName, realName)
+                .ne(StudentRoster::getId, id);
+        if (studentRosterMapper.selectCount(same) > 0) {
+            return ResultUtils.error("该学期下已存在相同班级姓名的学生");
+        }
+        if (!phone.isEmpty() && countByPhone(semesterFinal, phone, id) > 0) {
+            return ResultUtils.error("手机号已存在");
+        }
+
+        UpdateWrapper<StudentRoster> update = new UpdateWrapper<>();
+        update.lambda()
+                .eq(StudentRoster::getId, id)
+                .set(StudentRoster::getSemester, semesterFinal)
+                .set(StudentRoster::getClassName, className)
+                .set(StudentRoster::getRealName, realName)
+                .set(StudentRoster::getGender, gender)
+                .set(StudentRoster::getPhone, phone.isEmpty() ? null : phone)
+                .set(StudentRoster::getUpdateTime, new Date());
+        if (!idCard.isEmpty()) {
+            update.lambda().set(StudentRoster::getIdCardHash, RosterUtils.hashIdCard(idCard));
+        }
+        String status = trim(body.get("status"));
+        if (!status.isEmpty()) {
+            update.lambda().set(StudentRoster::getStatus, Integer.parseInt(status));
+        }
+        return studentRosterMapper.update(null, update) > 0
+                ? ResultUtils.success("已保存")
+                : ResultUtils.error("保存失败");
+    }
+
+    /**
+     * 删除学生（管理员，物理删除）
+     *
+     * @param id      花名册ID
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/student/{id}")
+    public ResultVo deleteStudent(@PathVariable("id") Long id,
+                                  @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        return studentRosterMapper.deleteById(id) > 0
+                ? ResultUtils.success("已删除")
+                : ResultUtils.error("删除失败，记录不存在");
+    }
+
+    /**
+     * 批量删除学生（管理员）
+     *
+     * @param body    {ids: [1,2,3]}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PostMapping("/batch-delete")
+    public ResultVo batchDelete(@RequestBody Map<String, List<Long>> body,
+                               @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        List<Long> ids = body == null ? null : body.get("ids");
+        if (ids == null || ids.isEmpty()) {
+            return ResultUtils.error("请选择要删除的学生");
+        }
+        int deleted = studentRosterMapper.deleteBatchIds(ids);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("deleted", deleted);
+        return ResultUtils.success("已删除 " + deleted + " 条", data);
     }
 
     /**
@@ -235,7 +454,10 @@ public class RosterController {
             return forbidden;
         }
         UpdateWrapper<StudentRoster> update = new UpdateWrapper<>();
-        update.lambda().eq(StudentRoster::getId, id).set(StudentRoster::getStatus, status);
+        update.lambda()
+                .eq(StudentRoster::getId, id)
+                .set(StudentRoster::getStatus, status)
+                .set(StudentRoster::getUpdateTime, new Date());
         return studentRosterMapper.update(null, update) > 0
                 ? ResultUtils.success(status == 1 ? "已启用" : "已停用")
                 : ResultUtils.error("操作失败，记录不存在");
@@ -254,6 +476,60 @@ public class RosterController {
     }
 
     /**
+     * 导出花名册 CSV（按当前筛选条件，UTF-8 带 BOM）
+     *
+     * @param className 班级关键字
+     * @param realName  姓名关键字
+     * @param semester  学期
+     * @param status    状态
+     * @param isAdmin   是否管理员
+     * @return CSV 文件
+     */
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> export(@RequestParam(required = false) String className,
+                                         @RequestParam(required = false) String realName,
+                                         @RequestParam(required = false) String semester,
+                                         @RequestParam(required = false) Integer status,
+                                         @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResponseEntity.status(403)
+                    .body("没有权限执行该操作".getBytes(StandardCharsets.UTF_8));
+        }
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(StringUtils.isNotEmpty(semester), StudentRoster::getSemester, semester)
+                .like(StringUtils.isNotEmpty(className), StudentRoster::getClassName, className)
+                .like(StringUtils.isNotEmpty(realName), StudentRoster::getRealName, realName)
+                .eq(status != null, StudentRoster::getStatus, status)
+                .orderByAsc(StudentRoster::getClassName)
+                .orderByAsc(StudentRoster::getId);
+        List<StudentRoster> rows = studentRosterMapper.selectList(query);
+
+        StringBuilder csv = new StringBuilder();
+        csv.append('\uFEFF');
+        csv.append("学期,班级,姓名,性别,手机号,身份证,状态\r\n");
+        for (StudentRoster row : rows) {
+            boolean hasIdCard = row.getIdCardHash() != null
+                    && !row.getIdCardHash().isBlank()
+                    && !ID_CARD_PENDING.equals(row.getIdCardHash());
+            csv.append(cell(row.getSemester())).append(',')
+                    .append(cell(row.getClassName())).append(',')
+                    .append(cell(row.getRealName())).append(',')
+                    .append(cell(row.getGender())).append(',')
+                    .append(cell(row.getPhone())).append(',')
+                    .append(hasIdCard ? "已录入" : "未录入").append(',')
+                    .append(row.getStatus() != null && row.getStatus() == 1 ? "启用" : "停用")
+                    .append("\r\n");
+        }
+        byte[] bytes = csv.toString().getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=roster-" + System.currentTimeMillis() + ".csv")
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(bytes);
+    }
+
+    /**
      * 下载导入模板（.xlsx）
      *
      * @return 模板文件
@@ -264,20 +540,22 @@ public class RosterController {
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             XSSFSheet sheet = workbook.createSheet("花名册");
             Row header = sheet.createRow(0);
-            header.createCell(0).setCellValue("班级");
-            header.createCell(1).setCellValue("姓名");
-            header.createCell(2).setCellValue("身份证号");
-            header.createCell(3).setCellValue("手机号");
+            String[] titles = {"班级", "姓名", "身份证号", "手机号", "性别"};
+            for (int i = 0; i < titles.length; i++) {
+                header.createCell(i).setCellValue(titles[i]);
+            }
             // 示例行：占位身份证号不通过校验，防止被原样导入真实库
             Row example = sheet.createRow(1);
             example.createCell(0).setCellValue("计算机2401");
             example.createCell(1).setCellValue("张三");
             example.createCell(2).setCellValue("3603xxxxxxxxxxxxxx");
             example.createCell(3).setCellValue("13800000000");
+            example.createCell(4).setCellValue("男");
             sheet.setColumnWidth(0, 6000);
             sheet.setColumnWidth(1, 4000);
             sheet.setColumnWidth(2, 9000);
             sheet.setColumnWidth(3, 6000);
+            sheet.setColumnWidth(4, 3000);
             workbook.write(out);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
@@ -285,5 +563,118 @@ public class RosterController {
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(out.toByteArray());
         }
+    }
+
+    /**
+     * 学期解析：入参为空时取库中最新学期，库为空才退回当前自然学期
+     */
+    private String resolveSemester(String semester) {
+        if (StringUtils.isNotEmpty(semester)) {
+            return semester.trim();
+        }
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.select("MAX(semester)");
+        List<Object> values = studentRosterMapper.selectObjs(query);
+        if (!values.isEmpty() && values.get(0) != null) {
+            return String.valueOf(values.get(0));
+        }
+        return RosterUtils.currentSemester();
+    }
+
+    private long countByPhone(String semester, String phone, Long excludeId) {
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(StudentRoster::getSemester, semester)
+                .eq(StudentRoster::getPhone, phone)
+                .ne(excludeId != null, StudentRoster::getId, excludeId);
+        return studentRosterMapper.selectCount(query);
+    }
+
+    /**
+     * 身份证号校验：允许留空（真实名单里常有缺失，留空即“未录入”）
+     */
+    private String checkIdCard(String idCard) {
+        if (idCard.isEmpty()) {
+            return null;
+        }
+        if (!idCard.matches("^\\d{17}[\\dXx]$")) {
+            return "身份证号格式不正确（应为 18 位，末位可为 X）";
+        }
+        return null;
+    }
+
+    private String checkPhone(String phone) {
+        if (phone.isEmpty()) {
+            return null;
+        }
+        return phone.matches("^1\\d{10}$") ? null : "手机号格式不正确";
+    }
+
+    private String normalizeGender(String gender) {
+        String value = trim(gender);
+        if (value.isEmpty()) {
+            return null;
+        }
+        if (value.contains("男")) {
+            return "男";
+        }
+        if (value.contains("女")) {
+            return "女";
+        }
+        return value.length() > 10 ? value.substring(0, 10) : value;
+    }
+
+    private String trim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private String cell(String value) {
+        if (value == null) {
+            return "";
+        }
+        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
+    /**
+     * 供其它模块复用：把某学期的学生姓名按班级分组
+     *
+     * @param semester 学期
+     * @return {班级: [姓名...]}
+     */
+    public Map<String, List<String>> groupByClass(String semester) {
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda().eq(StudentRoster::getSemester, semester).eq(StudentRoster::getStatus, 1);
+        List<StudentRoster> list = studentRosterMapper.selectList(query);
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        for (StudentRoster roster : list) {
+            result.computeIfAbsent(roster.getClassName(), k -> new ArrayList<>()).add(roster.getRealName());
+        }
+        return result;
+    }
+
+    /**
+     * 统计某学期各班级人数
+     *
+     * @param semester 学期
+     * @return [{className, total, enabled}]
+     */
+    public List<Map<String, Object>> classStats(String semester) {
+        List<StudentRoster> list = studentRosterMapper.selectList(new QueryWrapper<StudentRoster>()
+                .lambda().eq(StudentRoster::getSemester, semester));
+        Map<String, List<StudentRoster>> grouped = list.stream()
+                .collect(Collectors.groupingBy(StudentRoster::getClassName, LinkedHashMap::new, Collectors.toList()));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, List<StudentRoster>> entry : grouped.entrySet()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("className", entry.getKey());
+            item.put("total", entry.getValue().size());
+            item.put("enabled", entry.getValue().stream()
+                    .filter(r -> r.getStatus() != null && r.getStatus() == 1).count());
+            result.add(item);
+        }
+        return result;
     }
 }

@@ -95,7 +95,8 @@ public class ReportController {
         Date fromDate;
         Date toDate;
         if (StringUtils.isNotEmpty(from) && StringUtils.isNotEmpty(to)) {
-            periodType = "custom";
+            periodType = StringUtils.isNotEmpty(body.get("periodType"))
+                    ? body.get("periodType") : "custom";
             fromDate = parseDate(from, false);
             toDate = parseDate(to, true);
         } else {
@@ -107,7 +108,93 @@ public class ReportController {
         if (fromDate == null || toDate == null || !toDate.after(fromDate)) {
             return ResultUtils.error("时间范围不正确");
         }
-        return ResultUtils.success("生成完成", reportService.generate(fromDate, toDate, periodType));
+        Long teamId = null;
+        String rawTeamId = body == null ? null : body.get("teamId");
+        if (StringUtils.isNotEmpty(rawTeamId)) {
+            try {
+                teamId = Long.valueOf(rawTeamId.trim());
+            } catch (NumberFormatException e) {
+                return ResultUtils.error("社团ID不正确");
+            }
+        }
+        if (teamId != null && !admin && !managedTeamIds(userId).contains(teamId)) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        Map<String, Object> result = reportService.generate(fromDate, toDate, periodType, teamId);
+        return ResultUtils.success("生成完成", result);
+    }
+
+    /**
+     * 手动调取数据（预览，不落库）
+     *
+     * <p>后台在生成报表前先按时间段核对每个社团的场次与出勤数据。
+     *
+     * @param from    开始日期（yyyy-MM-dd 或 yyyy-MM-dd HH:mm:ss）
+     * @param to      结束日期
+     * @param teamId  社团筛选（可选）
+     * @param userId  当前用户
+     * @param isAdmin 是否管理员
+     * @return 每个社团一行的统计
+     */
+    @GetMapping("/preview")
+    public ResultVo preview(@RequestParam(required = false) String from,
+                            @RequestParam(required = false) String to,
+                            @RequestParam(required = false) Long teamId,
+                            @RequestAttribute(value = "userId", required = false) Long userId,
+                            @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (!admin && managedTeamIds(userId).isEmpty()) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        if (teamId != null && !admin && !managedTeamIds(userId).contains(teamId)) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        Date fromDate;
+        Date toDate;
+        if (StringUtils.isEmpty(from) || StringUtils.isEmpty(to)) {
+            Map<String, Date> period = ReportScheduleConfig.lastPeriod("daily");
+            fromDate = period.get("from");
+            toDate = period.get("to");
+        } else {
+            fromDate = parseDate(from, false);
+            toDate = parseDate(to, true);
+        }
+        if (fromDate == null || toDate == null || !toDate.after(fromDate)) {
+            return ResultUtils.error("时间范围不正确");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("from", fromDate);
+        data.put("to", toDate);
+        data.put("teams", reportService.preview(fromDate, toDate, teamId));
+        return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 删除报表快照（仅平台管理员）
+     *
+     * @param id      快照ID
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/{id}")
+    public ResultVo delete(@PathVariable("id") Long id,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (!isAdmin(isAdmin)) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        AttendanceReport report = reportMapper.selectById(id);
+        if (report == null) {
+            return ResultUtils.error("报表不存在");
+        }
+        QueryWrapper<AttendanceReportItem> itemDelete = new QueryWrapper<>();
+        itemDelete.lambda().eq(AttendanceReportItem::getReportId, id);
+        reportItemMapper.delete(itemDelete);
+        return reportMapper.deleteById(id) > 0
+                ? ResultUtils.success("已删除")
+                : ResultUtils.error("删除失败");
     }
 
     /**
