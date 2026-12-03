@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
@@ -663,10 +664,12 @@ class _ProfileTabState extends State<ProfileTab> {
         const Divider(),
         ListTile(
           leading: const Icon(Icons.groups_outlined),
-          title: const Text('我的社团'),
-          subtitle: Text(vm.myTeams.map((t) => t.teamName).join('、').isEmpty
-              ? '暂未加入社团'
-              : vm.myTeams.map((t) => t.teamName).join('、')),
+          title: Text(Session.userKind == 2 ? '全部社团（可直管）' : '我的社团'),
+          subtitle: Text(Session.userKind == 2
+              ? '管理员无需入社即可管理任意社团'
+              : (vm.myTeams.map((t) => t.teamName).join('、').isEmpty
+                  ? '暂未加入社团'
+                  : vm.myTeams.map((t) => t.teamName).join('、'))),
           onTap: () => context.push('/me/clubs'),
         ),
         ListTile(

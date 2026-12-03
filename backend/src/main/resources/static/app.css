@@ -515,3 +515,62 @@ td.actions button { margin-right: 6px; }
   .page-head { flex-direction: column; align-items: flex-start; }
   .page-actions { justify-content: flex-start; }
 }
+
+/* ---------- v1.7 高危操作确认 / 权限矩阵 / 连接设置 ---------- */
+.danger-box {
+  border: 1px solid rgba(248, 81, 73, .45);
+  background: rgba(248, 81, 73, .10);
+  color: #ffb4ae;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-bottom: 14px;
+}
+#modal-confirm.danger, button.danger.primary { background: #b62324; border-color: #b62324; }
+#modal-confirm:disabled { opacity: .45; cursor: not-allowed; }
+
+.perm-matrix { display: grid; gap: 12px; max-height: 46vh; overflow: auto; padding-right: 4px; }
+.perm-group { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #11161d; }
+.perm-group-head {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 8px;
+  font-size: 13px; color: var(--muted);
+}
+.perm-group-head strong { color: var(--fg); font-size: 13px; }
+.perm-group-head .spacer { flex: 1; }
+.perm-item {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer;
+}
+.perm-item:hover { background: #161d26; }
+.perm-item input { width: auto; margin-top: 3px; }
+.perm-item .perm-key { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+.perm-item .perm-name { font-size: 13px; }
+.perm-item.child { padding-left: 30px; }
+.perm-tag {
+  display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 999px;
+  background: rgba(248, 81, 73, .16); color: #ff9c96; margin-left: 6px;
+}
+.perm-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.perm-chip {
+  font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted);
+}
+.access-form .field { max-width: 520px; }
+.access-list-item {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
+}
+.access-list-item input { flex: 1; }
+.access-list-item .remove {
+  border: 1px solid var(--line); background: #11161d; color: var(--muted);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer;
+}
+
+.field-label {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 8px; font-size: 12px; color: var(--muted);
+}
+.field-label > span:first-child { flex: 1; }
+
+.actions-row { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; flex-wrap: wrap; }
+.actions-row .hint { margin: 0; }

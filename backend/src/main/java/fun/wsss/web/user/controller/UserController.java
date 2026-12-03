@@ -8,6 +8,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import fun.wsss.config.jwt.JwtUtils;
 import fun.wsss.config.jwt.TokenBlacklist;
 import fun.wsss.config.security.LoginAttemptService;
+import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.permission.PermissionCatalog;
@@ -438,6 +439,51 @@ public class UserController {
             return ResultUtils.success("密码修改成功");
         }
         return ResultUtils.error("密码修改失败");
+    }
+
+    /**
+     * 校验当前登录人的密码（敏感操作二次确认）
+     *
+     * <p>只做校验、不签发新 token，也不修改密码。用于删除社团等高风险操作的二次确认。
+     * 失败计数用独立 key（verify:账号），避免把登录一起锁死；连续失败仍会被限流。
+     *
+     * @param body     请求体 {password}
+     * @param userId   当前登录用户（来自 token）
+     * @param username 当前登录账号（来自 token）
+     * @return {ok:true}
+     */
+    @PostMapping("/verify-password")
+    public ResultVo verifyPassword(@RequestBody(required = false) Map<String, String> body,
+                                   @RequestAttribute(value = "userId", required = false) Long userId,
+                                   @RequestAttribute(value = "username", required = false) String username) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        String password = body == null ? null : body.get("password");
+        if (StringUtils.isEmpty(password)) {
+            return ResultUtils.error("请输入管理员密码");
+        }
+        String attemptKey = "verify:" + (username == null ? String.valueOf(userId) : username);
+        long lockedSeconds = loginAttemptService.lockedSeconds(attemptKey);
+        if (lockedSeconds > 0) {
+            long minutes = Math.max(1, (lockedSeconds + 59) / 60);
+            return ResultUtils.error("密码错误次数过多，请 " + minutes + " 分钟后再试");
+        }
+        User exist = userService.getById(userId);
+        if (exist == null) {
+            return ResultUtils.error("用户不存在");
+        }
+        boolean matched = isBcrypt(exist.getPassword())
+                ? passwordEncoder.matches(password, exist.getPassword())
+                : password.equals(exist.getPassword());
+        if (!matched) {
+            loginAttemptService.onFailure(attemptKey);
+            return ResultUtils.error("密码不正确");
+        }
+        loginAttemptService.onSuccess(attemptKey);
+        Map<String, Object> data = new HashMap<>();
+        data.put("ok", true);
+        return ResultUtils.success("校验通过", data);
     }
 
     /**

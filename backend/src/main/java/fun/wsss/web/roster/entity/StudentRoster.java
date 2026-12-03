@@ -78,4 +78,10 @@ public class StudentRoster {
      */
     @TableField(exist = false)
     private String idCardTail;
+
+    /**
+     * 所属社团展示串，如「吉他社(社长)、篮球社」（仅用于列表展示，不落库）
+     */
+    @TableField(exist = false)
+    private String teamNames;
 }

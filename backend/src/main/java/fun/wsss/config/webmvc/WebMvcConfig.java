@@ -4,13 +4,23 @@ import fun.wsss.config.interceptor.AdminInterceptor;
 import fun.wsss.config.interceptor.AuditInterceptor;
 import fun.wsss.config.interceptor.AuthInterceptor;
 import fun.wsss.config.interceptor.RateLimitInterceptor;
+import fun.wsss.config.webui.LanAddressService;
 import fun.wsss.config.webui.WebUiAccessInterceptor;
+import fun.wsss.web.config.service.SysConfigService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.core.Ordered;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Web MVC 配置
@@ -23,7 +33,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Value("${web.load-path}")
     private String loadPath;
 
-    /** 允许跨域的前端地址，逗号分隔 */
+    /** 允许跨域的前端地址，逗号分隔（库里的配置优先，见 {@link #corsConfigurationSource()}） */
     @Value("${web.cors.allowed-origins:http://localhost:8080,http://localhost:8081}")
     private String allowedOrigins;
 
@@ -32,32 +42,81 @@ public class WebMvcConfig implements WebMvcConfigurer {
     private final RateLimitInterceptor rateLimitInterceptor;
     private final AuditInterceptor auditInterceptor;
     private final WebUiAccessInterceptor webUiAccessInterceptor;
+    private final SysConfigService sysConfigService;
 
     public WebMvcConfig(AuthInterceptor authInterceptor,
                         AdminInterceptor adminInterceptor,
                         RateLimitInterceptor rateLimitInterceptor,
                         AuditInterceptor auditInterceptor,
-                        WebUiAccessInterceptor webUiAccessInterceptor) {
+                        WebUiAccessInterceptor webUiAccessInterceptor,
+                        SysConfigService sysConfigService) {
         this.authInterceptor = authInterceptor;
         this.adminInterceptor = adminInterceptor;
         this.rateLimitInterceptor = rateLimitInterceptor;
         this.auditInterceptor = auditInterceptor;
         this.webUiAccessInterceptor = webUiAccessInterceptor;
+        this.sysConfigService = sysConfigService;
     }
 
-    @Override
-    public void addCorsMappings(CorsRegistry register) {
-        // 只放行配置里的前端地址；本项目用请求头 token 鉴权、不用 Cookie，所以关掉 allowCredentials
-        String[] origins = allowedOrigins.split(",");
-        for (int i = 0; i < origins.length; i++) {
-            origins[i] = origins[i].trim();
-        }
-        register.addMapping("/**")
-                .allowedOrigins(origins)
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("token", "Authorization", "Content-Type")
-                .maxAge(3600)
-                .allowCredentials(false);
+    /**
+     * 把动态跨域配置挂到 CorsFilter（纯 MVC 不会自动使用 CorsConfigurationSource Bean）。
+     *
+     * <p>CorsFilter 每次请求都会回调 source.getCorsConfiguration(request)，
+     * 因此在「连接设置」页改完 CORS 白名单后立即生效。
+     *
+     * @return 过滤器注册
+     */
+    @Bean
+    public FilterRegistrationBean<CorsFilter> corsFilterRegistration() {
+        // 直接调用本类 @Bean 方法拿单例：容器里还有 mvcHandlerMappingIntrospector 也实现了
+        // CorsConfigurationSource，按类型注入会有二义性
+        FilterRegistrationBean<CorsFilter> registration =
+                new FilterRegistrationBean<>(new CorsFilter(corsConfigurationSource()));
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        registration.addUrlPatterns("/*");
+        return registration;
+    }
+
+    /**
+     * 跨域配置：每次请求读取当前生效值，WebUI 连接设置页改完立即生效，不用重启。
+     *
+     * <p>库里的 {@code web.cors.allowedOrigins} 优先，取不到时回落到 application.yml。
+     * 本项目用请求头 token 鉴权、不用 Cookie，所以关掉 allowCredentials。
+     *
+     * @return 跨域配置源
+     */
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        return request -> {
+            CorsConfiguration config = new CorsConfiguration();
+            List<String> origins = new ArrayList<>();
+            String raw = null;
+            try {
+                raw = sysConfigService.getValue(LanAddressService.CFG_CORS_ORIGINS, "");
+            } catch (Exception ignored) {
+                // 数据表未就绪时回落 yml
+            }
+            if (raw == null || raw.isBlank()) {
+                raw = allowedOrigins;
+            }
+            if (raw != null) {
+                for (String item : raw.split(",")) {
+                    String value = item.trim();
+                    if (!value.isEmpty() && !origins.contains(value)) {
+                        origins.add(value);
+                    }
+                }
+            }
+            if (origins.isEmpty()) {
+                origins.add("http://localhost:8080");
+            }
+            config.setAllowedOrigins(origins);
+            config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+            config.setAllowedHeaders(List.of("token", "Authorization", "Content-Type"));
+            config.setMaxAge(3600L);
+            config.setAllowCredentials(false);
+            return config;
+        };
     }
 
     @Override

@@ -9,22 +9,32 @@ import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.club.entity.ClubMemberVo;
+import fun.wsss.web.attendance.entity.AttendanceRecord;
+import fun.wsss.web.attendance.entity.AttendanceSession;
+import fun.wsss.web.attendance.mapper.AttendanceRecordMapper;
+import fun.wsss.web.attendance.mapper.AttendanceSessionMapper;
+import fun.wsss.web.leave.entity.LeaveRequest;
+import fun.wsss.web.leave.mapper.LeaveRequestMapper;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.mapper.MemberMapper;
 import fun.wsss.web.news.entity.News;
 import fun.wsss.web.news.mapper.NewsMapper;
+import fun.wsss.web.report.entity.AttendanceReport;
+import fun.wsss.web.report.entity.AttendanceReportItem;
+import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
+import fun.wsss.web.report.mapper.AttendanceReportMapper;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
+import fun.wsss.web.roster.service.StudentAccountService;
 import fun.wsss.web.team.entity.Team;
 import fun.wsss.web.team.entity.TeamMemberRow;
 import fun.wsss.web.team.entity.TeamMemberVo;
 import fun.wsss.web.team.entity.TeamPage;
 import fun.wsss.web.team.mapper.TeamMapper;
 import fun.wsss.web.team.service.TeamService;
+import fun.wsss.web.teamapply.entity.TeamApply;
+import fun.wsss.web.teamapply.mapper.TeamApplyMapper;
 import fun.wsss.web.user.entity.User;
-import fun.wsss.web.user.entity.UserKindUtils;
-import fun.wsss.web.user.service.UserService;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -52,20 +62,36 @@ public class TeamController {
     private final MemberMapper memberMapper;
     private final NewsMapper newsMapper;
     private final StudentRosterMapper studentRosterMapper;
-    private final UserService userService;
-    private final PasswordEncoder passwordEncoder;
+    private final StudentAccountService studentAccountService;
+    private final TeamApplyMapper teamApplyMapper;
+    private final AttendanceSessionMapper attendanceSessionMapper;
+    private final AttendanceRecordMapper attendanceRecordMapper;
+    private final LeaveRequestMapper leaveRequestMapper;
+    private final AttendanceReportMapper reportMapper;
+    private final AttendanceReportItemMapper reportItemMapper;
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
                           MemberMapper memberMapper, NewsMapper newsMapper,
                           StudentRosterMapper studentRosterMapper,
-                          UserService userService, PasswordEncoder passwordEncoder) {
+                          StudentAccountService studentAccountService,
+                          TeamApplyMapper teamApplyMapper,
+                          AttendanceSessionMapper attendanceSessionMapper,
+                          AttendanceRecordMapper attendanceRecordMapper,
+                          LeaveRequestMapper leaveRequestMapper,
+                          AttendanceReportMapper reportMapper,
+                          AttendanceReportItemMapper reportItemMapper) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.memberMapper = memberMapper;
         this.newsMapper = newsMapper;
         this.studentRosterMapper = studentRosterMapper;
-        this.userService = userService;
-        this.passwordEncoder = passwordEncoder;
+        this.studentAccountService = studentAccountService;
+        this.teamApplyMapper = teamApplyMapper;
+        this.attendanceSessionMapper = attendanceSessionMapper;
+        this.attendanceRecordMapper = attendanceRecordMapper;
+        this.leaveRequestMapper = leaveRequestMapper;
+        this.reportMapper = reportMapper;
+        this.reportItemMapper = reportItemMapper;
     }
 
     /**
@@ -142,16 +168,53 @@ public class TeamController {
         if (team == null) {
             return ResultUtils.error("社团不存在");
         }
-        int members = memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, id));
-        UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
-        newsUpdate.lambda().eq(News::getTeamId, id).set(News::getTeamId, null);
-        newsMapper.update(null, newsUpdate);
+        Map<String, Object> cascade = purgeTeamDependencies(id);
         if (teamService.removeById(id)) {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put("removedMembers", members);
-            return ResultUtils.success("已删除社团「" + team.getName() + "」", data);
+            cascade.put("removedMembers", cascade.get("removedMembers"));
+            cascade.put("teamName", team.getName());
+            return ResultUtils.success("已删除社团「" + team.getName() + "」", cascade);
         }
         return ResultUtils.error("删除失败");
+    }
+
+    /**
+     * 删除社团前清理所有依赖它的业务数据，避免留下悬挂 team_id
+     *
+     * <p>attendance_session / leave_request / attendance_report 的 team_id 是 NOT NULL，
+     * 不能置空，只能随社团一起删除（含明细）；team_apply 与 news 保留历史，仅解除归属。
+     *
+     * @param teamId 社团ID
+     * @return 各表处理条数
+     */
+    private Map<String, Object> purgeTeamDependencies(Long teamId) {
+        Map<String, Object> counts = new LinkedHashMap<>();
+        int members = memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, teamId));
+        counts.put("removedMembers", members);
+
+        UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
+        newsUpdate.lambda().eq(News::getTeamId, teamId).set(News::getTeamId, null);
+        counts.put("detachedNews", newsMapper.update(null, newsUpdate));
+
+        UpdateWrapper<TeamApply> applyUpdate = new UpdateWrapper<>();
+        applyUpdate.lambda().eq(TeamApply::getTeamId, teamId).set(TeamApply::getTeamId, null);
+        counts.put("detachedApplies", teamApplyMapper.update(null, applyUpdate));
+
+        QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+        recordQuery.inSql("session_id", "SELECT id FROM attendance_session WHERE team_id = " + teamId);
+        counts.put("removedAttendanceRecords", attendanceRecordMapper.delete(recordQuery));
+        counts.put("removedSessions",
+                attendanceSessionMapper.delete(new QueryWrapper<AttendanceSession>().lambda()
+                        .eq(AttendanceSession::getTeamId, teamId)));
+
+        counts.put("removedLeaves", leaveRequestMapper.delete(new QueryWrapper<LeaveRequest>().lambda()
+                .eq(LeaveRequest::getTeamId, teamId)));
+
+        QueryWrapper<AttendanceReportItem> itemQuery = new QueryWrapper<>();
+        itemQuery.inSql("report_id", "SELECT id FROM attendance_report WHERE team_id = " + teamId);
+        counts.put("removedReportItems", reportItemMapper.delete(itemQuery));
+        counts.put("removedReports", reportMapper.delete(new QueryWrapper<AttendanceReport>().lambda()
+                .eq(AttendanceReport::getTeamId, teamId)));
+        return counts;
     }
 
     /**
@@ -173,10 +236,7 @@ public class TeamController {
                 continue;
             }
             Long teamId = rawId.longValue();
-            memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, teamId));
-            UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
-            newsUpdate.lambda().eq(News::getTeamId, teamId).set(News::getTeamId, null);
-            newsMapper.update(null, newsUpdate);
+            purgeTeamDependencies(teamId);
             if (teamService.removeById(teamId)) {
                 deleted++;
             }
@@ -505,23 +565,6 @@ public class TeamController {
      * 学生首次加入社团时建号，账号名与学生端核验登录一致（stu_{rosterId}）
      */
     private User findOrCreateStudentUser(StudentRoster roster) {
-        String username = "stu_" + roster.getId();
-        QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, username).last("LIMIT 1");
-        User user = userService.getOne(query);
-        if (user != null) {
-            return user;
-        }
-        user = new User();
-        user.setUsername(username);
-        user.setPassword(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
-        user.setNickname(roster.getRealName());
-        user.setPhone(roster.getPhone());
-        user.setSex("0");
-        user.setStatus(1);
-        user.setIsAdmin(0);
-        user.setUserKind(UserKindUtils.KIND_STUDENT);
-        userService.save(user);
-        return user;
+        return studentAccountService.ensureAccount(roster);
     }
 }

@@ -64,6 +64,7 @@ public class AdminInterceptor implements HandlerInterceptor {
     private static final Set<String> SELF_SERVICE_PATHS = Set.of(
             "/api/user/profile",
             "/api/user/password",
+            "/api/user/verify-password",
             "/api/user/refresh",
             "/api/user/logout",
             "/api/user/avatar",

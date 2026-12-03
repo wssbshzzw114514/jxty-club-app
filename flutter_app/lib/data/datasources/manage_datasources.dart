@@ -35,12 +35,42 @@ DateTime? _parseTime(dynamic value) {
 /// 花名册（§2.2）
 abstract class RosterDataSource {
   Future<List<String>> classes();
+
+  /// v1.7 学期列表（服务端返回，首个为当前学期）
+  Future<List<String>> semesters();
   Future<List<String>> names(String className);
   Future<RosterImportResult> import(String filePath, String fileName,
       {String mode = 'append', List<int>? bytes});
   Future<PageData<RosterStudent>> list(
-      {String? className, String? realName, int currentPage = 1, String? semester});
+      {String? className, String? realName, int currentPage = 1, String? semester, int? teamId});
   Future<void> addStudent(String className, String realName, String idCard);
+
+  /// v1.7 编辑学生（留空/为 null 的字段不修改）
+  Future<void> updateStudent(int id,
+      {String? semester,
+      String? className,
+      String? realName,
+      String? gender,
+      String? phone,
+      String? idCard,
+      int? status});
+
+  /// v1.7 删除学生
+  Future<void> deleteStudent(int id);
+
+  /// v1.7 批量删除学生
+  Future<void> batchDeleteStudents(List<int> ids);
+
+  /// v1.7 导出 CSV（返回文件字节）
+  Future<List<int>> exportCsv(
+      {String? semester, String? className, String? realName, int? status, int? teamId});
+
+  /// v1.7 学生所属社团
+  Future<List<RosterTeamLink>> teams(int rosterId);
+  Future<void> addTeam(int rosterId, int teamId, {int role = 0});
+  Future<void> removeTeam(int rosterId, int memberId);
+  Future<void> setTeamRole(int rosterId, int memberId, int role);
+
   Future<void> disable(int id);
   Future<void> enable(int id);
 }
@@ -53,6 +83,17 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
       ((await api.get('/api/roster/classes') as Map)['classes'] as List)
           .map((e) => e.toString())
           .toList();
+
+  @override
+  Future<List<String>> semesters() async {
+    final data = await api.get('/api/roster/semesters') as Map;
+    final list = (data['semesters'] as List? ?? []).map((e) => e.toString()).toList();
+    final current = data['current']?.toString();
+    if (current != null && current.isNotEmpty && !list.contains(current)) {
+      list.insert(0, current);
+    }
+    return list;
+  }
 
   @override
   Future<List<String>> names(String className) async =>
@@ -76,7 +117,8 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
           {String? className,
           String? realName,
           int currentPage = 1,
-          String? semester}) async =>
+          String? semester,
+          int? teamId}) async =>
       PageData.fromJson(
         (await api.get('/api/roster/list', query: {
           'currentPage': currentPage,
@@ -84,6 +126,7 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
           if (className != null && className.isNotEmpty) 'className': className,
           if (realName != null && realName.isNotEmpty) 'realName': realName,
           if (semester != null && semester.isNotEmpty) 'semester': semester,
+          if (teamId != null && teamId > 0) 'teamId': teamId,
         }) as Map)
             .cast<String, dynamic>(),
         RosterStudent.fromJson,
@@ -93,6 +136,68 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
   Future<void> addStudent(String className, String realName, String idCard) =>
       api.post('/api/roster/student',
           data: {'className': className, 'realName': realName, 'idCard': idCard});
+
+  @override
+  Future<void> updateStudent(int id,
+          {String? semester,
+          String? className,
+          String? realName,
+          String? gender,
+          String? phone,
+          String? idCard,
+          int? status}) =>
+      api.put('/api/roster/student/$id', data: {
+        if (semester != null) 'semester': semester,
+        if (className != null) 'className': className,
+        if (realName != null) 'realName': realName,
+        if (gender != null) 'gender': gender,
+        if (phone != null) 'phone': phone,
+        if (idCard != null && idCard.isNotEmpty) 'idCard': idCard,
+        if (status != null) 'status': '$status',
+      });
+
+  @override
+  Future<void> deleteStudent(int id) => api.delete('/api/roster/student/$id');
+
+  @override
+  Future<void> batchDeleteStudents(List<int> ids) =>
+      api.post('/api/roster/batch-delete', data: {'ids': ids});
+
+  @override
+  Future<List<int>> exportCsv(
+          {String? semester,
+          String? className,
+          String? realName,
+          int? status,
+          int? teamId}) =>
+      api.download('/api/roster/export', query: {
+        if (semester != null && semester.isNotEmpty) 'semester': semester,
+        if (className != null && className.isNotEmpty) 'className': className,
+        if (realName != null && realName.isNotEmpty) 'realName': realName,
+        if (status != null) 'status': status,
+        if (teamId != null && teamId > 0) 'teamId': teamId,
+      });
+
+  @override
+  Future<List<RosterTeamLink>> teams(int rosterId) async {
+    final data = await api.get('/api/roster/$rosterId/teams');
+    final list = data is List ? data : <dynamic>[];
+    return list
+        .map((e) => RosterTeamLink.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  @override
+  Future<void> addTeam(int rosterId, int teamId, {int role = 0}) =>
+      api.post('/api/roster/$rosterId/teams', data: {'teamId': teamId, 'role': '$role'});
+
+  @override
+  Future<void> removeTeam(int rosterId, int memberId) =>
+      api.delete('/api/roster/$rosterId/teams/$memberId');
+
+  @override
+  Future<void> setTeamRole(int rosterId, int memberId, int role) =>
+      api.put('/api/roster/$rosterId/teams/$memberId', data: {'role': '$role'});
 
   @override
   Future<void> disable(int id) => api.put('/api/roster/student/$id/disable');
@@ -113,6 +218,9 @@ class RosterMockDataSource implements RosterDataSource {
     }
     return set.toList();
   }
+
+  @override
+  Future<List<String>> semesters() async => const ['2025-2026-1'];
 
   @override
   Future<List<String>> names(String className) async => _store.roster
@@ -164,13 +272,21 @@ class RosterMockDataSource implements RosterDataSource {
       {String? className,
       String? realName,
       int currentPage = 1,
-      String? semester}) async {
+      String? semester,
+      int? teamId}) async {
     var rows = _store.roster;
     if (className != null && className.isNotEmpty) {
       rows = rows.where((s) => s['className'] == className).toList();
     }
     if (realName != null && realName.isNotEmpty) {
       rows = rows.where((s) => (s['realName'] ?? '').toString().contains(realName)).toList();
+    }
+    if (teamId != null && teamId > 0) {
+      final userIds = _store.members
+          .where((m) => m['teamId'] == teamId && m['status'] == 1)
+          .map((m) => m['userId'])
+          .toSet();
+      rows = rows.where((s) => userIds.contains(s['userId'])).toList();
     }
     final students = rows.map((e) => RosterStudent.fromJson(e)).toList();
     return PageData(
@@ -194,6 +310,128 @@ class RosterMockDataSource implements RosterDataSource {
       'createTime': _nowText(),
     });
     if (!_store.classes.contains(className.trim())) _store.classes.add(className.trim());
+    await _store.persist();
+  }
+
+  @override
+  Future<void> updateStudent(int id,
+      {String? semester,
+      String? className,
+      String? realName,
+      String? gender,
+      String? phone,
+      String? idCard,
+      int? status}) async {
+    final row = _store.roster.firstWhere((x) => x['id'] == id,
+        orElse: () => <String, dynamic>{});
+    if (row.isEmpty) throw ApiException(404, '学生不存在');
+    if (className != null) row['className'] = className;
+    if (realName != null) row['realName'] = realName;
+    if (gender != null) row['gender'] = gender;
+    if (phone != null) row['phone'] = phone;
+    if (idCard != null && idCard.isNotEmpty) row['idCard'] = idCard;
+    if (status != null) row['status'] = status;
+    if (semester != null) row['semester'] = semester;
+    await _store.persist();
+  }
+
+  @override
+  Future<void> deleteStudent(int id) async {
+    _store.roster.removeWhere((x) => x['id'] == id);
+    await _store.persist();
+  }
+
+  @override
+  Future<void> batchDeleteStudents(List<int> ids) async {
+    _store.roster.removeWhere((x) => ids.contains(x['id']));
+    await _store.persist();
+  }
+
+  @override
+  Future<List<int>> exportCsv(
+      {String? semester,
+      String? className,
+      String? realName,
+      int? status,
+      int? teamId}) async {
+    var rows = _store.roster;
+    if (className != null && className.isNotEmpty) {
+      rows = rows.where((s) => s['className'] == className).toList();
+    }
+    if (realName != null && realName.isNotEmpty) {
+      rows = rows.where((s) => (s['realName'] ?? '').toString().contains(realName)).toList();
+    }
+    if (status != null) {
+      rows = rows.where((s) => s['status'] == status).toList();
+    }
+    final buffer = StringBuffer('\uFEFF班级,姓名,性别,手机号,身份证,状态\r\n');
+    for (final row in rows) {
+      buffer.write([
+        row['className'],
+        row['realName'],
+        row['gender'] ?? '',
+        row['phone'] ?? '',
+        (row['idCard'] ?? '').toString().isEmpty ? '未录入' : '已录入',
+        row['status'] == 1 ? '启用' : '停用',
+      ].join(','));
+      buffer.write('\r\n');
+    }
+    // 必须用 UTF-8 字节，直接取 codeUnits 会在写文件时把中文写成 UTF-16
+    return utf8.encode(buffer.toString());
+  }
+
+  @override
+  Future<List<RosterTeamLink>> teams(int rosterId) async {
+    final userId = 1000 + rosterId;
+    final rows = _store.members
+        .where((m) => m['userId'] == userId)
+        .map((m) {
+      final teamId = m['teamId'];
+      final team = _store.teams.firstWhere((t) => t['id'] == teamId,
+          orElse: () => <String, dynamic>{});
+      return RosterTeamLink(
+        memberId: (m['id'] as num?)?.toInt() ?? 0,
+        teamId: (teamId as num?)?.toInt() ?? 0,
+        teamName: (team['name'] ?? '已删除社团').toString(),
+        role: (m['role'] as num?)?.toInt() ?? 0,
+        status: (m['status'] as num?)?.toInt() ?? 1,
+      );
+    }).toList();
+    return rows;
+  }
+
+  @override
+  Future<void> addTeam(int rosterId, int teamId, {int role = 0}) async {
+    final userId = 1000 + rosterId;
+    final exists = _store.members
+        .any((m) => m['userId'] == userId && m['teamId'] == teamId && m['status'] == 1);
+    if (exists) throw ApiException(400, '该学生已在此社团中');
+    _store.members.add({
+      'id': _store.nextId('members'),
+      'teamId': teamId,
+      'userId': userId,
+      'role': role,
+      'status': 1,
+      'joinTime': _nowText(),
+    });
+    await _store.persist();
+  }
+
+  @override
+  Future<void> removeTeam(int rosterId, int memberId) async {
+    final row = _store.members.firstWhere((m) => m['id'] == memberId,
+        orElse: () => <String, dynamic>{});
+    if (row.isEmpty) throw ApiException(404, '成员记录不存在');
+    row['status'] = 0;
+    await _store.persist();
+  }
+
+  @override
+  Future<void> setTeamRole(int rosterId, int memberId, int role) async {
+    final row = _store.members.firstWhere((m) => m['id'] == memberId,
+        orElse: () => <String, dynamic>{});
+    if (row.isEmpty) throw ApiException(404, '成员记录不存在');
+    row['role'] = role;
     await _store.persist();
   }
 

@@ -39,6 +39,7 @@ public class AuthController {
     private final UserService userService;
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
+    private final fun.wsss.config.AppVersion appVersion;
 
     /** 微信登录配置（预留） */
     private final boolean wechatEnabled;
@@ -51,11 +52,13 @@ public class AuthController {
                           PasswordEncoder passwordEncoder,
                           @org.springframework.beans.factory.annotation.Value("${wechat.enabled:false}") boolean wechatEnabled,
                           @org.springframework.beans.factory.annotation.Value("${wechat.appid:}") String wechatAppid,
-                          @org.springframework.beans.factory.annotation.Value("${wechat.secret:}") String wechatSecret) {
+                          @org.springframework.beans.factory.annotation.Value("${wechat.secret:}") String wechatSecret,
+                          fun.wsss.config.AppVersion appVersion) {
         this.studentRosterMapper = studentRosterMapper;
         this.userService = userService;
         this.jwtUtils = jwtUtils;
         this.passwordEncoder = passwordEncoder;
+        this.appVersion = appVersion;
         this.wechatEnabled = wechatEnabled;
         this.wechatAppid = wechatAppid;
         this.wechatSecret = wechatSecret;
@@ -146,6 +149,8 @@ public class AuthController {
                 && wechatAppid != null && !wechatAppid.isBlank()
                 && wechatSecret != null && !wechatSecret.isBlank();
         data.put("wechat", available);
+        // 客户端连上后可直接展示服务端版本，便于排查"是不是同一版"
+        data.put("version", appVersion.version());
         return ResultUtils.success("查询成功", data);
     }
 

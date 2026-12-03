@@ -55,34 +55,67 @@ class _LoginPageState extends State<LoginPage> {
                       style: Theme.of(context).textTheme.headlineSmall),
                   const SizedBox(height: 8),
                   Align(
-                    child: Repos.isOffline
-                        ? Chip(
-                            avatar: const Icon(Icons.cloud_off, size: 16),
-                            label: const Text('离线测试模式'),
-                            backgroundColor: Colors.teal.shade50,
-                            side: BorderSide(color: Colors.teal.shade300),
-                            labelStyle: TextStyle(color: Colors.teal.shade800),
-                          )
-                        : Chip(
-                            avatar: const Icon(Icons.cloud_done, size: 16),
-                            label: const Text('联网模式'),
-                            labelStyle: TextStyle(
-                                color: Theme.of(context).colorScheme.primary),
-                            side: BorderSide(
-                                color: Theme.of(context).colorScheme.primary),
-                          ),
+                    child: InkWell(
+                      onTap: () async {
+                        final changed = await showServerSettings(context);
+                        if (changed && mounted) {
+                          setState(() {});
+                          _loadProviders();
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(999),
+                      child: Repos.isOffline
+                          ? Chip(
+                              avatar: const Icon(Icons.cloud_off, size: 16),
+                              label: const Text('离线演示数据 · 点此连接服务器'),
+                              backgroundColor: Colors.orange.shade50,
+                              side: BorderSide(color: Colors.orange.shade300),
+                              labelStyle: TextStyle(color: Colors.orange.shade900),
+                            )
+                          : Chip(
+                              avatar: const Icon(Icons.cloud_done, size: 16),
+                              label: Text(Repos.lastProbe?.version == null ||
+                                      Repos.lastProbe!.version!.isEmpty
+                                  ? '联网模式 · 点此查看服务器'
+                                  : '联网 · 服务端 v${Repos.lastProbe!.version}'),
+                              labelStyle: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary),
+                              side: BorderSide(
+                                  color: Theme.of(context).colorScheme.primary),
+                            ),
+                    ),
                   ),
+                  if (Repos.isOffline)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        Repos.lastProbe?.ok == false
+                            ? '连接服务器失败：${Repos.lastProbe?.error ?? '未知原因'}'
+                            : '当前显示的是内置演示数据，不是服务器上的花名册。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
                   const SizedBox(height: 8),
-                  _DemoAccounts(),
+                  // 演示账号只在离线模式展示，避免在联网时误以为要登录这些账号
+                  if (Repos.isOffline) _DemoAccounts(),
                   const SizedBox(height: 12),
                   DefaultTabController(
                     length: 2,
                     child: Column(children: [
                       const TabBar(tabs: [
-                        Tab(text: '学生登录'),
-                        Tab(text: '教师 / 管理员'),
+                        Tab(text: '学生 / 社长'),
+                        Tab(text: '教师 · 管理员'),
                       ]),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 8),
+                      Text(
+                        '社长用「学生 / 社长」这一栏核验登录，登录后自动进入管理端。',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
                       SizedBox(
                         height: 380,
                         child: TabBarView(children: [
@@ -110,7 +143,13 @@ class _LoginPageState extends State<LoginPage> {
                   ],
                   const SizedBox(height: 8),
                   TextButton.icon(
-                    onPressed: () => showServerSettings(context),
+                    onPressed: () async {
+                      final changed = await showServerSettings(context);
+                      if (changed && mounted) {
+                        setState(() {});
+                        _loadProviders();
+                      }
+                    },
                     icon: const Icon(Icons.settings_outlined, size: 18),
                     label: const Text('服务器设置'),
                   ),

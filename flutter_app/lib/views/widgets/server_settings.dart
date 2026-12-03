@@ -1,18 +1,24 @@
 // 服务器设置：运行时修改后端地址与数据模式（持久化，免重新打包）
+// v1.7 起"保存即测试并切换"：改完地址立刻探测后端，成功就切换到联网数据源，
+// 失败则明确告诉你原因，不再静默回落到内置演示数据。
 import 'package:flutter/material.dart';
 
 import '../../core/config.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
+import '../../data/repositories/repositories.dart';
 import 'common.dart';
 
-/// 弹出服务器设置对话框；保存后立即对后续请求生效
-Future<void> showServerSettings(BuildContext context) async {
+/// 弹出服务器设置对话框；返回 true 表示数据源已切换（调用方最好刷新一下页面状态）
+Future<bool> showServerSettings(BuildContext context) async {
   final ctrl = TextEditingController(text: Session.apiBase);
   var mode = Session.dataMode;
+  var busy = false;
+  ProbeResult? probeView;
 
-  final saved = await showDialog<bool>(
+  final changed = await showDialog<bool>(
     context: context,
+    barrierDismissible: false,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setState) => AlertDialog(
         title: const Text('服务器设置'),
@@ -21,15 +27,41 @@ Future<void> showServerSettings(BuildContext context) async {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _StatusCard(isOffline: Repos.isOffline, apiBase: Session.apiBase),
+              const SizedBox(height: 12),
               TextField(
                 controller: ctrl,
                 keyboardType: TextInputType.url,
                 decoration: const InputDecoration(
                   labelText: '后端 API 地址',
                   hintText: 'http://192.168.1.100:8888',
+                  helperText: '手机需与电脑在同一网络；模拟器用 http://10.0.2.2:8888',
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setState(() {
+                          busy = true;
+                          probeView = null;
+                        });
+                        final result = await Repos.probeBackend(apiBase: ctrl.text.trim());
+                        if (!ctx.mounted) return;
+                        setState(() {
+                          busy = false;
+                          probeView = result;
+                        });
+                      },
+                icon: const Icon(Icons.wifi_tethering, size: 18),
+                label: Text(busy ? '正在测试...' : '测试连接'),
+              ),
+              if (probeView != null) ...[
+                const SizedBox(height: 8),
+                _ProbeBanner(view: probeView!),
+              ],
               const SizedBox(height: 16),
               Text('数据模式', style: Theme.of(ctx).textTheme.titleSmall),
               RadioGroup<String>(
@@ -38,76 +70,155 @@ Future<void> showServerSettings(BuildContext context) async {
                   final next = v ?? 'auto';
                   setState(() => mode = next);
                   await Session.setDataMode(next);
-                  if (ctx.mounted) {
-                    showTip(ctx, '已保存，重启应用后生效');
-                  }
                 },
-                child: Column(
-                  children: const [
+                child: const Column(
+                  children: [
                     RadioListTile<String>(
                       dense: true,
-                      title: Text('自动（探测后端，默认）'),
+                      title: Text('自动（能连服务器就联网，否则用演示数据）'),
                       value: 'auto',
                     ),
                     RadioListTile<String>(
                       dense: true,
-                      title: Text('仅离线（内置测试数据）'),
-                      value: 'offline',
+                      title: Text('仅联网（连不上就报错，不回落演示数据）'),
+                      value: 'online',
                     ),
                     RadioListTile<String>(
                       dense: true,
-                      title: Text('仅联网'),
-                      value: 'online',
+                      title: Text('仅离线（内置演示数据）'),
+                      value: 'offline',
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
               OutlinedButton.icon(
                 onPressed: () async {
                   await LocalStore.instance.reset();
                   if (ctx.mounted) {
-                    showTip(ctx, '演示数据已恢复（重启应用后生效）');
+                    showTip(ctx, '演示数据已恢复，切换到离线模式后生效');
                   }
                 },
                 icon: const Icon(Icons.restore, size: 18),
                 label: const Text('恢复演示数据'),
               ),
-              const SizedBox(height: 12),
-              Text(
-                AppConfig.useMock
-                    ? '当前为演示模式（本地 mock 数据），地址设置仅对正式包生效。'
-                    : '手机需与运行后端的电脑处于同一局域网；模拟器用 http://10.0.2.2:8888。',
-                style: Theme.of(ctx).textTheme.bodySmall,
-              ),
+              if (AppConfig.useMock) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '当前安装包是演示构建（USE_MOCK），地址设置对正式包才生效。',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
             ],
           ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('关闭'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('保存')),
+            onPressed: busy
+                ? null
+                : () async {
+                    final value = ctrl.text.trim();
+                    if (value.isEmpty ||
+                        (!value.startsWith('http://') && !value.startsWith('https://'))) {
+                      showTip(ctx, '地址需以 http:// 或 https:// 开头', error: true);
+                      return;
+                    }
+                    setState(() => busy = true);
+                    final probe = await Repos.probeBackend(apiBase: value);
+                    if (!ctx.mounted) return;
+                    await Session.setApiBase(value);
+                    await Session.setDataMode(mode == 'offline' ? 'offline' : 'online');
+                    final result = await Repos.reload();
+                    if (!ctx.mounted) return;
+                    setState(() {
+                      busy = false;
+                      probeView = result;
+                    });
+                    if (result.ok) {
+                      Navigator.pop(ctx, true);
+                    } else if (!probe.ok) {
+                      // 探测失败：保留已保存的地址与模式，把原因展示给用户
+                      showTip(ctx, '已保存，但暂时连不上：${probe.message}', error: true);
+                    } else {
+                      Navigator.pop(ctx, true);
+                    }
+                  },
+            child: Text(busy ? '切换中...' : '保存并切换'),
+          ),
         ],
       ),
     ),
   );
 
-  if (saved == true) {
-    final value = ctrl.text.trim();
-    if (value.isEmpty || !value.startsWith('http')) {
-      if (context.mounted) {
-        showTip(context, '地址需以 http:// 或 https:// 开头', error: true);
-      }
-      return;
-    }
-    await Session.setApiBase(value);
-    // 数据模式在单选切换时已保存，这里确保取消/重建对话框后仍与选择一致
-    await Session.setDataMode(mode);
-    if (context.mounted) {
-      showTip(context, '已保存，重新登录或刷新页面后生效');
-    }
+  ctrl.dispose();
+  return changed == true;
+}
+
+class _StatusCard extends StatelessWidget {
+  final bool isOffline;
+  final String apiBase;
+  const _StatusCard({required this.isOffline, required this.apiBase});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final version = Repos.lastProbe?.version;
+    final text = isOffline
+        ? '当前使用：内置演示数据（不是服务器上的数据）'
+        : '当前使用：服务器数据${version == null || version.isEmpty ? '' : ' · 服务端 v$version'}';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isOffline ? scheme.errorContainer.withValues(alpha: .35) : scheme.primaryContainer.withValues(alpha: .35),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(text, style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 4),
+          Text(apiBase, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProbeBanner extends StatelessWidget {
+  final ProbeResult view;
+  const _ProbeBanner({required this.view});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: view.ok ? scheme.secondaryContainer.withValues(alpha: .4) : scheme.errorContainer.withValues(alpha: .4),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(view.ok ? Icons.check_circle_outline : Icons.error_outline,
+              size: 18, color: view.ok ? scheme.primary : scheme.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              view.ok
+                  ? '连接成功${view.version == null || view.version!.isEmpty ? '' : '，服务端 v${view.version}'}'
+                  : '连接失败：${view.error}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

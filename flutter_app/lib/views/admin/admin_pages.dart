@@ -1,8 +1,12 @@
 // 管理员端：工作台 / 教师管理 / 花名册 / 更多（配置、报表周期、审批、报表总览）
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/session.dart';
 import '../../data/models/models.dart';
@@ -605,12 +609,166 @@ class RosterPage extends StatefulWidget {
 }
 
 class _RosterPageState extends State<RosterPage> {
+  bool _selectMode = false;
+  final Set<int> _selected = {};
+  List<Team> _teams = [];
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<RosterViewModel>().init();
     });
+    _loadTeams();
+  }
+
+  Future<void> _loadTeams() async {
+    try {
+      final page = await Repos.club.teamList(currentPage: 1);
+      if (mounted) setState(() => _teams = page.records);
+    } catch (_) {
+      // 社团下拉加载失败不影响花名册主流程
+    }
+  }
+
+  void _toggleSelect(int id) {
+    setState(() {
+      if (_selected.contains(id)) {
+        _selected.remove(id);
+      } else {
+        _selected.add(id);
+      }
+    });
+  }
+
+  Future<void> _batchDelete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量删除学生'),
+        content: Text('确定删除选中的 ${_selected.length} 名学生吗？删除后他们无法再核验登录。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认删除')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final vm = context.read<RosterViewModel>();
+    final err = await vm.batchDelete(_selected.toList());
+    if (!mounted) return;
+    if (err == null) {
+      setState(() {
+        _selectMode = false;
+        _selected.clear();
+      });
+    }
+    showTip(context, err ?? '已删除', error: err != null);
+  }
+
+  Future<void> _exportCsv() async {
+    final vm = context.read<RosterViewModel>();
+    try {
+      final bytes = await vm.exportCsv();
+      final dir = await getTemporaryDirectory();
+      final file = File(
+          '${dir.path}/roster_${vm.selectedSemester}_${DateTime.now().millisecondsSinceEpoch}.csv');
+      await file.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles([XFile(file.path)], text: '学生花名册');
+    } catch (e) {
+      if (mounted) showTip(context, '导出失败：$e', error: true);
+    }
+  }
+
+  Future<void> _editStudent(RosterStudent s) async {
+    final nameCtrl = TextEditingController(text: s.realName);
+    final classCtrl = TextEditingController(text: s.className);
+    final genderCtrl = TextEditingController(text: s.gender ?? '');
+    final phoneCtrl = TextEditingController(text: s.phone ?? '');
+    final idCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('编辑学生：${s.realName}'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: '姓名')),
+            TextField(
+                controller: classCtrl,
+                decoration: const InputDecoration(labelText: '班级')),
+            TextField(
+                controller: genderCtrl,
+                decoration: const InputDecoration(labelText: '性别（男/女）')),
+            TextField(
+                controller: phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: '手机号（可留空）')),
+            TextField(
+                controller: idCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 18,
+                decoration: const InputDecoration(
+                    labelText: '身份证号（留空表示不修改）'),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final vm = context.read<RosterViewModel>();
+    final err = await vm.updateStudent(
+      s.id,
+      realName: nameCtrl.text.trim(),
+      className: classCtrl.text.trim(),
+      gender: genderCtrl.text.trim(),
+      phone: phoneCtrl.text.trim(),
+      idCard: idCtrl.text.trim(),
+    );
+    if (mounted) showTip(context, err ?? '已保存', error: err != null);
+  }
+
+  Future<void> _deleteStudent(RosterStudent s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除学生'),
+        content: Text('确定删除「${s.className} · ${s.realName}」吗？删除后该生无法再核验登录。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final err = await context.read<RosterViewModel>().deleteStudent(s.id);
+    if (mounted) showTip(context, err ?? '已删除', error: err != null);
+  }
+
+  /// 学生详情：基本信息 + 所属社团（可加入/改角色/移出）
+  Future<void> _showStudentDetail(RosterStudent s) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => _StudentDetailSheet(student: s, teams: _teams),
+    );
   }
 
   Future<void> _import() async {
@@ -709,7 +867,37 @@ class _RosterPageState extends State<RosterPage> {
   Widget build(BuildContext context) {
     final vm = context.watch<RosterViewModel>();
     return Scaffold(
-      appBar: AppBar(title: const Text('花名册')),
+      appBar: AppBar(
+        title: Text(_selectMode ? '已选 ${_selected.length} 人' : '花名册'),
+        actions: [
+          if (_selectMode) ...[
+            IconButton(
+              tooltip: '批量删除',
+              onPressed: _selected.isEmpty ? null : _batchDelete,
+              icon: const Icon(Icons.delete_outline),
+            ),
+            IconButton(
+              tooltip: '取消选择',
+              onPressed: () => setState(() {
+                _selectMode = false;
+                _selected.clear();
+              }),
+              icon: const Icon(Icons.close),
+            ),
+          ] else ...[
+            IconButton(
+              tooltip: '导出 CSV',
+              onPressed: _exportCsv,
+              icon: const Icon(Icons.ios_share),
+            ),
+            IconButton(
+              tooltip: '批量删除',
+              onPressed: () => setState(() => _selectMode = true),
+              icon: const Icon(Icons.checklist),
+            ),
+          ],
+        ],
+      ),
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -738,13 +926,34 @@ class _RosterPageState extends State<RosterPage> {
             Expanded(
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
-                  value: vm.selectedSemester,
-                  items: RosterViewModel.semesters
+                  isExpanded: true,
+                  value: vm.semesters.contains(vm.selectedSemester)
+                      ? vm.selectedSemester
+                      : (vm.semesters.isEmpty ? null : vm.semesters.first),
+                  items: vm.semesters
                       .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                       .toList(),
                   onChanged: (v) {
                     if (v != null) vm.selectSemester(v);
                   },
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(Icons.groups_outlined, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<int?>(
+                  isExpanded: true,
+                  hint: const Text('全部社团'),
+                  value: vm.selectedTeamId,
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('全部社团')),
+                    ..._teams.map((t) => DropdownMenuItem<int?>(
+                        value: t.id, child: Text(t.teamName, overflow: TextOverflow.ellipsis))),
+                  ],
+                  onChanged: vm.selectTeam,
                 ),
               ),
             ),
@@ -784,15 +993,44 @@ class _RosterPageState extends State<RosterPage> {
                       itemCount: vm.students.length,
                       itemBuilder: (_, i) {
                         final s = vm.students[i];
+                        final checked = _selected.contains(s.id);
                         return ListTile(
-                          leading: CircleAvatar(
-                              child: Text(s.realName.characters.first)),
+                          leading: _selectMode
+                              ? Checkbox(
+                                  value: checked,
+                                  onChanged: (_) => _toggleSelect(s.id),
+                                )
+                              : CircleAvatar(
+                                  child: Text(s.realName.characters.first)),
                           title: Text(s.realName),
-                          subtitle: Text(s.className),
-                          trailing: FilledButton.tonal(
-                            onPressed: () => vm.toggle(s),
-                            child: Text(s.status == 1 ? '停用' : '启用'),
+                          subtitle: Text(
+                            (s.teamNames == null || s.teamNames!.isEmpty)
+                                ? s.className
+                                : '${s.className} · ${s.teamNames}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                          onTap: _selectMode
+                              ? () => _toggleSelect(s.id)
+                              : () => _showStudentDetail(s),
+                          trailing: _selectMode
+                              ? null
+                              : PopupMenuButton<String>(
+                                  onSelected: (v) {
+                                    if (v == 'edit') _editStudent(s);
+                                    if (v == 'toggle') vm.toggle(s);
+                                    if (v == 'delete') _deleteStudent(s);
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(
+                                        value: 'edit', child: Text('编辑信息')),
+                                    PopupMenuItem(
+                                        value: 'toggle',
+                                        child: Text(s.status == 1 ? '停用' : '启用')),
+                                    const PopupMenuItem(
+                                        value: 'delete', child: Text('删除')),
+                                  ],
+                                ),
                         );
                       },
                     ),
@@ -811,6 +1049,216 @@ class _RosterPageState extends State<RosterPage> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// 学生详情（下弹）：基本信息 + 所属社团增删与角色调整
+class _StudentDetailSheet extends StatefulWidget {
+  final RosterStudent student;
+  final List<Team> teams;
+  const _StudentDetailSheet({required this.student, required this.teams});
+
+  @override
+  State<_StudentDetailSheet> createState() => _StudentDetailSheetState();
+}
+
+class _StudentDetailSheetState extends State<_StudentDetailSheet> {
+  List<RosterTeamLink> _links = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final list = await Repos.roster.teams(widget.student.id);
+      if (mounted) setState(() => _links = list);
+    } catch (_) {
+      if (mounted) setState(() => _links = []);
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _addTeam() async {
+    if (widget.teams.isEmpty) {
+      showTip(context, '还没有社团可选', error: true);
+      return;
+    }
+    int teamId = widget.teams.first.id;
+    int role = 0;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('加入社团'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            DropdownButtonFormField<int>(
+              initialValue: teamId,
+              decoration: const InputDecoration(labelText: '社团'),
+              items: widget.teams
+                  .map((t) => DropdownMenuItem(value: t.id, child: Text(t.teamName)))
+                  .toList(),
+              onChanged: (v) => setLocal(() => teamId = v ?? teamId),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: role,
+              decoration: const InputDecoration(labelText: '角色'),
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('普通成员')),
+                DropdownMenuItem(value: 2, child: Text('社长')),
+                DropdownMenuItem(value: 3, child: Text('指导教师')),
+              ],
+              onChanged: (v) => setLocal(() => role = v ?? 0),
+            ),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final err =
+        await context.read<RosterViewModel>().addStudentTeam(widget.student.id, teamId, role: role);
+    if (!mounted) return;
+    showTip(context, err ?? '已加入社团', error: err != null);
+    _load();
+  }
+
+  Future<void> _changeRole(RosterTeamLink link) async {
+    int role = link.role;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('调整「${link.teamName}」中的角色'),
+          content: DropdownButtonFormField<int>(
+            initialValue: role,
+            decoration: const InputDecoration(labelText: '角色'),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('普通成员')),
+              DropdownMenuItem(value: 2, child: Text('社长')),
+              DropdownMenuItem(value: 3, child: Text('指导教师')),
+            ],
+            onChanged: (v) => setLocal(() => role = v ?? 0),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final err = await context
+        .read<RosterViewModel>()
+        .setStudentTeamRole(widget.student.id, link.memberId, role);
+    if (!mounted) return;
+    showTip(context, err ?? '角色已更新', error: err != null);
+    _load();
+  }
+
+  Future<void> _remove(RosterTeamLink link) async {
+    final err =
+        await context.read<RosterViewModel>().removeStudentTeam(widget.student.id, link.memberId);
+    if (!mounted) return;
+    showTip(context, err ?? '已移出社团', error: err != null);
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.student;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text('${s.realName} · ${s.className}',
+                    style: Theme.of(context).textTheme.titleMedium),
+              ),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+            ]),
+            Text(
+              [
+                s.semester ?? '',
+                s.gender ?? '性别未填',
+                s.phone?.isNotEmpty == true ? s.phone! : '手机号未录入',
+                s.hasIdCard ? '身份证已录入' : '身份证未录入',
+                s.status == 1 ? '启用' : '停用',
+              ].where((e) => e.isNotEmpty).join(' · '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const Divider(height: 24),
+            Row(children: [
+              Expanded(
+                child: Text('所属社团', style: Theme.of(context).textTheme.titleSmall),
+              ),
+              TextButton.icon(
+                onPressed: _addTeam,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('加入社团'),
+              ),
+            ]),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_links.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('该生还没有加入任何社团'),
+              )
+            else
+              ..._links.map((link) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.groups_outlined),
+                    title: Text(link.teamName),
+                    subtitle: Text(
+                        '${link.roleLabel}${link.status == 1 ? '' : ' · 已退出'}'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (link.status == 1)
+                        TextButton(
+                            onPressed: () => _changeRole(link),
+                            child: const Text('改角色')),
+                      if (link.status == 1)
+                        TextButton(
+                            onPressed: () => _remove(link),
+                            child: const Text('移出')),
+                    ]),
+                  )),
+          ],
+        ),
+      ),
     );
   }
 }

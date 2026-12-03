@@ -226,6 +226,54 @@
     }, '确认');
   }
 
+  /**
+   * 高危操作二次确认：必须输入指定文字（如社团名）+ 当前管理员密码。
+   * 密码通过 POST /api/user/verify-password 校验，通过后才执行 action。
+   */
+  function confirmDanger(opts) {
+    opts = opts || {};
+    var needText = opts.requireText || '';
+    var body =
+      '<div class="danger-box">' + esc(opts.message || '此操作不可撤销，请谨慎确认。') + '</div>' +
+      (needText
+        ? '<label class="field"><span>请输入「' + esc(needText) + '」以确认</span>' +
+          '<input id="danger-text" autocomplete="off" placeholder="' + esc(needText) + '"></label>'
+        : '') +
+      '<label class="field"><span>当前管理员密码</span>' +
+      '<input id="danger-password" type="password" autocomplete="current-password" placeholder="请输入当前登录账号的密码"></label>' +
+      '<div class="hint">密码校验通过后立即执行，执行后无法恢复。</div>';
+
+    openModal(opts.title || '危险操作确认', body, async function (root) {
+      var typed = needText ? (($('#danger-text', root).value || '').trim()) : '';
+      if (needText && typed !== needText) {
+        toast('请输入完整的名称以确认', 'err');
+        return false;
+      }
+      var pwd = $('#danger-password', root).value || '';
+      if (!pwd) {
+        toast('请输入管理员密码', 'err');
+        return false;
+      }
+      await request('/api/user/verify-password', { method: 'POST', body: { password: pwd } });
+      await opts.action();
+      return true;
+    }, opts.confirmText || '确认执行');
+
+    var textInput = $('#danger-text');
+    var pwdInput = $('#danger-password');
+    var confirmBtn = $('#modal-confirm');
+    function sync() {
+      var okText = !needText || (textInput && textInput.value.trim() === needText);
+      var okPwd = !!(pwdInput && pwdInput.value);
+      if (confirmBtn) confirmBtn.disabled = !(okText && okPwd);
+    }
+    if (textInput) textInput.addEventListener('input', sync);
+    if (pwdInput) pwdInput.addEventListener('input', sync);
+    sync();
+    var first = textInput || pwdInput;
+    if (first) setTimeout(function () { first.focus(); }, 60);
+  }
+
   function pageTable(columns, rows, rowHtml, emptyText) {
     if (!rows || !rows.length) {
       return '<div class="empty">' + esc(emptyText || '暂无数据') + '</div>';
@@ -351,6 +399,7 @@
     }
     strip.innerHTML = '<span class="conn-label">客户端连接地址</span>' +
       '<span class="conn-pill">' + esc(text) + '</span>' +
+      (state.access.version ? '<span class="hint inline">服务端 v' + esc(state.access.version) + '</span>' : '') +
       '<button class="small" data-copy="' + esc(text) + '">复制</button>' +
       '<a href="#/access">连接设置</a>';
   }
@@ -495,10 +544,27 @@
       admins: pageAdmins,
       access: pageAccess
     };
-    (pages[route] || pageDashboard)(main);
+    var render = pages[route] || pageDashboard;
+    // 页面渲染异常不能只留下"正在加载..."，否则看起来就是"点不开"；统一转成可见错误卡
+    try {
+      var result = render(main);
+      if (result && typeof result.catch === 'function') {
+        result.catch(function (e) { showPageError(main, route, e); });
+      }
+    } catch (e) {
+      showPageError(main, route, e);
+    }
     $$('#sidebar .nav-item').forEach(function (a) { a.classList.remove('active'); });
     var active = $('#sidebar a[href="#/' + route + '"]');
     if (active) active.classList.add('active');
+  }
+
+  function showPageError(main, route, e) {
+    if (!main) return;
+    main.innerHTML = '<div class="card"><h3>页面加载失败</h3>' +
+      '<div class="hint">页面：' + esc(route) + '</div>' +
+      '<div class="hint">原因：' + esc((e && e.message) || String(e)) + '</div>' +
+      '<div class="hint">可以切换左侧其他菜单，或刷新浏览器重试；若持续失败请查看服务端日志。</div></div>';
   }
 
   function head(title, desc, actions) {
@@ -583,9 +649,12 @@
   /* ---------------- 社团管理 ---------------- */
 
   async function pageTeams(main) {
+    var selectedTeamIds = {};
     main.innerHTML = head('社团管理', '查看、新增、编辑、删除社团，维护成员与推荐位',
       isAdmin()
-        ? '<button id="team-batch">批量新增</button><button class="primary" id="team-add">新增社团</button>'
+        ? '<button id="team-batch">批量新增</button>' +
+          '<button class="danger" id="team-batch-del" disabled>批量删除</button>' +
+          '<button class="primary" id="team-add">新增社团</button>'
         : '') +
       '<div class="card"><div class="toolbar">' +
         '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="输入社团名称"></label>' +
@@ -596,12 +665,16 @@
     async function load() {
       try {
         state.teams = null;
+        selectedTeamIds = {};
+        syncBatchDeleteBtn();
         var data = await request('/api/team/list', {
           query: { currentPage: 1, pageSize: 200, name: $('#team-name').value.trim() }
         });
         var rows = data.records || [];
+        var columns = ['ID', '社团名称', '分类', '负责人', '地点', '创建时间', '推荐', '操作'];
+        if (isAdmin()) columns.unshift('选择');
         $('#team-table').innerHTML = pageTable(
-          ['ID', '社团名称', '分类', '负责人', '地点', '创建时间', '推荐', '操作'], rows, function (t) {
+          columns, rows, function (t) {
             var acts = '<button class="small" data-act="detail" data-id="' + t.id + '">详情/成员</button>';
             if (isAdmin()) {
               acts += '<button class="small" data-act="edit" data-id="' + t.id + '">编辑</button>' +
@@ -609,12 +682,23 @@
                 (String(t.hasTop) === '1' ? '取消推荐' : '推荐') + '</button>' +
                 '<button class="small danger" data-act="delete" data-id="' + t.id + '">删除</button>';
             }
-            return '<tr><td>' + esc(t.id) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + t.id + '">' +
+            var checkCell = isAdmin()
+              ? '<td><input type="checkbox" class="team-check" data-id="' + t.id + '"></td>'
+              : '';
+            return '<tr>' + checkCell + '<td>' + esc(t.id) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + t.id + '">' +
               esc(t.name) + '</a></td><td>' + esc(categoryLabel(t.categoryId)) + '</td><td>' + esc(t.leader || '-') +
               '</td><td>' + esc(t.location || '-') + '</td><td>' + esc(fmt(t.createTime)) + '</td><td>' +
               (String(t.hasTop) === '1' ? '<span class="badge good">置顶</span>' : '<span class="badge">普通</span>') +
               '</td><td class="actions">' + acts + '</td></tr>';
           }, '暂无社团');
+
+        $$('#team-table .team-check').forEach(function (box) {
+          box.onchange = function () {
+            var id = box.getAttribute('data-id');
+            if (box.checked) selectedTeamIds[id] = true; else delete selectedTeamIds[id];
+            syncBatchDeleteBtn();
+          };
+        });
 
         $$('#team-table [data-act]').forEach(function (btn) {
           btn.onclick = function () {
@@ -630,10 +714,17 @@
                 .catch(function (e) { toast(e.message, 'err'); });
             }
             if (act === 'delete') {
-              return confirmAction('确认删除社团「' + team.name + '」？成员记录会一并清理。', async function () {
-                await request('/api/team/' + id, { method: 'DELETE' });
-                toast('已删除');
-                load();
+              return confirmDanger({
+                title: '删除社团',
+                message: '即将删除社团「' + team.name + '」。成员记录会一并清理，相关新闻会解除社团归属，' +
+                  '考勤/报表等历史数据的社团关联会被置空。此操作不可恢复。',
+                requireText: team.name,
+                confirmText: '确认删除',
+                action: async function () {
+                  await request('/api/team/' + id, { method: 'DELETE' });
+                  toast('已删除社团「' + team.name + '」');
+                  load();
+                }
               });
             }
           };
@@ -641,6 +732,33 @@
       } catch (e) {
         $('#team-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
       }
+    }
+
+    function syncBatchDeleteBtn() {
+      var btn = $('#team-batch-del');
+      if (!btn) return;
+      var count = Object.keys(selectedTeamIds).length;
+      btn.disabled = count === 0;
+      btn.textContent = count === 0 ? '批量删除' : ('批量删除（' + count + '）');
+    }
+
+    var batchDel = $('#team-batch-del');
+    if (batchDel) {
+      batchDel.onclick = function () {
+        var ids = Object.keys(selectedTeamIds).map(Number);
+        if (!ids.length) return;
+        confirmDanger({
+          title: '批量删除社团',
+          message: '即将删除选中的 ' + ids.length + ' 个社团，成员、考勤、报表等关联数据会一并处理。此操作不可恢复。',
+          requireText: '删除' + ids.length + '个社团',
+          confirmText: '确认批量删除',
+          action: async function () {
+            await request('/api/team/batch-delete', { method: 'POST', body: { ids: ids } });
+            toast('已删除 ' + ids.length + ' 个社团');
+            load();
+          }
+        });
+      };
     }
 
     function categoryLabel(id) {
@@ -921,6 +1039,7 @@
       '<div class="card"><div class="toolbar toolbar-wrap">' +
         '<label class="field"><span>学期</span><select id="roster-semester"><option value="">全部学期</option></select></label>' +
         '<label class="field"><span>班级</span><select id="roster-class"><option value="">全部班级</option></select></label>' +
+        '<label class="field"><span>社团</span><select id="roster-team"><option value="">全部社团</option></select></label>' +
         '<label class="field"><span>姓名</span><input id="roster-name" placeholder="姓名关键字"></label>' +
         '<label class="field"><span>状态</span><select id="roster-status"><option value="">全部</option>' +
         '<option value="1">启用</option><option value="0">停用</option></select></label>' +
@@ -963,8 +1082,18 @@
         semester: $('#roster-semester').value,
         className: $('#roster-class').value,
         realName: $('#roster-name').value.trim(),
-        status: $('#roster-status').value
+        status: $('#roster-status').value,
+        teamId: $('#roster-team').value
       };
+    }
+
+    async function loadTeamOptions() {
+      try {
+        var teams = await getTeams();
+        $('#roster-team').innerHTML = '<option value="">全部社团</option>' + (teams || []).map(function (t) {
+          return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>';
+        }).join('');
+      } catch (e) { /* 忽略 */ }
     }
 
     async function load() {
@@ -974,11 +1103,15 @@
         $('#roster-summary').textContent = '共 ' + num(data.total) + ' 名学生' +
           (rows.length ? '，本页 ' + rows.length + ' 条' : '');
         $('#roster-table').innerHTML = pageTable(
-          ['ID', '学期', '班级', '姓名', '性别', '手机号', '身份证', '状态', '操作'], rows, function (r) {
+          ['ID', '学期', '班级', '姓名', '性别', '手机号', '所属社团', '身份证', '状态', '操作'], rows, function (r) {
             return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.semester) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + r.id + '">' +
               esc(r.className) + '</a></td><td>' + esc(r.realName) + '</td><td>' + esc(r.gender || '-') +
-              '</td><td>' + esc(r.phone || '-') + '</td><td>' + (r.hasIdCard ? '<span class="badge good">已录入</span>' : '<span class="badge warn">未录入</span>') +
+              '</td><td>' + esc(r.phone || '-') + '</td><td>' + (r.teamNames
+                ? esc(r.teamNames)
+                : '<span class="hint">未加入</span>') +
+              '</td><td>' + (r.hasIdCard ? '<span class="badge good">已录入</span>' : '<span class="badge warn">未录入</span>') +
               '</td><td>' + badgeForStatus(r.status) + '</td><td class="actions">' +
+              '<button class="small" data-act="detail" data-id="' + r.id + '">详情</button>' +
               '<button class="small" data-act="edit" data-id="' + r.id + '">编辑</button>' +
               (Number(r.status) === 1
                 ? '<button class="small" data-act="disable" data-id="' + r.id + '">停用</button>'
@@ -1011,6 +1144,64 @@
       } catch (e) { $('#roster-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
     }
 
+    function memberRoleLabel(role) {
+      var code = Number(role);
+      if (code === 2) return '社长';
+      if (code === 3) return '指导教师';
+      return '成员';
+    }
+
+    async function refreshStudentTeams(rosterId) {
+      var box = $('#stu-team-list');
+      if (!box) return;
+      try {
+        var list = await request('/api/roster/' + rosterId + '/teams');
+        if (!list || !list.length) {
+          box.innerHTML = '<div class="empty">该生还没有加入任何社团</div>';
+          return;
+        }
+        box.innerHTML = list.map(function (m) {
+          var active = Number(m.status) === 1;
+          return '<div class="access-list-item">' +
+            '<span style="flex:1">' + esc(m.teamName) + ' · ' + esc(memberRoleLabel(m.role)) +
+              (active ? '' : ' <span class="badge warn">已退出</span>') + '</span>' +
+            '<button class="small" data-stu-act="role" data-member="' + esc(m.memberId) + '">改角色</button>' +
+            (active ? '<button class="small danger" data-stu-act="remove" data-member="' + esc(m.memberId) + '">移出</button>' : '') +
+            '</div>';
+        }).join('');
+
+        $$('#stu-team-list [data-stu-act]').forEach(function (btn) {
+          btn.onclick = async function () {
+            var memberId = btn.getAttribute('data-member');
+            var act = btn.getAttribute('data-stu-act');
+            if (act === 'remove') {
+              try {
+                await request('/api/roster/' + rosterId + '/teams/' + memberId, { method: 'DELETE' });
+                toast('已移出社团');
+                refreshStudentTeams(rosterId);
+                load();
+              } catch (e) { toast(e.message, 'err'); }
+              return;
+            }
+            openFormModal('调整社团角色', [
+              { name: 'role', label: '角色', type: 'select-number', options: [
+                { value: '0', label: '普通成员' },
+                { value: '2', label: '社长' },
+                { value: '3', label: '指导教师' }
+              ] }
+            ], { role: 0 }, async function (payload) {
+              await request('/api/roster/' + rosterId + '/teams/' + memberId, { method: 'PUT', body: payload });
+              toast('角色已更新');
+              refreshStudentTeams(rosterId);
+              load();
+            });
+          };
+        });
+      } catch (e) {
+        box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    }
+
     async function showDetail(row) {
       try {
         var r = await request('/api/roster/' + row.id);
@@ -1026,8 +1217,34 @@
           '<span class="k">状态</span><span class="v">' + (Number(r.status) === 1 ? '启用' : '停用') + '</span>' +
           '<span class="k">建档时间</span><span class="v">' + esc(fmt(r.createTime)) + '</span>' +
           '<span class="k">最后修改</span><span class="v">' + esc(fmt(r.updateTime)) + '</span>' +
-          '</div>',
+          '</div>' +
+          '<div class="member-head"><h3>所属社团</h3><span class="spacer"></span>' +
+            '<button class="small primary" id="stu-team-add">加入社团</button></div>' +
+          '<div id="stu-team-list"><div class="loading">加载社团...</div></div>',
           function () { return true; }, '关闭');
+
+        refreshStudentTeams(r.id);
+        var addBtn = $('#stu-team-add');
+        if (addBtn) {
+          addBtn.onclick = async function () {
+            var teams = await getTeams();
+            openFormModal('把学生加入社团', [
+              { name: 'teamId', label: '社团', type: 'select-number', required: true, options: (teams || []).map(function (t) {
+                return { value: t.id, label: t.name };
+              }) },
+              { name: 'role', label: '角色', type: 'select-number', options: [
+                { value: '0', label: '普通成员' },
+                { value: '2', label: '社长' },
+                { value: '3', label: '指导教师' }
+              ] }
+            ], { role: 0 }, async function (payload) {
+              await request('/api/roster/' + r.id + '/teams', { method: 'POST', body: payload });
+              toast('已加入社团');
+              refreshStudentTeams(r.id);
+              load();
+            });
+          };
+        }
       } catch (e) { toast(e.message, 'err'); }
     }
 
@@ -1065,6 +1282,7 @@
     $('#roster-semester').onchange = function () { currentPage = 1; loadClasses(); load(); };
     $('#roster-class').onchange = function () { currentPage = 1; load(); };
     $('#roster-status').onchange = function () { currentPage = 1; load(); };
+    $('#roster-team').onchange = function () { currentPage = 1; load(); };
 
     $('#roster-add').onclick = function () { openRosterForm(null, load); };
 
@@ -1116,6 +1334,7 @@
 
     await loadSemesters();
     await loadClasses();
+    await loadTeamOptions();
     load();
   }
 
@@ -1687,19 +1906,29 @@
       '<button class="primary" id="admin-add">新增管理员</button>') +
       '<div class="card"><div id="admin-table"><div class="loading">加载中...</div></div></div>';
 
-    var permissionOptions = [];
+    var permissionItems = [];
     try {
       var perms = await request('/api/admin-account/permissions');
-      permissionOptions = (perms || []).map(function (p) { return { value: p.key, label: p.name || p.key }; });
-    } catch (e) { /* 权限清单加载失败时仍允许用文本输入 */ }
+      permissionItems = perms || [];
+    } catch (e) { /* 权限清单加载失败时矩阵会提示刷新 */ }
+
+    function permissionChips(raw) {
+      var list = Array.isArray(raw) ? raw : String(raw || '').split(',');
+      var names = {};
+      permissionItems.forEach(function (p) { names[p.key] = p.name || p.key; });
+      var chips = list.map(function (k) { return String(k).trim(); }).filter(Boolean).map(function (k) {
+        if (k === '*') return '<span class="perm-chip">全部权限</span>';
+        return '<span class="perm-chip">' + esc(names[k] || k) + '</span>';
+      });
+      return chips.length ? '<div class="perm-chips">' + chips.join('') + '</div>' : '<span class="hint">未分配</span>';
+    }
 
     async function load() {
       try {
         var rows = await request('/api/admin-account/list');
         $('#admin-table').innerHTML = pageTable(['ID', '用户名', '姓名', '手机号', '权限', '状态', '操作'], rows || [], function (a) {
-          var perms = Array.isArray(a.permissions) ? a.permissions.join(',') : (a.permissions || '-');
           return '<tr><td>' + esc(a.id || a.userId) + '</td><td>' + esc(a.username) + '</td><td>' + esc(a.realName || '-') +
-            '</td><td>' + esc(a.phone || '-') + '</td><td>' + esc(perms) + '</td><td>' + badgeForStatus(a.status) +
+            '</td><td>' + esc(a.phone || '-') + '</td><td>' + permissionChips(a.permissions) + '</td><td>' + badgeForStatus(a.status) +
             '</td><td class="actions">' +
             '<button class="small" data-act="edit" data-id="' + esc(a.id || a.userId) + '">编辑</button>' +
             '<button class="small" data-act="password" data-id="' + esc(a.id || a.userId) + '">重置密码</button>' +
@@ -1711,9 +1940,9 @@
           var id = btn.getAttribute('data-id');
           var row = (rows || []).find(function (a) { return String(a.id || a.userId) === String(id); });
           var act = btn.getAttribute('data-act');
-          if (act === 'edit') btn.onclick = function () { openAdminForm(row, load, permissionOptions); };
+          if (act === 'edit') btn.onclick = function () { openAdminForm(row, load, permissionItems); };
           if (act === 'password') btn.onclick = function () {
-            openFormModal('重置密码', [{ name: 'password', label: '新密码', type: 'password', required: true }], null,
+            openFormModal('重置密码', [{ name: 'password', label: '新密码（至少 8 位）', type: 'password', required: true }], null,
               async function (payload) {
                 await request('/api/admin-account/' + id + '/password', { method: 'PUT', body: payload });
                 toast('密码已重置');
@@ -1731,58 +1960,306 @@
     }
 
     function openAdminForm(row, done, options) {
-      var fields = [
+      var groups = groupPermissions(options);
+      var checked = permissionCheckedMap(row, options);
+      var baseFields = [
         { name: 'username', label: '登录名', required: !row },
-        { name: 'password', label: '密码', type: 'password', required: !row },
-        { name: 'realName', label: '姓名' },
+        { name: 'password', label: row ? '密码（留空表示不修改）' : '密码', type: 'password', required: !row },
+        { name: 'realName', label: '姓名', required: true },
         { name: 'phone', label: '手机号' },
-        { name: 'permissions', label: '权限 key（逗号分隔）', cast: 'array' },
         { name: 'status', label: '状态', type: 'select-number', options: [
           { value: '1', label: '启用' }, { value: '0', label: '禁用' }
         ] }
       ];
       var initial = row ? Object.assign({}, row, {
-        permissions: Array.isArray(row.permissions) ? row.permissions.join(',') : row.permissions
-      }) : { status: 1 };
-      if (options.length) {
-        fields[4] = {
-          name: 'permissions', label: '权限（逗号分隔）', cast: 'array',
-          placeholder: options.map(function (o) { return o.value; }).join(',')
+        realName: row.realName || row.nickname || '',
+        status: String(row.status === undefined || row.status === null ? 1 : row.status)
+      }) : { status: '1' };
+
+      var headHtml = baseFields.slice(0, 4).map(function (f) { return fieldHtml(f, initial[f.name]); }).join('');
+      var body = '<form id="admin-form">' + headHtml +
+        '<div class="field-label"><span>权限配置</span>' +
+          '<button type="button" class="small" id="perm-all">全选</button>' +
+          '<button type="button" class="small" id="perm-none">清空</button>' +
+        '</div>' +
+        permMatrixHtml(groups, checked) +
+        '<div class="hint">敏感项（如花名册导入、报表导出）会要求同时拥有所属模块权限，勾选时自动带上。</div>' +
+        '</form>';
+
+      openModal(row ? '编辑管理员' : '新增管理员', body, async function (root) {
+        var form = $('#admin-form', root);
+        if (!form.reportValidity()) return false;
+        var payload = {
+          realName: (form.elements['realName'].value || '').trim(),
+          phone: (form.elements['phone'].value || '').trim(),
+          permissions: readPermissionSelection(root),
+          status: Number(form.elements['status'].value)
         };
-      }
-      openFormModal(row ? '编辑管理员' : '新增管理员', fields, initial, async function (payload) {
-        if (row) delete payload.username;
-        if (row && !payload.password) delete payload.password;
+        if (!row) {
+          payload.username = (form.elements['username'].value || '').trim();
+          payload.password = form.elements['password'].value || '';
+        } else if (form.elements['password'].value) {
+          payload.password = form.elements['password'].value;
+        }
         await request('/api/admin-account' + (row ? '/' + (row.id || row.userId) : ''), {
           method: row ? 'PUT' : 'POST', body: payload
         });
         toast('已保存');
         done();
-      });
+      }, '保存');
+
+      bindPermissionMatrix(groups);
     }
 
-    $('#admin-add').onclick = function () { openAdminForm(null, load, permissionOptions); };
+    /** 按 group 归并权限项，保持后端返回顺序 */
+    function groupPermissions(options) {
+      var groups = [];
+      (options || []).forEach(function (item) {
+        var name = item.group || '其他';
+        var group = null;
+        for (var i = 0; i < groups.length; i++) {
+          if (groups[i].name === name) { group = groups[i]; break; }
+        }
+        if (!group) { group = { name: name, items: [] }; groups.push(group); }
+        group.items.push(item);
+      });
+      return groups;
+    }
+
+    function parentKeyOf(key) {
+      var idx = String(key).indexOf('.');
+      return idx > 0 ? String(key).slice(0, idx) : '';
+    }
+
+    function permissionCheckedMap(row, options) {
+      var map = {};
+      if (!row) return map;
+      var raw = row.permissions;
+      var list = Array.isArray(raw) ? raw : String(raw || '').split(',');
+      var valid = {};
+      (options || []).forEach(function (o) { valid[o.key] = true; });
+      list.forEach(function (key) {
+        var k = String(key).trim();
+        if (k && k !== '*' && valid[k]) map[k] = true;
+      });
+      return map;
+    }
+
+    function permMatrixHtml(groups, checked) {
+      if (!groups.length) return '<div class="empty">权限清单加载失败，请刷新页面后重试</div>';
+      return '<div class="perm-matrix">' + groups.map(function (group) {
+        return '<div class="perm-group" data-perm-group="' + esc(group.name) + '">' +
+          '<div class="perm-group-head"><strong>' + esc(group.name) + '</strong><span class="spacer"></span>' +
+            '<button type="button" class="small" data-perm-group-all="' + esc(group.name) + '">全选</button>' +
+            '<button type="button" class="small" data-perm-group-none="' + esc(group.name) + '">清空</button>' +
+          '</div>' +
+          group.items.map(function (item) {
+            var parent = parentKeyOf(item.key);
+            return '<label class="perm-item' + (parent ? ' child' : '') + '">' +
+              '<input type="checkbox" data-perm-key="' + esc(item.key) + '"' +
+                (parent ? ' data-perm-parent="' + esc(parent) + '"' : '') +
+                (checked[item.key] ? ' checked' : '') + '>' +
+              '<span><span class="perm-name">' + esc(item.name || item.key) + '</span>' +
+                (item.sensitive ? '<span class="perm-tag">敏感</span>' : '') +
+                '<br><span class="perm-key">' + esc(item.key) + '</span></span></label>';
+          }).join('') +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
+    function bindPermissionMatrix(groups) {
+      var boxes = $$('#modal-root [data-perm-key]');
+      function boxOf(key) {
+        for (var i = 0; i < boxes.length; i++) {
+          if (boxes[i].getAttribute('data-perm-key') === key) return boxes[i];
+        }
+        return null;
+      }
+      function childrenOf(key) {
+        return boxes.filter(function (b) { return b.getAttribute('data-perm-parent') === key; });
+      }
+      boxes.forEach(function (box) {
+        box.onchange = function () {
+          var key = box.getAttribute('data-perm-key');
+          var parent = box.getAttribute('data-perm-parent');
+          if (box.checked && parent) {
+            var parentBox = boxOf(parent);
+            if (parentBox) parentBox.checked = true;
+          }
+          if (!box.checked) {
+            childrenOf(key).forEach(function (child) { child.checked = false; });
+          }
+        };
+      });
+      function setGroup(groupName, value) {
+        boxes.forEach(function (box) {
+          if (box.closest('[data-perm-group]').getAttribute('data-perm-group') === groupName) {
+            box.checked = value;
+          }
+        });
+      }
+      $$('#modal-root [data-perm-group-all]').forEach(function (btn) {
+        btn.onclick = function () { setGroup(btn.getAttribute('data-perm-group-all'), true); };
+      });
+      $$('#modal-root [data-perm-group-none]').forEach(function (btn) {
+        btn.onclick = function () { setGroup(btn.getAttribute('data-perm-group-none'), false); };
+      });
+      var all = $('#perm-all');
+      var none = $('#perm-none');
+      if (all) all.onclick = function () { boxes.forEach(function (b) { b.checked = true; }); };
+      if (none) none.onclick = function () { boxes.forEach(function (b) { b.checked = false; }); };
+    }
+
+    function readPermissionSelection(root) {
+      var keys = [];
+      $$('[data-perm-key]', root || document).forEach(function (box) {
+        if (box.checked) keys.push(box.getAttribute('data-perm-key'));
+      });
+      return keys;
+    }
+
+    $('#admin-add').onclick = function () { openAdminForm(null, load, permissionItems); };
     load();
   }
 
-  function pageAccess(main) {
-    main.innerHTML = head('连接设置', '浏览器与客户端如何连接到当前服务端') +
+  /* ---------------- 连接设置（只读地址 + 在线配置） ---------------- */
+
+  async function pageAccess(main) {
+    main.innerHTML = head('连接设置', '浏览器与手机客户端如何连接到当前服务端',
+      '<button id="acc-refresh">重新检测地址</button>') +
       '<div id="access-full"><div class="loading">读取连接地址...</div></div>' +
       '<div class="grid cols-2">' +
-        '<div class="card"><h3>局域网开放</h3>' +
-          '<div class="hint">服务端默认监听 0.0.0.0，同一 WiFi 下的手机/平板在客户端“服务器设置”里填写上方“客户端连接地址”即可。Windows 防火墙需放行对应端口。</div>' +
-          '<div class="kv"><span class="k">监听地址</span><span class="v">SERVER_ADDRESS=0.0.0.0</span>' +
-          '<span class="k">端口</span><span class="v">PORT=8888</span>' +
-          '<span class="k">多网卡手动指定</span><span class="v">ADVERTISE_IPS=192.168.1.10</span></div>' +
-        '</div>' +
-        '<div class="card"><h3>公网开放</h3>' +
-          '<div class="hint">云服务器安全组放行端口；建议用 Nginx/宝塔配置 HTTPS 反向代理，并设置 PUBLIC_BASE_URL 为公网域名，CORS_ORIGINS 为允许的前端来源。</div>' +
-          '<div class="kv"><span class="k">公网地址</span><span class="v">PUBLIC_BASE_URL=https://club.example.com</span>' +
-          '<span class="k">跨域来源</span><span class="v">CORS_ORIGINS=https://club.example.com</span>' +
-          '<span class="k">关闭 WebUI</span><span class="v">WEBUI_ENABLED=false</span></div>' +
-        '</div>' +
+        '<div class="card"><h3>对外连接配置（保存即生效）</h3>' +
+          '<div id="access-form" class="access-form"><div class="loading">加载配置...</div></div></div>' +
+        '<div class="card"><h3>端口与监听（改动需重启）</h3>' +
+          '<div id="access-static"><div class="loading">加载...</div></div></div>' +
       '</div>';
-    loadAccessInfo();
+
+    var refreshBtn = $('#acc-refresh');
+    if (refreshBtn) refreshBtn.onclick = function () { loadAccessInfo(); loadAccessConfig(); };
+    await loadAccessInfo();
+    await loadAccessConfig();
+  }
+
+  function listRowsHtml(values, placeholder) {
+    var list = (values && values.length) ? values : [''];
+    return list.map(function (v) {
+      return '<div class="access-list-item"><input class="acc-list-input" value="' + esc(v || '') +
+        '" placeholder="' + esc(placeholder) + '">' +
+        '<button type="button" class="remove" data-acc-remove="1">移除</button></div>';
+    }).join('');
+  }
+
+  function bindListBox(containerId, placeholder) {
+    var box = $(containerId);
+    if (!box) return;
+    box.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-acc-remove]');
+      if (!btn) return;
+      var row = btn.closest('.access-list-item');
+      if (row) row.parentNode.removeChild(row);
+    });
+    box.setAttribute('data-placeholder', placeholder);
+  }
+
+  function addListRow(containerId) {
+    var box = $(containerId);
+    if (!box) return;
+    var placeholder = box.getAttribute('data-placeholder') || '';
+    var wrap = document.createElement('div');
+    wrap.innerHTML = listRowsHtml([''], placeholder);
+    box.appendChild(wrap.firstChild);
+  }
+
+  function readListValues(containerId) {
+    return $$(containerId + ' .acc-list-input').map(function (input) {
+      return (input.value || '').trim();
+    }).filter(function (v) { return v.length > 0; });
+  }
+
+  async function loadAccessConfig() {
+    var box = $('#access-form');
+    var staticBox = $('#access-static');
+    if (!box) return;
+    var cfg;
+    try {
+      cfg = await request('/api/webui/access-config');
+    } catch (e) {
+      box.innerHTML = '<div class="empty">读取配置失败：' + esc(e.message) + '</div>';
+      if (staticBox) staticBox.innerHTML = '<div class="hint">端口信息读取失败</div>';
+      return;
+    }
+
+    box.innerHTML =
+      '<label class="field"><span>公网访问地址（域名或公网 IP，需带 http:// 或 https://）</span>' +
+        '<input id="acc-public" value="' + esc(cfg.publicBaseUrl || '') + '" placeholder="https://club.example.com"></label>' +
+      '<div class="hint">保存后客户端与浏览器都用这个地址访问；建议在前面挂 HTTPS 反向代理。' +
+        (cfg.publicBaseUrlSource === 'db' ? ' 当前来自页面配置。' : cfg.publicBaseUrlSource === 'yml' ? ' 当前来自启动脚本。' : '') +
+      '</div>' +
+      '<div class="field-label"><span>对外展示的 IP（多网卡时手动指定，留空则自动探测）</span>' +
+        '<button type="button" class="small" id="acc-add-ip">添加一项</button></div>' +
+      '<div id="acc-ips">' + listRowsHtml(cfg.advertiseIps || [], '192.168.1.10') + '</div>' +
+      '<div class="field-label"><span>允许跨域访问的来源</span>' +
+        '<button type="button" class="small" id="acc-add-origin">添加一项</button></div>' +
+      '<div id="acc-origins">' + listRowsHtml(cfg.corsOrigins || [], 'https://club.example.com') + '</div>' +
+      '<div class="actions-row">' +
+        '<button class="primary" id="acc-save">保存并生效</button>' +
+        '<button id="acc-check">连接自检</button>' +
+        '<span class="hint" id="acc-check-result"></span>' +
+      '</div>';
+
+    bindListBox('#acc-ips', '192.168.1.10');
+    bindListBox('#acc-origins', 'https://club.example.com');
+    $('#acc-add-ip').onclick = function () { addListRow('#acc-ips'); };
+    $('#acc-add-origin').onclick = function () { addListRow('#acc-origins'); };
+    $('#acc-save').onclick = async function () {
+      var btn = this;
+      btn.disabled = true;
+      try {
+        await request('/api/webui/access-config', {
+          method: 'PUT',
+          body: {
+            publicBaseUrl: ($('#acc-public').value || '').trim(),
+            advertiseIps: readListValues('#acc-ips'),
+            corsOrigins: readListValues('#acc-origins')
+          }
+        });
+        toast('已保存并生效');
+        await loadAccessInfo();
+        await loadAccessConfig();
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    $('#acc-check').onclick = async function () {
+      var out = $('#acc-check-result');
+      var btn = this;
+      btn.disabled = true;
+      out.textContent = '检测中...';
+      try {
+        var r = await request('/api/webui/access-check', { method: 'POST' });
+        out.textContent = r && r.ok
+          ? ('可达 · HTTP ' + r.status + ' · ' + r.elapsedMs + 'ms · ' + r.url)
+          : ('不可达：' + ((r && r.error) || '未知原因'));
+      } catch (e) {
+        out.textContent = '检测失败：' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    if (staticBox) {
+      staticBox.innerHTML =
+        '<div class="kv">' +
+          '<span class="k">服务端版本</span><span class="v">' + esc(cfg.version || '-') + '</span>' +
+          '<span class="k">监听地址</span><span class="v">' + esc(cfg.bindAddress || '-') + ':' + esc(cfg.port || '-') + '</span>' +
+        '</div>' +
+        '<div class="hint">改端口/监听地址：编辑启动脚本里的 <code>PORT</code>、<code>BIND_ADDRESS</code> 后重启服务端，页面不能在线改。</div>' +
+        '<div class="hint">公网开放三步：云服务器安全组放行端口 → 配 HTTPS 反向代理 → 上方填公网域名后点「连接自检」。</div>' +
+        '<div class="hint">局域网访问：服务端监听 <code>0.0.0.0</code>，手机与电脑在同一 WiFi 时，客户端填上方局域网地址即可。</div>';
+    }
   }
 
   /* ---------------- boot ---------------- */

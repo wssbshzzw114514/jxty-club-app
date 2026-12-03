@@ -75,6 +75,22 @@ class ApiClient {
 
   Future<dynamic> delete(String path) => _request(() => _dio.delete(path));
 
+  /// 下载二进制内容（CSV 导出等），不按 {code,msg,data} 契约解析
+  Future<List<int>> download(String path, {Map<String, dynamic>? query}) async {
+    try {
+      final res = await _dio.get<List<int>>(
+        path,
+        queryParameters: query,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return res.data ?? <int>[];
+    } on DioException catch (e) {
+      final status = e.response?.statusCode ?? -1;
+      if (status == 401) throw ApiException(401, '登录已过期，请重新登录');
+      throw ApiException(status, '导出失败（HTTP $status）');
+    }
+  }
+
   Future<dynamic> upload(String path, String filePath, String fileName,
           {Map<String, dynamic>? extra}) =>
       _request(() => _dio.post(

@@ -11,6 +11,7 @@ import fun.wsss.utils.ResultVo;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.roster.service.RosterImportService;
+import fun.wsss.web.roster.service.RosterTeamService;
 import fun.wsss.web.roster.util.RosterUtils;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
@@ -51,11 +52,14 @@ public class RosterController {
 
     private final StudentRosterMapper studentRosterMapper;
     private final RosterImportService rosterImportService;
+    private final RosterTeamService rosterTeamService;
 
     public RosterController(StudentRosterMapper studentRosterMapper,
-                            RosterImportService rosterImportService) {
+                            RosterImportService rosterImportService,
+                            RosterTeamService rosterTeamService) {
         this.studentRosterMapper = studentRosterMapper;
         this.rosterImportService = rosterImportService;
+        this.rosterTeamService = rosterTeamService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -218,6 +222,7 @@ public class RosterController {
                          @RequestParam(required = false) String realName,
                          @RequestParam(required = false) String semester,
                          @RequestParam(required = false) Integer status,
+                         @RequestParam(required = false) Long teamId,
                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
@@ -232,8 +237,17 @@ public class RosterController {
                 .eq(status != null, StudentRoster::getStatus, status)
                 .orderByAsc(StudentRoster::getClassName)
                 .orderByAsc(StudentRoster::getId);
+        if (teamId != null) {
+            List<Long> rosterIds = rosterTeamService.rosterIdsInTeam(teamId);
+            if (rosterIds.isEmpty()) {
+                // 该社团没有成员：直接返回空页，避免 IN () 语法错误
+                return ResultUtils.success("查询成功", new Page<StudentRoster>(currentPage, pageSize));
+            }
+            query.lambda().in(StudentRoster::getId, rosterIds);
+        }
         IPage<StudentRoster> list = studentRosterMapper.selectPage(page, query);
         decorate(list.getRecords());
+        rosterTeamService.fillTeamNames(list.getRecords());
         return ResultUtils.success("查询成功", list);
     }
 
@@ -568,6 +582,129 @@ public class RosterController {
     /**
      * 学期解析：入参为空时取库中最新学期，库为空才退回当前自然学期
      */
+    /**
+     * 学生所属社团（管理员）
+     *
+     * <p>链路：花名册行 → 账号 {@code stu_{id}} → member 行 → team。
+     *
+     * @param id      花名册ID
+     * @param isAdmin 是否管理员
+     * @return [{memberId, teamId, teamName, role, status, joinTime}]
+     */
+    @GetMapping("/{id}/teams")
+    public ResultVo studentTeams(@PathVariable("id") Long id,
+                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        StudentRoster roster = studentRosterMapper.selectById(id);
+        if (roster == null) {
+            return ResultUtils.error("学生不存在");
+        }
+        return ResultUtils.success("查询成功", rosterTeamService.listTeamsOfRoster(id));
+    }
+
+    /**
+     * 把学生加入社团（管理员）
+     *
+     * @param id      花名册ID
+     * @param body    {teamId, role?}
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PostMapping("/{id}/teams")
+    public ResultVo addStudentTeam(@PathVariable("id") Long id,
+                                   @RequestBody Map<String, String> body,
+                                   @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Long teamId = parseLong(body == null ? null : body.get("teamId"));
+        if (teamId == null) {
+            return ResultUtils.error("请选择社团");
+        }
+        int role = parseRole(body == null ? null : body.get("role"));
+        try {
+            return ResultUtils.success("已加入社团", rosterTeamService.addToTeam(id, teamId, role));
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
+        }
+    }
+
+    /**
+     * 调整学生在社团里的角色（管理员）
+     *
+     * @param id       花名册ID
+     * @param memberId 成员记录ID
+     * @param body     {role}
+     * @param isAdmin  是否管理员
+     * @return 结果
+     */
+    @PutMapping("/{id}/teams/{memberId}")
+    public ResultVo updateStudentTeamRole(@PathVariable("id") Long id,
+                                          @PathVariable("memberId") Long memberId,
+                                          @RequestBody Map<String, String> body,
+                                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        int role = parseRole(body == null ? null : body.get("role"));
+        try {
+            rosterTeamService.updateRole(id, memberId, role);
+            return ResultUtils.success("已更新角色");
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
+        }
+    }
+
+    /**
+     * 把学生移出社团（管理员，逻辑删除）
+     *
+     * @param id       花名册ID
+     * @param memberId 成员记录ID
+     * @param isAdmin  是否管理员
+     * @return 结果
+     */
+    @DeleteMapping("/{id}/teams/{memberId}")
+    public ResultVo removeStudentTeam(@PathVariable("id") Long id,
+                                      @PathVariable("memberId") Long memberId,
+                                      @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        try {
+            rosterTeamService.removeMember(id, memberId);
+            return ResultUtils.success("已移出社团");
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
+        }
+    }
+
+    private Long parseLong(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 角色：0 普通成员 / 2 社长 / 3 指导教师；1（旧社团管理员）已废除，非法值按普通成员 */
+    private int parseRole(String value) {
+        Long role = parseLong(value);
+        if (role == null) {
+            return 0;
+        }
+        int code = role.intValue();
+        return (code == 2 || code == 3) ? code : 0;
+    }
+
     private String resolveSemester(String semester) {
         if (StringUtils.isNotEmpty(semester)) {
             return semester.trim();

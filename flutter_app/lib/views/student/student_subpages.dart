@@ -6,8 +6,10 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
+import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
 import '../../viewmodels/student_viewmodels.dart';
 import '../widgets/common.dart';
@@ -25,6 +27,30 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
   Team? _team;
   bool _loading = true;
   String? _error;
+
+  /// 平台管理员（教师/管理员账号）无需入社即可管理任意社团
+  bool get _isPlatformAdmin => Session.userKind == 2;
+
+  /// 当前用户是否能管理这个社团：管理员，或本人是该校社团的社长/指导教师
+  bool get _canManageThisClub {
+    if (_isPlatformAdmin) return true;
+    final auth = context.read<AuthViewModel>();
+    return auth.managedTeams.any((t) => t.teamId == widget.clubId);
+  }
+
+  void _openManager() {
+    if (_team != null) {
+      context.read<ManagerViewModel>().selectTeam(_team!);
+    }
+    context.push('/manager/manage');
+  }
+
+  void _openMembers() {
+    if (_team != null) {
+      context.read<ManagerViewModel>().selectTeam(_team!);
+    }
+    context.push('/manager/members');
+  }
 
   @override
   void initState() {
@@ -84,10 +110,24 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
                               label: const Text('联系社长'),
                             ),
                             const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: () => _showJoinDialog(),
-                              child: const Text('申请加入'),
-                            ),
+                            // v1.7：管理员/社长直接给「进入管理」，普通学生才显示「申请加入」
+                            if (_canManageThisClub) ...[
+                              FilledButton.icon(
+                                onPressed: _openManager,
+                                icon: const Icon(Icons.tune),
+                                label: Text(_isPlatformAdmin ? '管理该社团' : '进入管理端'),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _openMembers,
+                                icon: const Icon(Icons.groups_outlined),
+                                label: const Text('成员管理'),
+                              ),
+                            ] else
+                              FilledButton(
+                                onPressed: () => _showJoinDialog(),
+                                child: const Text('申请加入'),
+                              ),
                           ],
                         ),
                       ),
@@ -624,6 +664,9 @@ class _MyClubsPageState extends State<MyClubsPage> {
   List<Team> _teams = [];
   bool _loading = true;
 
+  /// 平台管理员看的是"全部社团（可直接管理）"，普通用户看的是"我已加入的社团"
+  bool get _isPlatformAdmin => Session.userKind == 2;
+
   @override
   void initState() {
     super.initState();
@@ -633,7 +676,9 @@ class _MyClubsPageState extends State<MyClubsPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      _teams = await Repos.club.myTeams();
+      _teams = _isPlatformAdmin
+          ? (await Repos.club.teamList(currentPage: 1)).records
+          : await Repos.club.myTeams();
     } catch (_) {
       _teams = [];
     }
@@ -669,11 +714,13 @@ class _MyClubsPageState extends State<MyClubsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('我的社团')),
+      appBar: AppBar(title: Text(_isPlatformAdmin ? '全部社团（可直管）' : '我的社团')),
       body: _loading
           ? const LoadingView()
           : _teams.isEmpty
-              ? const ErrorView(message: '暂未加入社团', icon: Icons.groups_outlined)
+              ? ErrorView(
+                  message: _isPlatformAdmin ? '还没有社团，可到后台创建' : '暂未加入社团',
+                  icon: Icons.groups_outlined)
               : ListView.separated(
                   itemCount: _teams.length,
                   separatorBuilder: (_, __) => const Divider(height: 1),
@@ -686,10 +733,18 @@ class _MyClubsPageState extends State<MyClubsPage> {
                       // v1.4：点进查看成员（不含联系方式）
                       onTap: () =>
                           context.push('/club/${team.id}/members'),
-                      trailing: TextButton(
-                        onPressed: () => _quit(team),
-                        child: const Text('申请退出'),
-                      ),
+                      trailing: _isPlatformAdmin
+                          ? TextButton(
+                              onPressed: () {
+                                context.read<ManagerViewModel>().selectTeam(team);
+                                context.push('/manager/members');
+                              },
+                              child: const Text('管理'),
+                            )
+                          : TextButton(
+                              onPressed: () => _quit(team),
+                              child: const Text('申请退出'),
+                            ),
                     );
                   },
                 ),

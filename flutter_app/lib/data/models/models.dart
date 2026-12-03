@@ -350,6 +350,11 @@ class RosterStudent {
   final String? phone;
   final int status; // 1 启用 / 0 停用
   final String? createTime;
+  final String? gender;
+  final String? semester;
+  final bool hasIdCard;
+  /// 所属社团展示串，如「吉他社(社长)、篮球社」
+  final String? teamNames;
 
   RosterStudent({
     required this.id,
@@ -358,6 +363,10 @@ class RosterStudent {
     this.phone,
     this.status = 1,
     this.createTime,
+    this.gender,
+    this.semester,
+    this.hasIdCard = false,
+    this.teamNames,
   });
 
   factory RosterStudent.fromJson(Map<String, dynamic> json) => RosterStudent(
@@ -367,6 +376,37 @@ class RosterStudent {
         phone: json['phone']?.toString(),
         status: json['status'] as int? ?? 1,
         createTime: json['createTime']?.toString(),
+        gender: json['gender']?.toString(),
+        semester: json['semester']?.toString(),
+        hasIdCard: json['hasIdCard'] == true,
+        teamNames: (json['teamNames'] ?? '').toString(),
+      );
+}
+
+/// 学生在某个社团里的归属记录（后台花名册"所属社团"用）
+class RosterTeamLink {
+  final int memberId;
+  final int teamId;
+  final String teamName;
+  final int role; // 0 成员 / 2 社长 / 3 指导教师
+  final int status; // 1 在社 / 0 已退出
+
+  RosterTeamLink({
+    required this.memberId,
+    required this.teamId,
+    required this.teamName,
+    this.role = 0,
+    this.status = 1,
+  });
+
+  String get roleLabel => role == 2 ? '社长' : role == 3 ? '指导教师' : '成员';
+
+  factory RosterTeamLink.fromJson(Map<String, dynamic> json) => RosterTeamLink(
+        memberId: (json['memberId'] as num?)?.toInt() ?? 0,
+        teamId: (json['teamId'] as num?)?.toInt() ?? 0,
+        teamName: (json['teamName'] ?? '').toString(),
+        role: (json['role'] as num?)?.toInt() ?? 0,
+        status: (json['status'] as num?)?.toInt() ?? 1,
       );
 }
 

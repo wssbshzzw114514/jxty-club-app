@@ -1,5 +1,7 @@
 package fun.wsss.config.webui;
 
+import fun.wsss.config.AppVersion;
+import fun.wsss.web.config.service.SysConfigService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
@@ -24,12 +26,65 @@ import java.util.Map;
 @Service
 public class LanAddressService {
 
+    /** sys_config 中覆盖公网地址的键（WebUI 连接设置页可在线修改） */
+    public static final String CFG_PUBLIC_BASE_URL = "web.access.publicBaseUrl";
+
+    /** sys_config 中覆盖对外展示 IP 的键 */
+    public static final String CFG_ADVERTISE_IPS = "web.access.advertiseIps";
+
+    /** sys_config 中允许的跨域来源 */
+    public static final String CFG_CORS_ORIGINS = "web.cors.allowedOrigins";
+
     private final Environment environment;
     private final WebUiAccessProperties properties;
+    private final SysConfigService sysConfigService;
+    private final AppVersion appVersion;
 
-    public LanAddressService(Environment environment, WebUiAccessProperties properties) {
+    public LanAddressService(Environment environment, WebUiAccessProperties properties,
+                             SysConfigService sysConfigService, AppVersion appVersion) {
         this.environment = environment;
         this.properties = properties;
+        this.sysConfigService = sysConfigService;
+        this.appVersion = appVersion;
+    }
+
+    /**
+     * 读取配置：库里的值优先，其次 application.yml / 环境变量
+     *
+     * @param key 配置键
+     * @return 生效值（可能为空串）
+     */
+    public String configValue(String key) {
+        try {
+            String value = sysConfigService.getValue(key, "");
+            if (value != null && !value.isBlank()) {
+                return value.trim();
+            }
+        } catch (Exception ignored) {
+            // 数据表未就绪等情况直接回落到 yml
+        }
+        return switch (key) {
+            case CFG_PUBLIC_BASE_URL -> trimToEmpty(properties.getPublicBaseUrl());
+            default -> "";
+        };
+    }
+
+    /** 公网根地址的最终生效值（库 > yml）。 */
+    public String effectivePublicBaseUrl() {
+        return configValue(CFG_PUBLIC_BASE_URL);
+    }
+
+    /** 公网根地址来自哪里：db / yml / none。 */
+    public String publicBaseUrlSource() {
+        try {
+            String value = sysConfigService.getValue(CFG_PUBLIC_BASE_URL, "");
+            if (value != null && !value.isBlank()) {
+                return "db";
+            }
+        } catch (Exception ignored) {
+            // 忽略
+        }
+        return trimToEmpty(properties.getPublicBaseUrl()).isEmpty() ? "none" : "yml";
     }
 
     /** 无请求上下文时使用（命令行启动横幅）。 */
@@ -64,7 +119,7 @@ public class LanAddressService {
             clientEndpoints.add(ip + ":" + port);
         }
 
-        String publicBaseUrl = trimToEmpty(properties.getPublicBaseUrl());
+        String publicBaseUrl = effectivePublicBaseUrl();
         String publicClientEndpoint = endpointFromUrl(publicBaseUrl, port);
         String localUrl = "http://localhost:" + port + "/";
 
@@ -86,6 +141,8 @@ public class LanAddressService {
         data.put("currentAccessUrl", currentAccessUrl);
         data.put("currentClientEndpoint", currentClientEndpoint);
         data.put("addressSource", manualIps().isEmpty() ? "network-interfaces" : "ADVERTISE_IPS");
+        data.put("publicBaseUrlSource", publicBaseUrlSource());
+        data.put("version", appVersion.version());
         data.put("hint", buildHint(lanIps, publicBaseUrl, bindAddress));
         return data;
     }
@@ -125,7 +182,7 @@ public class LanAddressService {
 
     private List<String> manualIps() {
         List<String> result = new ArrayList<>();
-        List<String> configured = properties.getAdvertiseIps();
+        List<String> configured = configuredIps();
         if (configured == null) {
             return result;
         }
@@ -136,6 +193,19 @@ public class LanAddressService {
             }
         }
         return result;
+    }
+
+    /** 库里的 ADVERTISE_IPS 覆盖优先于 yml。 */
+    private List<String> configuredIps() {
+        try {
+            String value = sysConfigService.getValue(CFG_ADVERTISE_IPS, "");
+            if (value != null && !value.isBlank()) {
+                return List.of(value.split(","));
+            }
+        } catch (Exception ignored) {
+            // 回落 yml
+        }
+        return properties.getAdvertiseIps();
     }
 
     private List<String> detectLanIps() {

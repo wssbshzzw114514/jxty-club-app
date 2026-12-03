@@ -435,12 +435,13 @@ class AdminAccountViewModel extends ChangeNotifier {
 
 /// 花名册（§2.2）
 class RosterViewModel extends ChangeNotifier {
-  static const semesters = ['2025-2026-1', '2025-2026-2'];
+  List<String> semesters = ['2025-2026-1'];
   List<String> classes = [];
   List<RosterStudent> students = [];
   String? selectedClass;
-  String selectedSemester = semesters.first;
+  String selectedSemester = '2025-2026-1';
   String keyword = '';
+  int? selectedTeamId;
   bool loading = false;
   String? error;
 
@@ -448,6 +449,11 @@ class RosterViewModel extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
+      final remoteSemesters = await Repos.roster.semesters();
+      if (remoteSemesters.isNotEmpty) {
+        semesters = remoteSemesters;
+        selectedSemester = remoteSemesters.first;
+      }
       classes = await Repos.roster.classes();
       await loadStudents();
     } catch (e) {
@@ -459,8 +465,12 @@ class RosterViewModel extends ChangeNotifier {
 
   Future<void> loadStudents() async {
     try {
-      final page = await Repos.roster
-          .list(className: selectedClass, realName: keyword, semester: selectedSemester);
+      final page = await Repos.roster.list(
+        className: selectedClass,
+        realName: keyword,
+        semester: selectedSemester,
+        teamId: selectedTeamId,
+      );
       students = page.records;
       error = null;
     } catch (e) {
@@ -481,6 +491,11 @@ class RosterViewModel extends ChangeNotifier {
     loadStudents();
   }
 
+  void selectTeam(int? teamId) {
+    selectedTeamId = teamId;
+    loadStudents();
+  }
+
   void search(String kw) {
     keyword = kw;
     loadStudents();
@@ -493,6 +508,95 @@ class RosterViewModel extends ChangeNotifier {
   Future<String?> addStudent(String className, String realName, String idCard) async {
     try {
       await Repos.roster.addStudent(className, realName, idCard);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.7 编辑学生
+  Future<String?> updateStudent(int id,
+      {String? semester,
+      String? className,
+      String? realName,
+      String? gender,
+      String? phone,
+      String? idCard,
+      int? status}) async {
+    try {
+      await Repos.roster.updateStudent(id,
+          semester: semester,
+          className: className,
+          realName: realName,
+          gender: gender,
+          phone: phone,
+          idCard: idCard,
+          status: status);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.7 删除学生
+  Future<String?> deleteStudent(int id) async {
+    try {
+      await Repos.roster.deleteStudent(id);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.7 批量删除
+  Future<String?> batchDelete(List<int> ids) async {
+    if (ids.isEmpty) return '请先选择学生';
+    try {
+      await Repos.roster.batchDeleteStudents(ids);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  /// v1.7 导出 CSV 字节
+  Future<List<int>> exportCsv() => Repos.roster.exportCsv(
+        semester: selectedSemester,
+        className: selectedClass,
+        realName: keyword,
+        teamId: selectedTeamId,
+      );
+
+  /// v1.7 学生所属社团
+  Future<List<RosterTeamLink>> studentTeams(int rosterId) => Repos.roster.teams(rosterId);
+
+  Future<String?> addStudentTeam(int rosterId, int teamId, {int role = 0}) async {
+    try {
+      await Repos.roster.addTeam(rosterId, teamId, role: role);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> removeStudentTeam(int rosterId, int memberId) async {
+    try {
+      await Repos.roster.removeTeam(rosterId, memberId);
+      await loadStudents();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  Future<String?> setStudentTeamRole(int rosterId, int memberId, int role) async {
+    try {
+      await Repos.roster.setTeamRole(rosterId, memberId, role);
       await loadStudents();
       return null;
     } catch (e) {
