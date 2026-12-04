@@ -47,6 +47,24 @@ public final class RosterUtils {
     }
 
     /**
+     * 当前招生年级标签，如 26级
+     *
+     * <p>v1.10 起花名册用「年级」（23级/24级/25级）代替学年学期：
+     * 9 月及以后按当年入学，1-8 月仍算上一年入学的新生。
+     *
+     * @return 年级标签
+     */
+    public static String currentGrade() {
+        LocalDate now = LocalDate.now();
+        int year = now.getYear();
+        if (now.getMonthValue() < 9) {
+            year = year - 1;
+        }
+        int tail = year % 100;
+        return (tail < 10 ? "0" + tail : String.valueOf(tail)) + "级";
+    }
+
+    /**
      * 按日期计算学年学期
      *
      * @param date 日期

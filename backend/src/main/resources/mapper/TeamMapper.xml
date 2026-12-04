@@ -18,6 +18,9 @@
 
 
     <!-- 管理端成员列表：带 member 主键、账号、手机号与花名册班级 -->
+    <!-- v1.10 修复：原写法 CONCAT('stu_', CAST(r.id AS CHAR)) 在 H2 下 CAST 默认长度 1，
+         会把 id=27 截成 '2'，导致班级匹配到别的学生（显示成完全不相关的班级）。
+         改为优先用 sys_user.roster_id，老账号再按 stu_{id} 兜底。 -->
     <select id="selectMemberRows" resultType="fun.wsss.web.team.entity.TeamMemberRow">
         SELECT
             m.id         AS memberId,
@@ -26,12 +29,17 @@
             u.username   AS account,
             m.role       AS role,
             m.status     AS status,
-            u.phone      AS phone,
+            COALESCE(NULLIF(u.phone, ''), r.phone) AS phone,
             m.join_time AS joinTime,
-            (SELECT MAX(r.class_name) FROM student_roster r
-              WHERE CONCAT('stu_', CAST(r.id AS CHAR)) = u.username) AS className
+            t.name       AS teamName,
+            COALESCE(
+                (SELECT MAX(sr.class_name) FROM student_roster sr WHERE sr.id = u.roster_id),
+                (SELECT MAX(sr2.class_name) FROM student_roster sr2 WHERE CONCAT('stu_', sr2.id) = u.username)
+            ) AS className
         FROM member m
         LEFT JOIN sys_user u ON m.user_id = u.user_id
+        LEFT JOIN team t ON m.team_id = t.id
+        LEFT JOIN student_roster r ON r.id = u.roster_id
         WHERE m.team_id = #{teamId}
           AND m.status = 1
         ORDER BY m.role DESC, m.join_time ASC

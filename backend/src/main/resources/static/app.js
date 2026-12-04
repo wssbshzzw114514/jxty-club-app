@@ -13,19 +13,22 @@
     user: readJson(localStorage.getItem(USER_KEY), null),
     access: null,
     categories: null,
-    teams: null
+    teams: null,
+    newsEditor: null
   };
 
   var NAV = [
     { id: 'dashboard', label: '概览', icon: 'O', group: '工作台' },
     { id: 'teams', label: '社团管理', icon: 'T', group: '工作台' },
     { id: 'news', label: '新闻活动', icon: 'N', group: '工作台' },
+    { id: 'news-editor', label: '编辑内容', icon: 'N', group: '工作台', hidden: true, admin: true },
     { id: 'attendance', label: '考勤管理', icon: 'A', group: '工作台' },
     { id: 'notifications', label: '我的通知', icon: 'M', group: '工作台' },
     { id: 'roster', label: '学生花名册', icon: 'R', group: '管理', admin: true },
     { id: 'applications', label: '申请审批', icon: 'P', group: '管理', admin: true },
     { id: 'reports', label: '考勤报表', icon: 'B', group: '管理', admin: true },
     { id: 'teachers', label: '教师管理', icon: 'E', group: '管理', admin: true },
+    { id: 'presidents', label: '社长管理', icon: 'U', group: '管理', admin: true },
     { id: 'config', label: '系统配置', icon: 'C', group: '管理', admin: true },
     { id: 'audit', label: '操作日志', icon: 'L', group: '管理', admin: true },
     { id: 'admins', label: '管理员账号', icon: 'S', group: '管理', superOnly: true },
@@ -232,6 +235,47 @@
       await submit(payload);
       return true;
     });
+  }
+
+  /**
+   * 多社团勾选弹窗（v1.10）
+   *
+   * <p>教师绑定社团、社长任命都需要「一个账号对应多个社团」，
+   * 原来的单下拉做不到回显也做不到多选，这里统一用复选框列表。
+   *
+   * @param {string} title    弹窗标题
+   * @param {Array}  teams    [{id,name}]
+   * @param {Array}  checked  已勾选的 teamId 数组
+   * @param {Function} submit 收到勾选后的 teamId 数组，返回 Promise
+   */
+  function openTeamPicker(title, teams, checked, submit) {
+    var selected = {};
+    (checked || []).forEach(function (id) { selected[String(id)] = true; });
+    var body = '<div class="hint inline">可多选：一个账号可以同时负责多个社团；取消勾选即解除该社团的绑定。</div>' +
+      '<div class="check-list" id="tp-list">' +
+        ((teams || []).length
+          ? teams.map(function (t) {
+              return '<label class="check-item"><input type="checkbox" value="' + esc(t.id) + '"' +
+                (selected[String(t.id)] ? ' checked' : '') + '><span>' + esc(t.name) + '</span></label>';
+            }).join('')
+          : '<div class="empty">还没有社团，请先在「社团管理」里创建</div>') +
+      '</div>' +
+      '<div class="hint" id="tp-count"></div>';
+    openModal(title, body, async function (root) {
+      var ids = $$('#tp-list input[type=checkbox]', root).filter(function (el) { return el.checked; })
+        .map(function (el) { return Number(el.value); });
+      await submit(ids);
+      return true;
+    }, '保存');
+    var list = $('#tp-list');
+    var count = $('#tp-count');
+    function sync() {
+      if (!count || !list) return;
+      var n = $$('input[type=checkbox]', list).filter(function (el) { return el.checked; }).length;
+      count.textContent = n ? ('已选 ' + n + ' 个社团') : '当前未绑定任何社团';
+    }
+    if (list) list.addEventListener('change', sync);
+    sync();
   }
 
   function confirmAction(message, action) {
@@ -501,7 +545,7 @@
   function navHtml(route) {
     var html = '';
     var lastGroup = '';
-    NAV.filter(canVisit).forEach(function (item) {
+    NAV.filter(canVisit).filter(function (item) { return !item.hidden; }).forEach(function (item) {
       if (item.group !== lastGroup) {
         html += '<div class="nav-group-title">' + esc(item.group) + '</div>';
         lastGroup = item.group;
@@ -548,11 +592,13 @@
       dashboard: pageDashboard,
       teams: pageTeams,
       news: pageNews,
+      'news-editor': pageNewsEditor,
       roster: pageRoster,
       attendance: pageAttendance,
       applications: pageApplications,
       reports: pageReports,
       teachers: pageTeachers,
+      presidents: pagePresidents,
       notifications: pageNotifications,
       config: pageConfig,
       audit: pageAudit,
@@ -823,7 +869,7 @@
           '<span class="k">地点</span><span class="v">' + esc(detail.location || '-') + '</span>' +
           '<span class="k">创建时间</span><span class="v">' + esc(fmt(detail.createTime)) + '</span>' +
           '<span class="k">介绍</span><span class="v">' + esc(detail.details || '-') + '</span></div>' +
-          '<div class="member-head"><h3>成员管理</h3>' +
+          '<div class="member-head"><h3 id="member-count">成员管理</h3>' +
           (isAdmin() ? '<button class="small" id="member-refresh">刷新</button>' +
             '<button class="small primary" id="member-add">添加成员</button>' : '') + '</div>' +
           memberHtml,
@@ -831,6 +877,8 @@
 
         async function loadMembers() {
           var rows = await request('/api/team/' + team.id + '/member-rows');
+          var countLabel = $('#member-count');
+          if (countLabel) countLabel.textContent = '成员管理（' + rows.length + ' 人）';
           var box = $('#team-members');
           if (!box) return;
           // 空列表时 pageTable 返回的是 .empty 而不是 .table-wrap，
@@ -883,8 +931,8 @@
             var classes = [];
             var classError = '';
             try {
-              var clsData = await request('/api/roster/admin-classes');
-              classes = (clsData && clsData.classes) || [];
+              var clsData = await request('/api/roster/class-list');
+              classes = ((clsData && clsData.classes) || []).map(function (c) { return c.name; });
             } catch (e) {
               classError = e.message || '班级列表加载失败';
             }
@@ -915,13 +963,25 @@
               async function () {
                 var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked:not([disabled])');
                 if (!checked.length) { toast('请先选择学生', 'err'); return false; }
-                var ids = Array.prototype.map.call(checked, function (box) { return Number(box.value); });
+                // v1.10 修复：勾选框把花名册ID放在 data-roster 上，原来读 box.value
+                // 拿到空字符串 → 提交 rosterIds=[0] → 后端全部判为「ID不合法」，
+                // 于是出现「提示已加入、成员列表却始终为空」。
+                var ids = Array.prototype.map.call(checked, function (box) {
+                  return Number(box.getAttribute('data-roster'));
+                }).filter(function (id) { return id > 0; });
+                if (!ids.length) { toast('没有读到有效的学生ID，请重新搜索后再试', 'err'); return false; }
                 var data = await request('/api/team/' + team.id + '/members/batch-add', {
                   method: 'POST',
                   body: { rosterIds: ids, role: $('#member-role').value }
                 });
-                toast('已加入 ' + data.added + ' 名成员' +
-                  (data.skipped ? '，跳过 ' + data.skipped + ' 名（已在社团中或数据有误）' : ''));
+                if (data.added > 0) {
+                  toast('已加入 ' + data.added + ' 名成员' +
+                    (data.skipped ? '，跳过 ' + data.skipped + ' 名（已在社团中或数据有误）' : '') +
+                    '，当前共 ' + (data.totalMembers || '-') + ' 人');
+                } else {
+                  var reason = (data.skippedDetail || []).slice(0, 3).map(function (s) { return s.reason; }).join('；');
+                  toast('没有加入任何成员：' + (reason || '请检查学生数据'), 'err');
+                }
                 // 关掉添加弹窗后立刻重开详情，让成员列表当场刷新，
                 // 避免“加完看不到人、以为没成功”
                 setTimeout(function () { showTeamDetail(team); }, 200);
@@ -939,11 +999,8 @@
             async function searchCandidates() {
               var className = ($('#add-class').value || '').trim();
               var keyword = ($('#add-keyword').value || '').trim();
-              if (!className && !keyword) {
-                candidatesBox.innerHTML = '<div class="empty">请选择班级或输入姓名 / 手机号</div>';
-                return;
-              }
-              candidatesBox.innerHTML = '<div class="loading">搜索中...</div>';
+              // v1.10：不再要求先输关键字，打开弹窗就列出可添加的学生（最新 300 人）
+              candidatesBox.innerHTML = '<div class="loading">加载花名册...</div>';
               try {
                 var data = await request('/api/team/' + team.id + '/member-candidates', {
                   query: { className: className || undefined, keyword: keyword || undefined, limit: 300 }
@@ -986,6 +1043,8 @@
               $$('#add-candidates input[type=checkbox]').forEach(function (box) { box.checked = false; });
               syncCount();
             };
+            // 打开弹窗就列出花名册，避免「以为加了其实没选到人」
+            searchCandidates();
           };
         }
       } catch (e) { toast(e.message, 'err'); }
@@ -1064,9 +1123,7 @@
     load();
   }
 
-  /* ---------------- 新闻活动 ---------------- */
-
-  /* ---------------- Markdown 正文编辑器 ---------------- */
+  /* ---------------- Markdown 正文编辑器（v1.10 独立子页面） ---------------- */
 
   /**
    * Markdown → 安全 HTML
@@ -1252,6 +1309,117 @@
     refresh();
   }
 
+  /**
+   * 打开发布 / 编辑页面（v1.10）
+   *
+   * <p>原来正文编辑器塞在弹窗里，双栏后每栏只有 300px 宽，几千字的活动推文根本没法看。
+   * 改成独立的 hash 子页面（#/news-editor），编辑器占满整屏，返回列表时状态保留。
+   *
+   * @param {object|null} row 新闻行，null 表示新建
+   */
+  function openNewsEditor(row) {
+    state.newsEditor = { id: row ? row.id : null };
+    location.hash = '#/news-editor';
+  }
+
+  async function pageNewsEditor(main) {
+    var id = state.newsEditor ? state.newsEditor.id : null;
+    var n = {};
+    if (id) {
+      try {
+        n = await request('/api/news/detail/' + id);
+      } catch (e) {
+        main.innerHTML = '<div class="card"><h3>内容加载失败</h3><div class="hint">' + esc(e.message) +
+          '</div><div class="hint"><button id="ne-back">返回列表</button></div></div>';
+        var backErr = $('#ne-back');
+        if (backErr) backErr.onclick = function () { location.hash = '#/news'; };
+        return;
+      }
+    }
+
+    var teams = [];
+    try { teams = await getTeams(); } catch (e) { /* 忽略 */ }
+
+    main.innerHTML =
+      '<div class="news-editor-page">' +
+        head(id ? '编辑内容' : '发布内容', '正文在独立页面编辑，空间更大；支持 Markdown，可直接粘贴截图上传',
+          '<button id="ne-back">返回列表</button>') +
+        '<div class="card">' +
+          '<div class="grid cols-2" style="gap:0 16px">' +
+            '<label class="field"><span>标题 *</span><input id="ne-title" value="' + esc(n.title || '') + '"></label>' +
+            '<label class="field"><span>类型</span><select id="ne-type">' +
+              [['0', '活动'], ['1', '新闻'], ['2', '公告']].map(function (o) {
+                return '<option value="' + o[0] + '"' +
+                  (String(n.type === undefined ? '1' : n.type) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+              }).join('') + '</select></label>' +
+            '<label class="field"><span>所属社团</span><select id="ne-team">' +
+              '<option value="">平台（不限社团）</option>' +
+              (teams || []).map(function (t) {
+                return '<option value="' + esc(t.id) + '"' +
+                  (String(n.teamId || '') === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>';
+              }).join('') + '</select></label>' +
+            '<label class="field"><span>封面地址（可留空）</span><input id="ne-image" value="' + esc(n.image || '') +
+              '" placeholder="/images/xxx.png"></label>' +
+            '<label class="field"><span>是否置顶</span><select id="ne-top">' +
+              '<option value="0"' + (String(n.hasTop || '0') === '0' ? ' selected' : '') + '>否</option>' +
+              '<option value="1"' + (String(n.hasTop || '0') === '1' ? ' selected' : '') + '>是</option></select></label>' +
+            '<label class="field"><span>状态</span><select id="ne-status">' +
+              '<option value="1"' + (Number(n.status === undefined ? 1 : n.status) === 1 ? ' selected' : '') + '>已发布</option>' +
+              '<option value="0"' + (Number(n.status) === 0 ? ' selected' : '') + '>草稿</option></select></label>' +
+            '<label class="field"><span>活动名额（0 表示不限）</span><input id="ne-max" type="number" min="0" value="' +
+              esc(n.maxParticipants || 0) + '"></label>' +
+          '</div>' +
+          '<div class="field-label"><span>正文</span>' +
+            '<span class="hint" style="margin:0">支持 Markdown（## 标题、**加粗**、- 列表、| 表格 |），可直接粘贴截图</span></div>' +
+          '<div class="editor-wrap">' + markdownEditorHtml(n.details || '') + '</div>' +
+          '<div class="editor-actions">' +
+            '<span class="hint" id="ne-tip"></span><span class="spacer"></span>' +
+            '<button id="ne-cancel">取消</button>' +
+            '<button class="primary" id="ne-save">' + (id ? '保存修改' : '发布') + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var editor = $('.md-editor');
+    if (editor) editor.classList.add('large');
+    bindMarkdownEditor(editor);
+
+    $('#ne-back').onclick = function () { location.hash = '#/news'; };
+    $('#ne-cancel').onclick = function () { location.hash = '#/news'; };
+
+    $('#ne-save').onclick = async function () {
+      var btn = this;
+      var title = ($('#ne-title').value || '').trim();
+      if (!title) { toast('请填写标题', 'err'); return; }
+      var teamValue = $('#ne-team').value;
+      var payload = {
+        title: title,
+        type: Number($('#ne-type').value),
+        teamId: teamValue ? Number(teamValue) : null,
+        image: ($('#ne-image').value || '').trim(),
+        hasTop: $('#ne-top').value,
+        status: Number($('#ne-status').value),
+        maxParticipants: Number($('#ne-max').value) || 0,
+        details: $('.md-input').value
+      };
+      if (id) payload.id = id;
+      btn.disabled = true;
+      btn.textContent = '保存中…';
+      try {
+        await request('/api/news', { method: id ? 'PUT' : 'POST', body: payload });
+        toast(id ? '已保存' : '已发布');
+        state.teams = null;
+        location.hash = '#/news';
+      } catch (e) {
+        toast(e.message, 'err');
+        btn.disabled = false;
+        btn.textContent = id ? '保存修改' : '发布';
+      }
+    };
+  }
+
+  /* ---------------- 新闻活动 ---------------- */
+
   async function pageNews(main) {
     main.innerHTML = head('新闻活动', '活动、新闻与公告的统一管理',
       isAdmin() ? '<button class="primary" id="news-add">发布内容</button>' : '') +
@@ -1295,7 +1463,7 @@
             var row = rows.find(function (n) { return String(n.id) === String(id); });
             var act = btn.getAttribute('data-act');
             if (act === 'detail') showDetail(id);
-            if (act === 'edit') openNewsForm(row, load);
+            if (act === 'edit') openNewsEditor(row);
             if (act === 'signups') showSignups(id);
             if (act === 'delete') confirmAction('确认删除「' + row.title + '」？', async function () {
               await request('/api/news/' + id, { method: 'DELETE' });
@@ -1334,81 +1502,22 @@
       } catch (e) { toast(e.message, 'err'); }
     }
 
-    function openNewsForm(row, done) {
-      var n = row || {};
-      var body =
-        '<div class="grid cols-2" style="gap:0 16px">' +
-          '<label class="field"><span>标题 *</span><input id="news-f-title" value="' + esc(n.title || '') + '"></label>' +
-          '<label class="field"><span>类型</span><select id="news-f-type">' +
-            [['0', '活动'], ['1', '新闻'], ['2', '公告']].map(function (o) {
-              return '<option value="' + o[0] + '"' +
-                (String(n.type === undefined ? '1' : n.type) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-            }).join('') + '</select></label>' +
-          '<label class="field"><span>所属社团</span><select id="news-f-team">' +
-            '<option value="">平台（不限社团）</option></select></label>' +
-          '<label class="field"><span>封面地址（可留空）</span><input id="news-f-image" value="' + esc(n.image || '') +
-            '" placeholder="/images/xxx.png"></label>' +
-          '<label class="field"><span>是否置顶</span><select id="news-f-top">' +
-            '<option value="0"' + (String(n.hasTop || '0') === '0' ? ' selected' : '') + '>否</option>' +
-            '<option value="1"' + (String(n.hasTop || '0') === '1' ? ' selected' : '') + '>是</option></select></label>' +
-          '<label class="field"><span>状态</span><select id="news-f-status">' +
-            '<option value="1"' + (Number(n.status === undefined ? 1 : n.status) === 1 ? ' selected' : '') + '>已发布</option>' +
-            '<option value="0"' + (Number(n.status) === 0 ? ' selected' : '') + '>草稿</option></select></label>' +
-          '<label class="field"><span>活动名额（0 表示不限）</span><input id="news-f-max" type="number" min="0" value="' +
-            esc(n.maxParticipants || 0) + '"></label>' +
-        '</div>' +
-        '<div class="field-label"><span>正文</span><span class="hint" style="margin:0">支持 Markdown，可直接粘贴截图</span></div>' +
-        markdownEditorHtml(n.details || '');
-
-      openModal(row ? '编辑内容' : '发布内容', body, async function (root) {
-        var title = $('#news-f-title', root).value.trim();
-        if (!title) {
-          toast('请填写标题', 'err');
-          return false;
-        }
-        var teamIdValue = $('#news-f-team', root).value;
-        var payload = {
-          title: title,
-          type: $('#news-f-type', root).value,
-          teamId: teamIdValue ? Number(teamIdValue) : null,
-          image: $('#news-f-image', root).value.trim(),
-          hasTop: $('#news-f-top', root).value,
-          status: Number($('#news-f-status', root).value),
-          maxParticipants: Number($('#news-f-max', root).value) || 0,
-          details: $('.md-input', root).value
-        };
-        await request('/api/news', { method: row ? 'PUT' : 'POST', body: payload });
-        toast(row ? '已保存' : '已发布');
-        done();
-        return true;
-      }, row ? '保存' : '发布');
-
-      bindMarkdownEditor($('.md-editor'));
-
-      getTeams().then(function (teams) {
-        var select = $('#news-f-team');
-        if (!select) return;
-        select.innerHTML = '<option value="">平台（不限社团）</option>' + (teams || []).map(function (t) {
-          return '<option value="' + esc(t.id) + '"' +
-            (String(n.teamId || '') === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>';
-        }).join('');
-      }).catch(function () { /* 社团列表拉不到时保持"平台" */ });
-    }
 
     $('#news-search').onclick = load;
-    if (isAdmin()) $('#news-add').onclick = function () { openNewsForm(null, load); };
+    if (isAdmin()) $('#news-add').onclick = function () { openNewsEditor(null); };
     load();
   }
 
   /* ---------------- 学生花名册 ---------------- */
 
   async function pageRoster(main) {
-    main.innerHTML = head('学生花名册', '真实数据库 · 支持新增、编辑、删除、启停、导入导出',
+    main.innerHTML = head('学生花名册', '真实数据库 · 按年级与班级名单管理，支持新增、编辑、删除、启停、导入导出',
+      '<button id="roster-class-list">班级名单</button>' +
       '<button id="roster-export">导出 CSV</button>' +
       '<button id="roster-template">下载模板</button>' +
       '<button class="primary" id="roster-add">补录学生</button>') +
       '<div class="card"><div class="toolbar toolbar-wrap">' +
-        '<label class="field"><span>学期</span><select id="roster-semester"><option value="">全部学期</option></select></label>' +
+        '<label class="field"><span>年级</span><select id="roster-semester"><option value="">全部年级</option></select></label>' +
         '<label class="field"><span>班级</span><select id="roster-class"><option value="">全部班级</option></select></label>' +
         '<label class="field"><span>社团</span><select id="roster-team"><option value="">全部社团</option></select></label>' +
         '<label class="field"><span>关键字</span><input id="roster-name" placeholder="姓名 / 班级 / 学号 / 手机号"></label>' +
@@ -1430,20 +1539,21 @@
 
     async function loadSemesters() {
       try {
-        var data = await request('/api/roster/semesters');
-        var list = data.semesters || [];
-        $('#roster-semester').innerHTML = '<option value="">全部学期</option>' + list.map(function (s) {
-          return '<option value="' + esc(s) + '">' + esc(s) + (s === data.current ? '（当前）' : '') + '</option>';
+        var data = await request('/api/roster/grades');
+        var list = (data && data.grades) || [];
+        $('#roster-semester').innerHTML = '<option value="">全部年级</option>' + list.map(function (g) {
+          return '<option value="' + esc(g.grade) + '">' + esc(g.grade) +
+            '（' + esc(g.classCount) + ' 个班 · ' + esc(g.studentCount) + ' 人）</option>';
         }).join('');
-        if (list.length) $('#roster-semester').value = list[0];
+        if (list.length) $('#roster-semester').value = list[0].grade;
       } catch (e) { /* 忽略 */ }
     }
 
     async function loadClasses() {
       try {
         var semester = $('#roster-semester').value;
-        var data = await request('/api/roster/admin-classes', { query: { semester: semester } });
-        var list = (data && data.classes) || [];
+        var data = await request('/api/roster/class-list', { query: { grade: semester } });
+        var list = ((data && data.classes) || []).map(function (c) { return c.name; });
         $('#roster-class').innerHTML = '<option value="">全部班级</option>' + list.map(function (c) {
           return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
         }).join('');
@@ -1478,7 +1588,7 @@
         $('#roster-summary').textContent = '共 ' + num(data.total) + ' 名学生' +
           (rows.length ? '，本页 ' + rows.length + ' 条' : '');
         $('#roster-table').innerHTML = pageTable(
-          ['ID', '学期', '班级', '学号', '姓名', '性别', '手机号', '所属社团', '身份证', '状态', '操作'], rows, function (r) {
+          ['ID', '年级', '班级', '学号', '姓名', '性别', '手机号', '所属社团', '身份证', '状态', '操作'], rows, function (r) {
             return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.semester) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + r.id + '">' +
               esc(r.className) + '</a></td><td>' + esc(r.studentNo || '-') + '</td><td>' + esc(r.realName) + '</td><td>' + esc(r.gender || '-') +
               '</td><td>' + esc(r.phone || '-') + '</td><td>' + (r.teamNames
@@ -1624,25 +1734,76 @@
       } catch (e) { toast(e.message, 'err'); }
     }
 
-    function openRosterForm(row, done) {
-      var fields = [
-        { name: 'semester', label: '学期', required: true, placeholder: '如 2025-2026-1' },
-        { name: 'className', label: '班级', required: true },
-        { name: 'realName', label: '姓名', required: true },
-        { name: 'studentNo', label: '学号（可留空）', placeholder: '各类名单里最可靠的识别依据' },
-        { name: 'gender', label: '性别', type: 'select', options: [
-          { value: '', label: '未填' }, { value: '男', label: '男' }, { value: '女', label: '女' }
-        ] },
-        { name: 'phone', label: '手机号（可留空）' },
-        { name: 'idCard', label: row ? '身份证号（留空表示不修改）' : '身份证号（可留空）' },
-        { name: 'status', label: '状态', type: 'select-number', options: [
-          { value: '1', label: '启用' }, { value: '0', label: '停用' }
-        ] }
-      ];
-      var initial = row ? Object.assign({}, row) : {
-        semester: $('#roster-semester').value || '', className: $('#roster-class').value || '', status: 1
-      };
-      openFormModal(row ? '编辑学生' : '补录学生', fields, initial, async function (payload) {
+    /**
+     * 补录 / 编辑学生（v1.10）：年级与班级都是下拉，班级来自班级名单，
+     * 不再让管理员手输班级（同一班级多种写法会让考勤和报表统计口径分裂）。
+     */
+    async function openRosterForm(row, done) {
+      var grades = [];
+      try {
+        grades = ((await request('/api/roster/grades')).grades) || [];
+      } catch (e) { /* 忽略 */ }
+
+      var gradeValues = grades.map(function (g) { return g.grade; });
+      if (row && row.semester && gradeValues.indexOf(row.semester) < 0) {
+        gradeValues.unshift(row.semester);
+      }
+      if (!gradeValues.length && row) gradeValues = [row.semester || ''];
+      var initialGrade = row ? (row.semester || '') : (($('#roster-semester').value) || gradeValues[0] || '');
+
+      // 年级选项单独拼好再插进模板：直接写 A + map().join('') || '兜底' 会因为
+      // 运算符优先级（+ 高于 ||）把后面的班级/姓名等所有字段一起吞掉，弹窗只剩一个年级下拉。
+      var gradeOptions = gradeValues.map(function (g) {
+        return '<option value="' + esc(g) + '"' + (g === initialGrade ? ' selected' : '') + '>' +
+          esc(g) + '</option>';
+      }).join('');
+      if (!gradeOptions) {
+        gradeOptions = '<option value="">请先在「班级名单」中新增年级</option>';
+      }
+
+      var body =
+        '<form id="roster-form">' +
+        '<div class="grid cols-2" style="gap:0 16px">' +
+          '<label class="field"><span>年级 *</span><select id="rf-grade">' + gradeOptions +
+          '</select></label>' +
+          '<label class="field"><span>班级 *</span><select id="rf-class"><option value="">加载中...</option></select></label>' +
+          '<label class="field"><span>姓名 *</span><input id="rf-name" value="' + esc(row ? row.realName || '' : '') + '"></label>' +
+          '<label class="field"><span>学号（可留空）</span><input id="rf-no" value="' + esc(row ? row.studentNo || '' : '') +
+            '" placeholder="各类名单里最可靠的识别依据"></label>' +
+          '<label class="field"><span>性别</span><select id="rf-gender">' +
+            [['', '未填'], ['男', '男'], ['女', '女']].map(function (o) {
+              return '<option value="' + o[0] + '"' + (String(row ? row.gender || '' : '') === o[0] ? ' selected' : '') +
+                '>' + o[1] + '</option>';
+            }).join('') + '</select></label>' +
+          '<label class="field"><span>手机号（可留空）</span><input id="rf-phone" value="' +
+            esc(row ? row.phone || '' : '') + '"></label>' +
+          '<label class="field"><span>' + (row ? '身份证号（留空表示不修改）' : '身份证号（可留空）') +
+            '</span><input id="rf-idcard" placeholder="18 位身份证号，只保存加密哈希"></label>' +
+          '<label class="field"><span>状态</span><select id="rf-status">' +
+            '<option value="1"' + (!row || Number(row.status) === 1 ? ' selected' : '') + '>启用</option>' +
+            '<option value="0"' + (row && Number(row.status) === 0 ? ' selected' : '') + '>停用</option>' +
+          '</select></label>' +
+        '</div>' +
+        '<div class="hint" id="rf-class-hint">班级只能在「班级名单」里维护，若下拉为空请先在班级名单中导入。</div>' +
+        '</form>';
+
+      openModal(row ? '编辑学生' : '补录学生', body, async function () {
+        var grade = $('#rf-grade').value;
+        var className = $('#rf-class').value;
+        var realName = ($('#rf-name').value || '').trim();
+        if (!grade) { toast('请先选择年级', 'err'); return false; }
+        if (!className) { toast('请选择班级；若下拉为空，请先在「班级名单」中导入该年级班级', 'err'); return false; }
+        if (!realName) { toast('请填写姓名', 'err'); return false; }
+        var payload = {
+          semester: grade,
+          className: className,
+          realName: realName,
+          studentNo: ($('#rf-no').value || '').trim(),
+          gender: $('#rf-gender').value,
+          phone: ($('#rf-phone').value || '').trim(),
+          idCard: ($('#rf-idcard').value || '').trim(),
+          status: Number($('#rf-status').value)
+        };
         if (row) {
           await request('/api/roster/student/' + row.id, { method: 'PUT', body: payload });
           toast('已保存');
@@ -1651,7 +1812,42 @@
           toast('补录成功');
         }
         done();
-      });
+        return true;
+      }, row ? '保存' : '补录');
+
+      async function loadClasses(grade, selected) {
+        var select = $('#rf-class');
+        if (!select) return;
+        if (!grade) {
+          select.innerHTML = '<option value="">请先选择年级</option>';
+          return;
+        }
+        select.innerHTML = '<option value="">加载中...</option>';
+        try {
+          var data = await request('/api/roster/class-list', { query: { grade: grade } });
+          var list = (data && data.classes) || [];
+          if (!list.length) {
+            select.innerHTML = '<option value="">该年级还没有班级名单</option>';
+            var hintBox = $('#rf-class-hint');
+            if (hintBox) hintBox.innerHTML = '「' + esc(grade) + '」还没有班级名单：请关闭本窗口，点右上角「班级名单」导入或新增班级。';
+            return;
+          }
+          select.innerHTML = list.map(function (c) {
+            return '<option value="' + esc(c.name) + '"' +
+              (selected && selected === c.name ? ' selected' : '') + '>' + esc(c.name) +
+              (c.studentCount ? '（' + c.studentCount + ' 人）' : '') + '</option>';
+          }).join('');
+          if (!selected && list.length === 1) select.value = list[0].name;
+        } catch (e) {
+          select.innerHTML = '<option value="">班级加载失败</option>';
+        }
+      }
+
+      var gradeSelect = $('#rf-grade');
+      if (gradeSelect) {
+        gradeSelect.onchange = function () { loadClasses(gradeSelect.value, ''); };
+      }
+      loadClasses(initialGrade, row ? row.className : '');
     }
 
     $('#roster-search').onclick = function () { currentPage = 1; load(); };
@@ -1662,6 +1858,8 @@
     $('#roster-team').onchange = function () { currentPage = 1; load(); };
 
     $('#roster-add').onclick = function () { openRosterForm(null, load); };
+    var classListBtn = $('#roster-class-list');
+    if (classListBtn) classListBtn.onclick = function () { showClassList(); };
 
     $('#roster-export').onclick = function () {
       var q = query();
@@ -1683,9 +1881,146 @@
         .catch(function (e) { toast(e.message, 'err'); });
     };
 
+    // v1.10 修复：原来用 window.open 直接打开接口地址，浏览器不会带 token 头
+    // → 后端鉴权失败返回「未登录」。改为 fetch 带 token 拿 blob 再触发下载。
     $('#roster-template').onclick = function () {
-      window.open(buildUrl('/api/roster/template', {}), '_blank');
+      downloadFile('/api/roster/template', {}, '花名册导入模板.xlsx');
     };
+
+    /** 带 token 下载二进制文件（模板 / 班级名单模板等） */
+    async function downloadFile(path, query, filename) {
+      try {
+        var response = await fetch(buildUrl(path, query), { headers: { token: state.token } });
+        if (!response.ok) throw new Error(httpErrorText(response.status));
+        var blob = await response.blob();
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      } catch (e) {
+        toast(e.message || '下载失败', 'err');
+      }
+    }
+
+    /**
+     * 班级名单（v1.10）：学校统一维护，补录学生只能从这里选班级。
+     * 支持按年级查看、新增、改名、删除、导入 Excel/CSV。
+     */
+    async function showClassList() {
+      var grades = [];
+      try {
+        grades = ((await request('/api/roster/grades')).grades) || [];
+      } catch (e) { /* 忽略 */ }
+      var currentGrade = ($('#roster-semester') && $('#roster-semester').value) ||
+        (grades[0] && grades[0].grade) || '';
+
+      openModal('班级名单',
+        '<div class="toolbar toolbar-wrap">' +
+          '<label class="field"><span>年级</span><select id="cl-grade">' +
+            grades.map(function (g) {
+              return '<option value="' + esc(g.grade) + '"' + (g.grade === currentGrade ? ' selected' : '') + '>' +
+                esc(g.grade) + '（' + esc(g.classCount) + ' 个班）</option>';
+            }).join('') +
+          '</select></label>' +
+          '<label class="field"><span>新增班级</span>' +
+            '<div class="row-inline"><input id="cl-new-name" placeholder="如 23化工工艺2班">' +
+            '<button id="cl-add">新增</button></div></label>' +
+          '<span class="spacer"></span>' +
+          '<label class="field"><span>导入班级名单</span><input id="cl-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
+          '<button id="cl-import">导入</button>' +
+          '<button id="cl-template">下载模板</button>' +
+        '</div>' +
+        '<div id="cl-table"><div class="loading">加载中...</div></div>' +
+        '<div class="hint">班级由学校统一维护：补录学生时只能在名单里选，不能手输。'
+          + '导入的表格只要有一列写班级全称即可，年级自动按班级名前两位识别（如 23化工工艺2班 → 23级）。</div>',
+        function () { return true; }, '关闭');
+
+      async function load() {
+        var grade = $('#cl-grade') ? $('#cl-grade').value : '';
+        var box = $('#cl-table');
+        if (!box) return;
+        box.innerHTML = '<div class="loading">加载中...</div>';
+        try {
+          var data = await request('/api/roster/class-list', { query: { grade: grade } });
+          var rows = (data && data.classes) || [];
+          box.innerHTML = pageTable(['ID', '年级', '班级', '在册人数', '操作'], rows, function (c) {
+            return '<tr><td>' + esc(c.id) + '</td><td>' + esc(c.grade) + '</td><td>' + esc(c.name) +
+              '</td><td>' + esc(c.studentCount || 0) + '</td><td class="actions">' +
+              '<button class="small" data-cact="rename" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">改名</button>' +
+              '<button class="small danger" data-cact="delete" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">删除</button>' +
+              '</td></tr>';
+          }, '这个年级还没有班级名单，请在右上角导入或新增班级');
+          $$('#cl-table [data-cact]').forEach(function (btn) {
+            btn.onclick = function () {
+              var id = btn.getAttribute('data-cid');
+              var name = btn.getAttribute('data-name');
+              if (btn.getAttribute('data-cact') === 'delete') {
+                return confirmAction('删除班级「' + name + '」？班里还有学生时不能删除。', async function () {
+                  await request('/api/roster/class-list/' + id, { method: 'DELETE' });
+                  toast('已删除');
+                  load();
+                });
+              }
+              var newName = window.prompt('修改班级名称', name);
+              if (!newName || newName.trim() === name) return;
+              request('/api/roster/class-list/' + id, {
+                method: 'PUT', body: { name: newName.trim() }
+              }).then(function () {
+                toast('已改名，该班学生的班级信息已同步');
+                load();
+              }).catch(function (e) { toast(e.message, 'err'); });
+            };
+          });
+        } catch (e) {
+          box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+        }
+      }
+
+      $('#cl-grade').onchange = load;
+      $('#cl-add').onclick = function () {
+        var grade = $('#cl-grade').value;
+        var name = ($('#cl-new-name').value || '').trim();
+        if (!name) return toast('请输入班级全称', 'err');
+        request('/api/roster/class-list', { method: 'POST', body: { grade: grade, name: name } })
+          .then(function () {
+            toast('已新增班级');
+            $('#cl-new-name').value = '';
+            load();
+            loadSemesters();
+          }).catch(function (e) { toast(e.message, 'err'); });
+      };
+      $('#cl-template').onclick = function () {
+        downloadFile('/api/roster/class-list/template', {}, '班级名单模板.xlsx');
+      };
+      $('#cl-import').onclick = async function () {
+        var input = $('#cl-file');
+        if (!input.files || !input.files.length) return toast('请先选择班级名单文件', 'err');
+        var fd = new FormData();
+        fd.append('file', input.files[0]);
+        var grade = $('#cl-grade').value;
+        if (grade) fd.append('grade', grade);
+        var btn = this;
+        btn.disabled = true;
+        btn.textContent = '导入中…';
+        try {
+          var data = await request('/api/roster/class-list/import', { method: 'POST', body: fd });
+          toast('已导入 ' + data.created + ' 个班级' + (data.skipped ? '，跳过 ' + data.skipped + ' 个（已存在）' : ''));
+          if ((data.errors || []).length) {
+            openModal('班级导入提醒', '<div class="hint">以下行未导入：<br>' +
+              data.errors.slice(0, 30).map(esc).join('<br>') + '</div>', function () { return true; }, '知道了');
+          }
+          load();
+          loadSemesters();
+        } catch (e) {
+          toast(e.message, 'err');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '导入';
+        }
+      };
+      load();
+    }
 
     /** 把错误明细导出成 CSV（带 BOM，Excel 打开不乱码） */
     function downloadErrors(errors, prefix) {
@@ -1714,7 +2049,7 @@
       }).join('<br>');
       openModal('导入结果',
         '<div class="kv">' +
-        '<span class="k">学期</span><span class="v">' + esc(data.semester) + '</span>' +
+        '<span class="k">年级</span><span class="v">' + esc(data.semester) + '</span>' +
         '<span class="k">读取行数</span><span class="v">' + esc(data.total) + ' 行' +
           (data.ignored ? '（另有 ' + esc(data.ignored) + ' 行汇总/标题已自动跳过）' : '') + '</span>' +
         '<span class="k">新增</span><span class="v">' + esc(data.created) + ' 人</span>' +
@@ -1818,45 +2153,106 @@
   /* ---------------- 考勤管理 ---------------- */
 
   async function pageAttendance(main) {
-    main.innerHTML = head('考勤管理', '发起考勤场次、查看签到名单',
+    main.innerHTML = head('考勤管理', '默认列出全部社团正在签到的场次，可勾选多个社团一起看',
       '<button class="primary" id="attendance-add">发起考勤</button>') +
-      '<div class="card"><div class="toolbar">' +
-        '<label class="field" style="min-width:240px"><span>选择社团</span><select id="attendance-team"></select></label>' +
-        '<button id="attendance-search">查询场次</button>' +
-      '</div><div id="attendance-table"><div class="loading">加载中...</div></div></div>';
+      '<div class="card"><div class="toolbar toolbar-wrap">' +
+        '<label class="field" style="min-width:280px"><span>社团（可多选）</span>' +
+          '<div class="multi-select" id="att-team-box">' +
+            '<button type="button" class="multi-trigger" id="att-team-toggle">全部社团</button>' +
+            '<div class="multi-panel" id="att-team-panel" hidden></div>' +
+          '</div>' +
+        '</label>' +
+        '<label class="field inline-check"><span>只看正在签到</span>' +
+          '<input type="checkbox" id="att-only-live" checked></label>' +
+        '<span class="spacer"></span>' +
+        '<button id="attendance-search">刷新</button>' +
+      '</div>' +
+      '<div id="attendance-summary" class="hint inline"></div>' +
+      '<div id="attendance-table"><div class="loading">加载中...</div></div></div>';
 
     var teams = [];
-    try {
-      var data = await request('/api/team/list', { query: { currentPage: 1, pageSize: 200 } });
-      teams = data.records || [];
-      $('#attendance-team').innerHTML = '<option value="">请选择社团</option>' + teams.map(function (t) {
-        return '<option value="' + t.id + '">' + esc(t.name) + '</option>';
-      }).join('');
-      if (teams.length) $('#attendance-team').value = teams[0].id;
-    } catch (e) {
-      $('#attendance-team').innerHTML = '<option value="">加载失败</option>';
+    var panel = $('#att-team-panel');
+
+    function syncTrigger() {
+      var picked = readSelectedIds();
+      var trigger = $('#att-team-toggle');
+      if (!trigger) return;
+      if (!picked.length) {
+        trigger.textContent = '全部社团（' + teams.length + '）';
+      } else if (picked.length === 1) {
+        var hit = teams.find(function (t) { return String(t.id) === String(picked[0]); });
+        trigger.textContent = hit ? hit.name : '已选 1 个社团';
+      } else {
+        trigger.textContent = '已选 ' + picked.length + ' 个社团';
+      }
     }
 
-    async function load() {
-      var teamId = $('#attendance-team').value;
-      if (!teamId) {
-        $('#attendance-table').innerHTML = '<div class="empty">请先选择社团</div>';
+    function readSelectedIds() {
+      return $$('#att-team-panel .att-team:checked').map(function (box) { return box.value; });
+    }
+
+    try {
+      var data = await request('/api/team/list', { query: { currentPage: 1, pageSize: 500 } });
+      teams = data.records || [];
+      panel.innerHTML = '<label class="multi-item"><input type="checkbox" id="att-all" checked> 全部社团</label>' +
+        teams.map(function (t) {
+          return '<label class="multi-item"><input type="checkbox" class="att-team" value="' + esc(t.id) + '"> ' +
+            esc(t.name) + '</label>';
+        }).join('');
+      $('#att-all').onchange = function () {
+        var on = this.checked;
+        $$('#att-team-panel .att-team').forEach(function (box) { box.checked = false; });
+        if (on) load();
+        syncTrigger();
+      };
+      $$('#att-team-panel .att-team').forEach(function (box) {
+        box.onchange = function () {
+          var any = readSelectedIds().length > 0;
+          $('#att-all').checked = !any;
+          syncTrigger();
+          load();
+        };
+      });
+      syncTrigger();
+    } catch (e) {
+      panel.innerHTML = '<div class="empty">社团列表加载失败</div>';
+    }
+
+    $('#att-team-toggle').onclick = function (e) {
+      e.stopPropagation();
+      panel.hidden = !panel.hidden;
+    };
+    document.addEventListener('click', function closePanel(ev) {
+      var box = $('#att-team-box');
+      if (!box) {
+        document.removeEventListener('click', closePanel);
         return;
       }
+      if (!box.contains(ev.target)) panel.hidden = true;
+    });
+
+    async function load() {
+      var teamIds = readSelectedIds().join(',');
+      var onlyLive = $('#att-only-live').checked;
+      $('#attendance-table').innerHTML = '<div class="loading">加载中...</div>';
       try {
-        var sessions = await request('/api/attendance/team/' + teamId + '/sessions', {
-          query: { currentPage: 1, pageSize: 100 }
+        var sessions = await request('/api/attendance/sessions', {
+          query: { teamIds: teamIds || undefined, status: onlyLive ? 1 : undefined, currentPage: 1, pageSize: 100 }
         });
         var rows = sessions.records || [];
+        var liveCount = rows.filter(function (s) { return Number(s.status) === 1; }).length;
+        $('#attendance-summary').textContent = '共 ' + rows.length + ' 场' +
+          (onlyLive ? '（全部为进行中）' : '，其中进行中 ' + liveCount + ' 场');
         $('#attendance-table').innerHTML = pageTable(
-          ['ID', '标题', '开始时间', '结束时间', '签到人数', '状态', '操作'], rows, function (s) {
-            return '<tr><td>' + esc(s.id) + '</td><td>' + esc(s.title || '-') + '</td><td>' + esc(fmt(s.startTime)) +
+          ['ID', '社团', '标题', '开始时间', '结束时间', '签到人数', '状态', '操作'], rows, function (s) {
+            return '<tr><td>' + esc(s.id) + '</td><td>' + esc(s.teamName || '-') +
+              '</td><td>' + esc(s.title || '-') + '</td><td>' + esc(fmt(s.startTime)) +
               '</td><td>' + esc(fmt(s.endTime)) + '</td><td>' + esc(s.signed !== undefined ? s.signed : '-') +
               '</td><td>' + (Number(s.status) === 1 ? '<span class="badge good">进行中</span>' : '<span class="badge">已结束</span>') +
               '</td><td class="actions"><button class="small" data-act="detail" data-id="' + s.id + '">名单</button>' +
               (Number(s.status) === 1 ? '<button class="small danger" data-act="close" data-id="' + s.id + '">结束</button>' : '') +
               '</td></tr>';
-          }, '暂无考勤场次');
+          }, onlyLive ? '当前没有正在签到的场次' : '暂无考勤场次');
 
         $$('#attendance-table [data-act]').forEach(function (btn) {
           btn.onclick = async function () {
@@ -2290,14 +2686,23 @@
             });
           };
           if (act === 'bind') btn.onclick = function () {
-            openFormModal('绑定指导教师', [
-              { name: 'teamId', label: '社团', type: 'select-number', required: true, options: teams.map(function (t) {
-                return { value: t.id, label: t.name };
-              }) }
-            ], null, async function (payload) {
-              await request('/api/teacher/' + id + '/bind-team', { method: 'PUT', body: payload });
-              toast('已绑定');
-            });
+            // v1.10：先拉该教师已绑定的社团再打开勾选弹窗，
+            // 原来直接开单下拉且不回显，所以不管绑过谁都会跳回列表第一个社团。
+            btn.disabled = true;
+            request('/api/teacher/' + id + '/teams')
+              .then(function (bound) {
+                var checked = (bound || []).map(function (b) { return b.teamId; });
+                openTeamPicker('绑定指导教师 · ' + ((row && (row.nickname || row.username)) || id),
+                  teams, checked, async function (teamIds) {
+                    await request('/api/teacher/' + id + '/bind-teams', {
+                      method: 'PUT', body: { teamIds: teamIds }
+                    });
+                    toast(teamIds.length ? ('已绑定 ' + teamIds.length + ' 个社团') : '已解除全部绑定');
+                    load();
+                  });
+              })
+              .catch(function (e) { toast(e.message || '读取已绑定社团失败', 'err'); })
+              .then(function () { btn.disabled = false; });
           };
         });
       } catch (e) { $('#teacher-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
@@ -2324,6 +2729,182 @@
 
     $('#teacher-search').onclick = function () { page = 1; load(); };
     $('#teacher-add').onclick = function () { openTeacherForm(null, load); };
+    load();
+  }
+
+  /* ---------------- 社长管理（v1.10） ---------------- */
+
+  /**
+   * 社长管理：所有 role=2 的学生在这里集中展示。
+   *
+   * <p>管理员可以任命（从花名册选人）、改联系方式、免职；
+   * 社长本人在手机端通过 /api/president/me 改自己的电话，两边写的是同一份数据。
+   */
+  async function pagePresidents(main) {
+    main.innerHTML = head('社长管理', '社长由花名册学生担任，一人可担任多个社团的社长；管理员可任命、改联系方式、免职',
+      '<button class="primary" id="pres-add">任命社长</button>') +
+      '<div class="card"><div class="toolbar">' +
+        '<label class="field"><span>关键字</span><input id="pres-key" placeholder="姓名 / 账号 / 手机号 / 社团"></label>' +
+        '<label class="field"><span>社团</span><select id="pres-team"><option value="">全部社团</option></select></label>' +
+        '<button id="pres-search">查询</button>' +
+      '</div><div id="pres-table"><div class="loading">加载中...</div></div></div>';
+
+    var teams = [];
+    try { teams = await getTeams(); } catch (e) { /* 忽略 */ }
+    $('#pres-team').innerHTML = '<option value="">全部社团</option>' + (teams || []).map(function (t) {
+      return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>';
+    }).join('');
+
+    var page = 1;
+    var rows = [];
+
+    async function load() {
+      try {
+        var data = await request('/api/president/list', {
+          query: {
+            keyword: $('#pres-key').value.trim(),
+            teamId: $('#pres-team').value || '',
+            page: page,
+            size: 20
+          }
+        });
+        rows = data.records || [];
+        $('#pres-table').innerHTML = pageTable(
+          ['姓名', '账号', '手机号', '班级', '担任社长的社团', '任职时间', '操作'], rows, function (r) {
+            return '<tr><td>' + esc(r.name || '-') + '</td><td>' + esc(r.account || '-') + '</td><td>' +
+              (r.phone ? esc(r.phone) : '<span class="badge warn">未填写</span>') + '</td><td>' +
+              esc(r.className || '-') + '</td><td>' + esc(r.teamName || '-') + '</td><td>' +
+              esc(fmt(r.joinTime)) + '</td><td class="actions">' +
+              '<button class="small" data-act="phone" data-id="' + esc(r.memberId) + '">改电话</button>' +
+              '<button class="small" data-act="move" data-id="' + esc(r.memberId) + '">换社团</button>' +
+              '<button class="small danger" data-act="remove" data-id="' + esc(r.memberId) + '">免职</button>' +
+              '</td></tr>';
+          }, '还没有社长，点右上角「任命社长」从花名册里选人') +
+          pager({ total: data.total, size: 20, current: page || 1 }, function (p) { page = p; load(); });
+
+        $$('#pres-table [data-act]').forEach(function (btn) {
+          var memberId = btn.getAttribute('data-id');
+          var row = rows.find(function (r) { return String(r.memberId) === String(memberId); });
+          var act = btn.getAttribute('data-act');
+          if (act === 'phone') btn.onclick = function () { editPresidentPhone(row, load); };
+          if (act === 'move') btn.onclick = function () { movePresidentTeam(row, teams, load); };
+          if (act === 'remove') btn.onclick = function () { removePresident(row, load); };
+        });
+      } catch (e) {
+        $('#pres-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    }
+
+    /** 改联系方式：管理员手填，写 sys_user.phone，社长手机端看到的就是这里 */
+    function editPresidentPhone(row, done) {
+      openFormModal('修改社长联系方式 · ' + (row.name || ''), [
+        { name: 'phone', label: '手机号（11 位，1 开头）', placeholder: '例如 13800001111' }
+      ], { phone: row.phone || '' }, async function (payload) {
+        var phone = (payload.phone || '').trim();
+        if (phone && !/^1\d{10}$/.test(phone)) {
+          toast('手机号应为 11 位、1 开头', 'err');
+          return;
+        }
+        await request('/api/president/' + row.memberId, { method: 'PUT', body: { phone: phone } });
+        toast('已保存');
+        done();
+      });
+    }
+
+    /** 换社团：把该社长搬到另一个社团（原社团置为普通成员，新社团设社长） */
+    function movePresidentTeam(row, allTeams, done) {
+      if (!allTeams || !allTeams.length) { toast('还没有社团', 'err'); return; }
+      openFormModal('调整社长所在社团 · ' + (row.name || ''), [
+        { name: 'teamId', label: '社团', type: 'select-number', required: true,
+          options: allTeams.map(function (t) { return { value: t.id, label: t.name }; }) }
+      ], { teamId: row.teamId }, async function (payload) {
+        if (String(payload.teamId) === String(row.teamId)) { toast('社团没有变化'); return; }
+        await request('/api/president', {
+          method: 'POST',
+          body: { userId: row.userId, teamId: payload.teamId }
+        });
+        await request('/api/president/' + row.memberId, { method: 'DELETE' });
+        toast('已调整');
+        done();
+      });
+    }
+
+    /** 免职：role 退回 0，人仍留在社团里 */
+    function removePresident(row, done) {
+      confirmAction('确认免去「' + (row.name || '') + '」在「' + (row.teamName || '') + '」的社长身份？\n免职后该学生仍是社团普通成员。',
+        async function () {
+          await request('/api/president/' + row.memberId, { method: 'DELETE' });
+          toast('已免职');
+          done();
+        });
+    }
+
+    /** 任命社长：先选社团，再按关键字从花名册里选学生 */
+    function openAppointForm() {
+      if (!teams || !teams.length) { toast('还没有社团，请先创建社团', 'err'); return; }
+      var body =
+        '<label class="field"><span>社团 *</span><select id="pa-team">' +
+          teams.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') +
+        '</select></label>' +
+        '<label class="field"><span>找学生（姓名 / 学号 / 班级）</span>' +
+          '<input id="pa-key" placeholder="输入关键字后回车搜索" autocomplete="off"></label>' +
+        '<div class="row-inline"><button class="small" id="pa-search">搜索花名册</button>' +
+          '<span class="hint" id="pa-tip" style="margin:0"></span></div>' +
+        '<label class="field"><span>花名册学生 *</span><select id="pa-roster" size="8"></select></label>' +
+        '<label class="field"><span>联系方式（可留空，社长也可在手机端自己填）</span>' +
+          '<input id="pa-phone" placeholder="例如 13800001111"></label>' +
+        '<div class="hint">任命后该学生自动获得社长权限（本社团的成员、考勤、审批、报表）；如果学生账号还没建，会自动建好。</div>';
+
+      openModal('任命社长', body, async function (root) {
+        var rosterId = $('#pa-roster', root).value;
+        if (!rosterId) { toast('请先搜索并选中一个学生', 'err'); return false; }
+        var phone = ($('#pa-phone', root).value || '').trim();
+        if (phone && !/^1\d{10}$/.test(phone)) { toast('手机号应为 11 位、1 开头', 'err'); return false; }
+        await request('/api/president', {
+          method: 'POST',
+          body: { rosterId: Number(rosterId), teamId: Number($('#pa-team', root).value), phone: phone }
+        });
+        toast('已任命');
+        page = 1;
+        load();
+        return true;
+      }, '任命');
+
+      async function searchCandidates() {
+        var tip = $('#pa-tip');
+        var select = $('#pa-roster');
+        if (!tip || !select) return;
+        tip.textContent = '搜索中…';
+        try {
+          var data = await request('/api/roster/list', {
+            query: { currentPage: 1, pageSize: 50, keyword: $('#pa-key').value.trim(), status: 1 }
+          });
+          var list = data.records || [];
+          select.innerHTML = list.length
+            ? list.map(function (r) {
+                return '<option value="' + esc(r.id) + '">' + esc(r.realName) + ' · ' +
+                  esc(r.className || '-') + ' · ' + esc(r.semester || '') + '</option>';
+              }).join('')
+            : '<option value="">没有匹配的学生</option>';
+          tip.textContent = '共 ' + list.length + ' 人（最多显示 50 人，可用关键字缩小范围）';
+        } catch (e) {
+          tip.textContent = '搜索失败：' + e.message;
+        }
+      }
+
+      $('#pa-search').onclick = searchCandidates;
+      $('#pa-key').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); searchCandidates(); }
+      });
+      searchCandidates();
+    }
+
+    $('#pres-search').onclick = function () { page = 1; load(); };
+    $('#pres-key').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); page = 1; load(); }
+    });
+    $('#pres-team').onchange = function () { page = 1; load(); };
+    $('#pres-add').onclick = openAppointForm;
     load();
   }
 

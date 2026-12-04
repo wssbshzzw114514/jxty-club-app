@@ -55,6 +55,7 @@ public class AttendanceController {
     private final MemberMapper memberMapper;
     private final UserService userService;
     private final fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper;
+    private final fun.wsss.web.team.mapper.TeamMapper teamMapper;
 
     /** HMAC 密钥与 JWT 同源（环境变量 JWT_SECRET） */
     private final String jwtSecret;
@@ -66,6 +67,7 @@ public class AttendanceController {
                                 MemberMapper memberMapper,
                                 UserService userService,
                                 fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper,
+                                fun.wsss.web.team.mapper.TeamMapper teamMapper,
                                 @Value("${jwt.secret}") String jwtSecret) {
         this.sessionMapper = sessionMapper;
         this.recordMapper = recordMapper;
@@ -74,6 +76,7 @@ public class AttendanceController {
         this.memberMapper = memberMapper;
         this.userService = userService;
         this.studentRosterMapper = studentRosterMapper;
+        this.teamMapper = teamMapper;
         this.jwtSecret = jwtSecret;
     }
 
@@ -547,6 +550,123 @@ public class AttendanceController {
         data.put("records", list);
         data.put("serverTime", now());
         return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 跨社团场次列表（v1.10）
+     *
+     * <p>后台「考勤管理」默认展示全部社团正在进行的场次，也可以勾选多个社团一起看。
+     * 管理员不限范围；社长 / 指导教师只能看到自己管理的社团。
+     *
+     * @param teamIds     社团ID，逗号分隔（空表示全部）
+     * @param status      1-进行中 0-已结束，空表示全部
+     * @param currentPage 页码
+     * @param pageSize    每页条数
+     * @param userId      当前用户
+     * @param isAdmin     是否管理员
+     * @return 分页场次（带社团名称）
+     */
+    @GetMapping("/sessions")
+    public ResultVo sessions(@RequestParam(required = false) String teamIds,
+                             @RequestParam(required = false) Integer status,
+                             @RequestParam(defaultValue = "1") Integer currentPage,
+                             @RequestParam(defaultValue = "50") Integer pageSize,
+                             @RequestAttribute(value = "userId", required = false) Long userId,
+                             @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+
+        List<Long> wanted = new ArrayList<>();
+        if (teamIds != null && !teamIds.isBlank()) {
+            for (String part : teamIds.split(",")) {
+                try {
+                    wanted.add(Long.parseLong(part.trim()));
+                } catch (NumberFormatException ignore) {
+                    // 忽略非法ID
+                }
+            }
+        }
+
+        boolean admin = isAdmin != null && isAdmin == 1;
+        if (!admin) {
+            // 非管理员：限定在自己管理的社团内
+            QueryWrapper<Member> managed = new QueryWrapper<>();
+            managed.lambda()
+                    .eq(Member::getUserId, userId)
+                    .eq(Member::getStatus, 1)
+                    .in(Member::getRole, 2, 3);
+            List<Long> managedIds = memberService.list(managed).stream()
+                    .map(Member::getTeamId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (managedIds.isEmpty()) {
+                return ResultUtils.success("查询成功", emptyPage(currentPage, pageSize));
+            }
+            wanted = wanted.isEmpty()
+                    ? managedIds
+                    : wanted.stream().filter(managedIds::contains).collect(Collectors.toList());
+            if (wanted.isEmpty()) {
+                return ResultUtils.success("查询成功", emptyPage(currentPage, pageSize));
+            }
+        }
+
+        Page<AttendanceSession> page = new Page<>(currentPage, pageSize);
+        QueryWrapper<AttendanceSession> query = new QueryWrapper<>();
+        query.lambda()
+                .in(!wanted.isEmpty(), AttendanceSession::getTeamId, wanted)
+                .eq(status != null, AttendanceSession::getStatus, status)
+                .orderByDesc(AttendanceSession::getId);
+        IPage<AttendanceSession> sessions = sessionMapper.selectPage(page, query);
+
+        Map<Long, String> teamNames = new HashMap<>();
+        if (!sessions.getRecords().isEmpty()) {
+            List<Long> ids = sessions.getRecords().stream()
+                    .map(AttendanceSession::getTeamId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (!ids.isEmpty()) {
+                QueryWrapper<fun.wsss.web.team.entity.Team> teamQuery = new QueryWrapper<>();
+                teamQuery.lambda().in(fun.wsss.web.team.entity.Team::getId, ids);
+                for (fun.wsss.web.team.entity.Team team : teamMapper.selectList(teamQuery)) {
+                    teamNames.put(team.getId(), team.getName());
+                }
+            }
+        }
+
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (AttendanceSession session : sessions.getRecords()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", session.getId());
+            item.put("teamId", session.getTeamId());
+            item.put("teamName", teamNames.getOrDefault(session.getTeamId(), "已删除社团"));
+            item.put("title", session.getTitle());
+            item.put("startTime", fmt(session.getStartTime()));
+            item.put("endTime", fmt(session.getEndTime()));
+            item.put("status", session.getStatus());
+            item.put("signed", recordMapper.selectCount(new QueryWrapper<AttendanceRecord>()
+                    .lambda().eq(AttendanceRecord::getSessionId, session.getId())));
+            list.add(item);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("total", sessions.getTotal());
+        data.put("currentPage", sessions.getCurrent());
+        data.put("size", sessions.getSize());
+        data.put("records", list);
+        data.put("serverTime", now());
+        return ResultUtils.success("查询成功", data);
+    }
+
+    private Map<String, Object> emptyPage(Integer currentPage, Integer pageSize) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("total", 0);
+        data.put("currentPage", currentPage);
+        data.put("size", pageSize);
+        data.put("records", new ArrayList<>());
+        data.put("serverTime", now());
+        return data;
     }
 
     /**

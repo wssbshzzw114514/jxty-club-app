@@ -34,7 +34,11 @@ class ConfigGuiTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value(200))
                 // 分组用中文名，用户不需要认识配置键
                 .andExpect(jsonPath("$.data.groups[*].name",
-                        hasItems("首页与公告", "联系方式", "业务开关")))
+                        hasItems("首页与公告", "业务开关")))
+                // v1.10：不再有「联系方式」整块，学生不直接联系超级管理员
+                .andExpect(jsonPath("$.data.groups[*].name", not(hasItem("联系方式"))))
+                .andExpect(jsonPath("$.data.groups[*].items[*].key", not(hasItem("admin.contact"))))
+                .andExpect(jsonPath("$.data.groups[*].items[*].key", not(hasItem("admin.contactName"))))
                 // 每个配置项都能翻译成具体控件
                 .andExpect(jsonPath("$.data.groups[*].items[*].key",
                         hasItems("home.welcome", "notice.marquee", "join.apply.enabled")))
@@ -50,13 +54,13 @@ class ConfigGuiTest extends AbstractIntegrationTest {
         mockMvc.perform(put("/api/config").header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"configs\":{\"join.apply.enabled\":\"false\","
-                                + "\"admin.contactName\":\"学工处\"}}"))
+                                + "\"notice.marquee\":\"社团文化节报名中\"}}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         // 读回（走老接口，直接看落库结果）
         mockMvc.perform(get("/api/config").header("token", adminToken()))
                 .andExpect(jsonPath("$.data[?(@.cfgKey=='join.apply.enabled')].cfgValue", hasItem("false")))
-                .andExpect(jsonPath("$.data[?(@.cfgKey=='admin.contactName')].cfgValue", hasItem("学工处")));
+                .andExpect(jsonPath("$.data[?(@.cfgKey=='notice.marquee')].cfgValue", hasItem("社团文化节报名中")));
 
         // 非法开关值 → 中文提示 + 400（不是英文异常）
         mockMvc.perform(put("/api/config").header("token", adminToken())
@@ -137,15 +141,16 @@ class ConfigGuiTest extends AbstractIntegrationTest {
     void resetRestoresDefaultsForSelectedKeys() throws Exception {
         mockMvc.perform(put("/api/config").header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"configs\":{\"admin.contactName\":\"临时名称\"}}"))
+                        .content("{\"configs\":{\"notice.marquee\":\"临时公告\"}}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(post("/api/config/reset").header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"keys\":[\"admin.contactName\"]}"))
+                        .content("{\"keys\":[\"notice.marquee\"]}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(get("/api/config").header("token", adminToken()))
-                .andExpect(jsonPath("$.data[?(@.cfgKey=='admin.contactName')].cfgValue", hasItem("社团管理员")));
+                .andExpect(jsonPath("$.data[?(@.cfgKey=='notice.marquee')].cfgValue",
+                        hasItem("本学期社团招新进行中，欢迎同学们踊跃报名！")));
     }
 }

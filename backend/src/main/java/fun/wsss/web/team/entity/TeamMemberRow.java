@@ -26,4 +26,6 @@ public class TeamMemberRow {
     private Date joinTime;
     private String phone;
     private String className;
+    /** 所属社团名称（考勤、社长板块跨社团展示用） */
+    private String teamName;
 }

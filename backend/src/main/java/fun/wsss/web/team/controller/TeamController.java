@@ -509,7 +509,17 @@ public class TeamController {
             if (roster == null) {
                 return ResultUtils.error("花名册中找不到该学生");
             }
-            userId = findOrCreateStudentUser(roster).getUserId();
+            try {
+                User studentUser = findOrCreateStudentUser(roster);
+                if (studentUser == null || studentUser.getUserId() == null) {
+                    return ResultUtils.error("学生账号创建失败，请检查花名册信息是否完整");
+                }
+                userId = studentUser.getUserId();
+            } catch (Exception e) {
+                org.slf4j.LoggerFactory.getLogger(TeamController.class)
+                        .warn("创建学生账号失败 rosterId={}", rosterId, e);
+                return ResultUtils.error("学生账号创建失败：" + e.getMessage());
+            }
         }
         if (userId == null) {
             return ResultUtils.error("请选择要加入的学生或用户");
@@ -544,7 +554,6 @@ public class TeamController {
      * @return 结果 {added, skipped, skippedDetail}
      */
     @PostMapping("/{id}/members/batch-add")
-    @Transactional(rollbackFor = Exception.class)
     public ResultVo batchAddMembers(@PathVariable("id") Long id,
                                     @RequestBody Map<String, Object> body,
                                     @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
@@ -568,36 +577,53 @@ public class TeamController {
                 skipped.add(skippedRow(rawId, "花名册ID不合法"));
                 continue;
             }
-            StudentRoster roster = studentRosterMapper.selectById(rosterId);
-            if (roster == null) {
-                skipped.add(skippedRow(rosterId, "花名册中找不到该学生"));
-                continue;
-            }
-            User user = findOrCreateStudentUser(roster);
-            QueryWrapper<Member> active = new QueryWrapper<>();
-            active.lambda().eq(Member::getTeamId, id)
-                    .eq(Member::getUserId, user.getUserId())
-                    .eq(Member::getStatus, 1);
-            if (memberMapper.selectCount(active) > 0) {
-                skipped.add(skippedRow(rosterId, roster.getRealName() + " 已在社团中"));
-                continue;
-            }
-            Member member = new Member();
-            member.setTeamId(id);
-            member.setUserId(user.getUserId());
-            member.setRole(role);
-            member.setStatus(1);
-            member.setJoinTime(new Date());
-            if (memberMapper.insert(member) > 0) {
-                added++;
-            } else {
-                skipped.add(skippedRow(rosterId, roster.getRealName() + " 添加失败"));
+            // v1.10：逐条独立处理，单个学生失败不能把整批回滚（否则会出现
+            // 「提示已加入 N 名，成员列表却是空的」）
+            try {
+                StudentRoster roster = studentRosterMapper.selectById(rosterId);
+                if (roster == null) {
+                    skipped.add(skippedRow(rosterId, "花名册中找不到该学生"));
+                    continue;
+                }
+                User user = findOrCreateStudentUser(roster);
+                if (user == null || user.getUserId() == null) {
+                    skipped.add(skippedRow(rosterId, roster.getRealName() + " 账号创建失败"));
+                    continue;
+                }
+                QueryWrapper<Member> active = new QueryWrapper<>();
+                active.lambda().eq(Member::getTeamId, id)
+                        .eq(Member::getUserId, user.getUserId())
+                        .eq(Member::getStatus, 1);
+                if (memberMapper.selectCount(active) > 0) {
+                    skipped.add(skippedRow(rosterId, roster.getRealName() + " 已在社团中"));
+                    continue;
+                }
+                Member member = new Member();
+                member.setTeamId(id);
+                member.setUserId(user.getUserId());
+                member.setRole(role);
+                member.setStatus(1);
+                member.setJoinTime(new Date());
+                if (memberMapper.insert(member) > 0) {
+                    added++;
+                } else {
+                    skipped.add(skippedRow(rosterId, roster.getRealName() + " 添加失败"));
+                }
+            } catch (Exception e) {
+                org.slf4j.LoggerFactory.getLogger(TeamController.class)
+                        .warn("批量加成员失败 teamId={} rosterId={}", id, rosterId, e);
+                skipped.add(skippedRow(rosterId, "添加异常：" + e.getMessage()));
             }
         }
+        QueryWrapper<Member> countQuery = new QueryWrapper<>();
+        countQuery.lambda().eq(Member::getTeamId, id).eq(Member::getStatus, 1);
+        long totalMembers = memberMapper.selectCount(countQuery);
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("added", added);
         data.put("skipped", skipped.size());
         data.put("skippedDetail", skipped);
+        data.put("totalMembers", totalMembers);
         return ResultUtils.success("已加入 " + added + " 名成员"
                 + (skipped.isEmpty() ? "" : "，跳过 " + skipped.size() + " 名"), data);
     }

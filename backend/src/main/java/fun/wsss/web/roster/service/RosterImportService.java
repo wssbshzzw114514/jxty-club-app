@@ -44,9 +44,12 @@ public class RosterImportService {
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
 
     private final StudentRosterMapper studentRosterMapper;
+    private final SchoolClassService schoolClassService;
 
-    public RosterImportService(StudentRosterMapper studentRosterMapper) {
+    public RosterImportService(StudentRosterMapper studentRosterMapper,
+                               SchoolClassService schoolClassService) {
         this.studentRosterMapper = studentRosterMapper;
+        this.schoolClassService = schoolClassService;
     }
 
     /* ===================== 结果结构 ===================== */
@@ -273,6 +276,12 @@ public class RosterImportService {
             StudentRoster target = existing == null ? new StudentRoster() : existing;
             boolean isNew = existing == null;
             applyRow(target, row, semesterFinal, now);
+            // v1.10：导入的班级自动登记进班级名单（学校名单本身就是权威来源）
+            try {
+                schoolClassService.ensureRegistered(semesterFinal, row.className);
+            } catch (Exception ignore) {
+                // 班级登记失败不影响学生导入
+            }
             try {
                 if (isNew) {
                     studentRosterMapper.insert(target);
@@ -295,7 +304,7 @@ public class RosterImportService {
     /* ===================== 内部实现 ===================== */
 
     private String resolveSemester(String semester) {
-        return semester == null || semester.isBlank() ? RosterUtils.currentSemester() : semester.trim();
+        return semester == null || semester.isBlank() ? RosterUtils.currentGrade() : semester.trim();
     }
 
     /** 一次性把该学期现有花名册读进内存，避免几千行逐行查库 */

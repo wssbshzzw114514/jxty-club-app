@@ -71,6 +71,11 @@ public class ConfigController {
      *
      * <p>优先取 sys_config 的 admin.contact / admin.contactName；未配置时回落到第一个平台管理员的手机号。
      *
+     * <p><b>v1.10 起仅作旧客户端兼容保留</b>：联系方式已经改成按角色分流——
+     * 学生联系本社团指导教师/社长、教师与社长联系平台管理员，新客户端请改用
+     * {@code GET /api/contact/for-me}（见 {@code ContactController}），
+     * 系统配置里也不再提供「管理员手机号」这一项，避免让学生直接找超级管理员。
+     *
      * @return {name, phone}
      */
     @GetMapping("/admin-contact")

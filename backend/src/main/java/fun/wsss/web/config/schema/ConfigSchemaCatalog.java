@@ -212,13 +212,9 @@ public final class ConfigSchemaCatalog {
         }
         groups.add(new Group("site", "首页与公告", "学生端首页看到的欢迎语、滚动公告与轮播图", site));
 
-        // ---- 联系方式 ----
-        List<Item> contact = new ArrayList<>();
-        contact.add(hint(text("admin.contact", "管理员手机号", ""),
-                "学生端「联系管理员成立社团」展示的电话。留空时自动取第一个平台管理员的手机号。"));
-        contact.add(hint(text("admin.contactName", "管理员显示名称", "社团管理员"),
-                "展示在手机号前面，例如「社团管理员 13800000000」。"));
-        groups.add(new Group("contact", "联系方式", "学生在客户端联系管理员时看到的信息", contact));
+        // ---- 联系方式（v1.10 起移除）----
+        // 原「管理员手机号 / 显示名称」整块删除：学生端不再直接联系超级管理员，
+        // 改为「学生联系指导教师、教师联系管理员」，联系方式由教师管理与社长板块维护。
 
         // ---- 业务开关 ----
         List<Item> business = new ArrayList<>();

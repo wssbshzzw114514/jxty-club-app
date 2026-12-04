@@ -1,0 +1,407 @@
+package fun.wsss.web.roster.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import fun.wsss.web.roster.entity.SchoolClass;
+import fun.wsss.web.roster.entity.StudentRoster;
+import fun.wsss.web.roster.mapper.SchoolClassMapper;
+import fun.wsss.web.roster.mapper.StudentRosterMapper;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 班级名单服务（v1.10）
+ *
+ * <p>设计原则：班级由学校统一提供（Excel/CSV 导入或手工新增），
+ * 花名册补录学生时只能从名单里选，避免「23化工工艺2班」「23化工工艺二班」这类
+ * 同一班级多种写法导致考勤、报表统计口径分裂。
+ *
+ * @author backend-dev（jxty-club-app v1.10）
+ */
+@Service
+public class SchoolClassService {
+
+    private final SchoolClassMapper schoolClassMapper;
+    private final StudentRosterMapper studentRosterMapper;
+
+    public SchoolClassService(SchoolClassMapper schoolClassMapper,
+                              StudentRosterMapper studentRosterMapper) {
+        this.schoolClassMapper = schoolClassMapper;
+        this.studentRosterMapper = studentRosterMapper;
+    }
+
+    /**
+     * 年级列表（倒序，如 25级 / 24级 / 23级），带班级数与在册人数
+     *
+     * @return 年级统计
+     */
+    public List<Map<String, Object>> grades() {
+        List<SchoolClass> classes = schoolClassMapper.selectList(
+                new QueryWrapper<SchoolClass>().orderByDesc("grade").orderByAsc("name"));
+        Map<String, Map<String, Object>> byGrade = new LinkedHashMap<>();
+        for (SchoolClass item : classes) {
+            Map<String, Object> row = byGrade.computeIfAbsent(item.getGrade(), grade -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("grade", grade);
+                m.put("classCount", 0);
+                m.put("studentCount", countStudents(grade, null));
+                return m;
+            });
+            row.put("classCount", ((Number) row.get("classCount")).intValue() + 1);
+        }
+        return new ArrayList<>(byGrade.values());
+    }
+
+    /**
+     * 某年级的班级列表（含在册人数）
+     *
+     * @param grade 年级，空表示全部
+     * @return 班级列表
+     */
+    public List<SchoolClass> listByGrade(String grade) {
+        QueryWrapper<SchoolClass> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(grade != null && !grade.isBlank(), SchoolClass::getGrade, grade == null ? null : grade.trim())
+                .orderByAsc(SchoolClass::getGrade)
+                .orderByAsc(SchoolClass::getName);
+        List<SchoolClass> list = schoolClassMapper.selectList(query);
+        for (SchoolClass item : list) {
+            item.setStudentCount(countStudents(item.getGrade(), item.getName()));
+        }
+        return list;
+    }
+
+    /**
+     * 新增班级
+     *
+     * @param grade 年级
+     * @param name  班级全称
+     * @return 新增的班级
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SchoolClass create(String grade, String name) {
+        String gradeFinal = requireGrade(grade);
+        String nameFinal = requireName(name);
+        if (exists(gradeFinal, nameFinal)) {
+            throw new IllegalArgumentException("该年级下已存在班级「" + nameFinal + "」");
+        }
+        SchoolClass entity = new SchoolClass();
+        entity.setGrade(gradeFinal);
+        entity.setName(nameFinal);
+        entity.setSort(0);
+        entity.setStatus(1);
+        entity.setCreateTime(new Date());
+        schoolClassMapper.insert(entity);
+        return entity;
+    }
+
+    /**
+     * 修改班级（年级 / 名称）
+     *
+     * @param id    班级ID
+     * @param grade 新年级（可空表示不改）
+     * @param name  新名称（可空表示不改）
+     * @return 修改后的班级
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public SchoolClass update(Long id, String grade, String name) {
+        SchoolClass entity = schoolClassMapper.selectById(id);
+        if (entity == null) {
+            throw new IllegalArgumentException("班级不存在");
+        }
+        String gradeFinal = grade == null || grade.isBlank() ? entity.getGrade() : requireGrade(grade);
+        String nameFinal = name == null || name.isBlank() ? entity.getName() : requireName(name);
+        if ((!gradeFinal.equals(entity.getGrade()) || !nameFinal.equals(entity.getName()))
+                && exists(gradeFinal, nameFinal)) {
+            throw new IllegalArgumentException("该年级下已存在班级「" + nameFinal + "」");
+        }
+        // 同步花名册里的历史数据，避免改名后班级与学生脱节
+        if (!nameFinal.equals(entity.getName()) || !gradeFinal.equals(entity.getGrade())) {
+            StudentRoster patch = new StudentRoster();
+            patch.setClassName(nameFinal);
+            patch.setSemester(gradeFinal);
+            studentRosterMapper.update(patch, new QueryWrapper<StudentRoster>()
+                    .lambda()
+                    .eq(StudentRoster::getSemester, entity.getGrade())
+                    .eq(StudentRoster::getClassName, entity.getName()));
+        }
+        entity.setGrade(gradeFinal);
+        entity.setName(nameFinal);
+        schoolClassMapper.updateById(entity);
+        return entity;
+    }
+
+    /**
+     * 删除班级（该班还有学生时拒绝，避免花名册出现孤儿班级）
+     *
+     * @param id 班级ID
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void delete(Long id) {
+        SchoolClass entity = schoolClassMapper.selectById(id);
+        if (entity == null) {
+            throw new IllegalArgumentException("班级不存在");
+        }
+        long students = countStudents(entity.getGrade(), entity.getName());
+        if (students > 0) {
+            throw new IllegalArgumentException("该班还有 " + students + " 名学生，请先把学生转到其他班级或删除学生");
+        }
+        schoolClassMapper.deleteById(id);
+    }
+
+    /**
+     * 批量导入班级名单（Excel / CSV）
+     *
+     * <p>表格里只要有班级名即可，列顺序不限；年级优先按班级名前两位推断，
+     * 推断不出时用页面选择的年级兜底。
+     *
+     * @param file  上传文件
+     * @param grade 兜底年级
+     * @return {created, skipped, errors, classes}
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> importClasses(MultipartFile file, String grade) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("请先选择要导入的班级名单文件");
+        }
+        String fallback = grade == null || grade.isBlank() ? null : requireGrade(grade);
+        List<String> raw = readNames(file);
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("文件里没有读到班级名称，请确认第一列或任意一列写的是班级全称");
+        }
+        int created = 0;
+        int skipped = 0;
+        List<String> errors = new ArrayList<>();
+        List<String> createdNames = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String text : raw) {
+            String name = cleanName(text);
+            if (name == null) {
+                continue;
+            }
+            if (!seen.add(name)) {
+                skipped++;
+                continue;
+            }
+            String gradeFinal = guessGrade(name);
+            if (gradeFinal == null) {
+                gradeFinal = fallback;
+            }
+            if (gradeFinal == null) {
+                errors.add(name + "：无法判断年级，请在页面上先选择年级再导入");
+                continue;
+            }
+            if (exists(gradeFinal, name)) {
+                skipped++;
+                continue;
+            }
+            SchoolClass entity = new SchoolClass();
+            entity.setGrade(gradeFinal);
+            entity.setName(name);
+            entity.setSort(0);
+            entity.setStatus(1);
+            entity.setCreateTime(new Date());
+            schoolClassMapper.insert(entity);
+            created++;
+            createdNames.add(gradeFinal + " · " + name);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("created", created);
+        data.put("skipped", skipped);
+        data.put("errors", errors);
+        data.put("classes", createdNames);
+        return data;
+    }
+
+    /**
+     * 花名册导入时自动登记班级（导入的表格本身就是学校名单，比手工登记更权威）
+     *
+     * @param grade 年级
+     * @param name  班级名
+     */
+    public void ensureRegistered(String grade, String name) {
+        if (grade == null || grade.isBlank() || name == null || name.isBlank()) {
+            return;
+        }
+        if (exists(grade, name)) {
+            return;
+        }
+        SchoolClass entity = new SchoolClass();
+        entity.setGrade(grade);
+        entity.setName(name);
+        entity.setSort(0);
+        entity.setStatus(1);
+        entity.setCreateTime(new Date());
+        schoolClassMapper.insert(entity);
+    }
+
+    /**
+     * 校验班级是否在名单里（补录学生用）
+     *
+     * @param grade 年级
+     * @param name  班级
+     * @return true 表示合法
+     */
+    public boolean isRegistered(String grade, String name) {
+        return exists(grade, name);
+    }
+
+    /**
+     * 该年级是否已维护班级名单
+     *
+     * @param grade 年级
+     * @return true 表示有名单，补录学生时必须从名单里选
+     */
+    public boolean hasClasses(String grade) {
+        if (grade == null || grade.isBlank()) {
+            return false;
+        }
+        QueryWrapper<SchoolClass> query = new QueryWrapper<>();
+        query.lambda().eq(SchoolClass::getGrade, grade.trim()).eq(SchoolClass::getStatus, 1);
+        return schoolClassMapper.selectCount(query) > 0;
+    }
+
+    /**
+     * 年级推导：23化工工艺2班 → 23级
+     *
+     * @param className 班级名
+     * @return 年级，无法推断返回 null
+     */
+    public static String guessGrade(String className) {
+        if (className == null) {
+            return null;
+        }
+        String text = className.trim();
+        if (text.length() < 2) {
+            return null;
+        }
+        String head = text.substring(0, 2);
+        if (!head.chars().allMatch(Character::isDigit)) {
+            return null;
+        }
+        int year = Integer.parseInt(head);
+        if (year < 15 || year > 35) {
+            return null;
+        }
+        return head + "级";
+    }
+
+    /* ===================== 内部工具 ===================== */
+
+    private long countStudents(String grade, String className) {
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(StudentRoster::getSemester, grade)
+                .eq(className != null, StudentRoster::getClassName, className)
+                .eq(StudentRoster::getStatus, 1);
+        return studentRosterMapper.selectCount(query);
+    }
+
+    private boolean exists(String grade, String name) {
+        QueryWrapper<SchoolClass> query = new QueryWrapper<>();
+        query.lambda().eq(SchoolClass::getGrade, grade).eq(SchoolClass::getName, name);
+        return schoolClassMapper.selectCount(query) > 0;
+    }
+
+    private String requireGrade(String grade) {
+        String value = grade == null ? "" : grade.trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("请先选择年级");
+        }
+        if (value.length() > 20) {
+            throw new IllegalArgumentException("年级名称太长了");
+        }
+        return value;
+    }
+
+    private String requireName(String name) {
+        String value = name == null ? "" : name.trim();
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException("班级名称不能为空");
+        }
+        if (value.length() < 2 || value.length() > 60) {
+            throw new IllegalArgumentException("班级名称长度应在 2-60 个字符之间");
+        }
+        return value;
+    }
+
+    /** 清洗单元格文本：去空白、过滤表头与说明行 */
+    private String cleanName(String text) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.replace("\u00A0", " ").trim().replaceAll("\\s+", "");
+        if (value.length() < 2 || value.length() > 60) {
+            return null;
+        }
+        if (value.contains("班级") || value.contains("年级") || value.contains("序号")
+                || value.contains("说明") || value.contains("班主任")) {
+            return null;
+        }
+        return value;
+    }
+
+    /** 读取 xlsx/xls/csv 中的全部单元格文本，交给 cleanName 过滤班级名 */
+    private List<String> readNames(MultipartFile file) {
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase();
+        try {
+            if (filename.endsWith(".csv") || filename.endsWith(".txt")) {
+                return readCsv(file);
+            }
+            List<String> result = new ArrayList<>();
+            try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+                DataFormatter formatter = new DataFormatter();
+                for (int s = 0; s < workbook.getNumberOfSheets(); s++) {
+                    Sheet sheet = workbook.getSheetAt(s);
+                    for (Row row : sheet) {
+                        for (Cell cell : row) {
+                            String text = formatter.formatCellValue(cell);
+                            if (text != null && !text.isBlank()) {
+                                result.add(text.trim());
+                            }
+                        }
+                    }
+                }
+            }
+            return result;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("文件解析失败：" + e.getMessage());
+        }
+    }
+
+    private List<String> readCsv(MultipartFile file) {
+        List<String> result = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                line = line.replace("\uFEFF", "");
+                for (String part : line.split(",|;|\\t")) {
+                    if (!part.isBlank()) {
+                        result.add(part.trim());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            throw new IllegalArgumentException("CSV 解析失败：" + e.getMessage());
+        }
+        return result;
+    }
+}

@@ -408,7 +408,11 @@ td.actions button { margin-right: 6px; }
 .modal {
   width: min(620px, 100%);
   max-height: 86vh;
-  overflow: auto;
+  /* v1.10：改成「头/脚固定、中间滚动」，窗口小（如 800x600）时
+     弹窗底部不会被裁掉，保存按钮始终点得到 */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -418,12 +422,14 @@ td.actions button { margin-right: 6px; }
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex: 0 0 auto;
   padding: 16px 18px;
   border-bottom: 1px solid var(--line);
 }
 .modal-head h3 { margin: 0; font-size: 16px; }
-.modal-body { padding: 18px; }
-.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--line); }
+.modal-body { padding: 18px; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.modal-foot { display: flex; justify-content: flex-end; align-items: center; flex: 0 0 auto; gap: 8px;
+  padding: 14px 18px; border-top: 1px solid var(--line); background: var(--panel); }
 .modal-close { border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; padding: 0 4px; }
 
 #toast-root {
@@ -794,3 +800,55 @@ label.switch input:focus-visible + i { box-shadow: 0 0 0 3px var(--accent-soft);
 .markdown-body th { background: var(--panel-2); font-weight: 600; }
 .markdown-body tbody tr:nth-child(even) { background: rgba(255, 255, 255, .02); }
 .markdown-body input[type="checkbox"] { width: auto; margin-right: 6px; }
+
+/* ============ v1.10 ============ */
+
+/* 多选下拉（考勤管理 → 社团多选） */
+.multi-select { position: relative; }
+.multi-trigger {
+  width: 100%; text-align: left; padding: 9px 12px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  color: var(--text); cursor: pointer;
+}
+.multi-trigger::after { content: ' ▾'; color: var(--muted); }
+.multi-panel {
+  position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px);
+  max-height: 300px; overflow: auto; padding: 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.multi-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.multi-item:hover { background: var(--panel-2); }
+.multi-item input { width: auto; }
+.field.inline-check { display: flex; align-items: center; gap: 8px; }
+.field.inline-check > span { white-space: nowrap; }
+.field.inline-check input { width: auto; }
+
+/* 大页面编辑器（新闻/活动正文） */
+.md-editor.large .md-input { min-height: 58vh; font-size: 14px; }
+.md-editor.large .md-preview { min-height: 58vh; max-height: none; }
+.news-editor-page .editor-wrap { margin-top: 12px; }
+.news-editor-page .editor-actions {
+  display: flex; align-items: center; gap: 10px; justify-content: flex-end;
+  margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);
+}
+.news-editor-page .editor-actions .spacer { flex: 1; }
+
+/* 多社团勾选列表（教师绑定社团 / 社长任命） */
+.check-list {
+  max-height: 46vh; overflow: auto; margin: 10px 0 6px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 6px;
+}
+.check-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+  border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+.check-item:hover { background: rgba(255, 255, 255, .04); }
+.check-item input { width: auto; margin: 0; }
+.check-item span { flex: 1; }
+
+/* 社长任命的候选择表 */
+#modal-body select[size], .modal-body select[size] { min-height: 132px; }

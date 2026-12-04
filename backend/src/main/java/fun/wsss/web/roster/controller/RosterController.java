@@ -12,6 +12,7 @@ import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.roster.service.RosterImportService;
 import fun.wsss.web.roster.service.RosterTeamService;
+import fun.wsss.web.roster.service.SchoolClassService;
 import fun.wsss.web.roster.util.RosterUtils;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
@@ -53,13 +54,16 @@ public class RosterController {
     private final StudentRosterMapper studentRosterMapper;
     private final RosterImportService rosterImportService;
     private final RosterTeamService rosterTeamService;
+    private final SchoolClassService schoolClassService;
 
     public RosterController(StudentRosterMapper studentRosterMapper,
                             RosterImportService rosterImportService,
-                            RosterTeamService rosterTeamService) {
+                            RosterTeamService rosterTeamService,
+                            SchoolClassService schoolClassService) {
         this.studentRosterMapper = studentRosterMapper;
         this.rosterImportService = rosterImportService;
         this.rosterTeamService = rosterTeamService;
+        this.schoolClassService = schoolClassService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -339,6 +343,12 @@ public class RosterController {
         // 未指定学期时跟随库里最新学期，避免新补录的学生落到系统日期算出的学期里、
         // 在默认筛选（最新学期）之外看不见
         String semesterFinal = resolveSemester(semester);
+        // v1.10：班级必须来自班级名单，避免同一班级多种写法
+        String classError = checkClassInList(semesterFinal, className);
+        if (classError != null) {
+            // 班级不在名单里属于用户输入问题，返回 400 而不是 500，前端可以直接提示改选
+            return ResultUtils.error(classError, fun.wsss.status.StatusCode.BAD_REQUEST);
+        }
 
         QueryWrapper<StudentRoster> check = new QueryWrapper<>();
         check.lambda()
@@ -412,6 +422,11 @@ public class RosterController {
             return ResultUtils.error(phoneError);
         }
         String semesterFinal = semester.isEmpty() ? exist.getSemester() : semester;
+        String classError = checkClassInList(semesterFinal, className);
+        if (classError != null) {
+            // 班级不在名单里属于用户输入问题，返回 400 而不是 500，前端可以直接提示改选
+            return ResultUtils.error(classError, fun.wsss.status.StatusCode.BAD_REQUEST);
+        }
 
         QueryWrapper<StudentRoster> same = new QueryWrapper<>();
         same.lambda()
@@ -755,7 +770,29 @@ public class RosterController {
         if (!values.isEmpty() && values.get(0) != null) {
             return String.valueOf(values.get(0));
         }
-        return RosterUtils.currentSemester();
+        return RosterUtils.currentGrade();
+    }
+
+    /**
+     * v1.10 班级校验：年级下已维护班级名单时，只允许从名单里选；
+     * 年级下还没有名单（首次使用）时自动把该班登记进名单，避免卡住补录。
+     *
+     * @param grade     年级（如 23级）
+     * @param className 班级全称
+     * @return 中文错误说明，合法返回 null
+     */
+    private String checkClassInList(String grade, String className) {
+        if (StringUtils.isEmpty(grade) || StringUtils.isEmpty(className)) {
+            return null;
+        }
+        if (!schoolClassService.hasClasses(grade)) {
+            schoolClassService.ensureRegistered(grade, className);
+            return null;
+        }
+        if (!schoolClassService.isRegistered(grade, className)) {
+            return "班级「" + className + "」不在班级名单里，请先在「班级名单」中导入或新增该班级";
+        }
+        return null;
     }
 
     private long countByPhone(String semester, String phone, Long excludeId) {

@@ -266,6 +266,133 @@ public class TeacherController {
     }
 
     /**
+     * 教师已绑定的社团（v1.10，用于绑定弹窗回显）
+     *
+     * <p>原实现只有一个下拉且不改默认值，绑过社团后再打开总是停在下拉第一项（吉他社），
+     * 看起来像「绑定被改回了吉他社」。现在前端按这个接口回显全部已绑定社团。
+     *
+     * @param id      教师用户ID
+     * @param isAdmin 是否管理员
+     * @return [{teamId, teamName, memberId}]
+     */
+    @GetMapping("/{id}/teams")
+    public ResultVo teams(@PathVariable("id") Long id,
+                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        QueryWrapper<Member> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(Member::getUserId, id)
+                .eq(Member::getRole, 3)
+                .eq(Member::getStatus, 1)
+                .orderByAsc(Member::getTeamId);
+        java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (Member member : memberService.list(query)) {
+            fun.wsss.web.team.entity.Team team = teamService.getById(member.getTeamId());
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("memberId", member.getId());
+            row.put("teamId", member.getTeamId());
+            row.put("teamName", team == null ? "已删除社团" : team.getName());
+            rows.add(row);
+        }
+        return ResultUtils.success("查询成功", rows);
+    }
+
+    /**
+     * 批量设置教师绑定的社团（v1.10，替换式）
+     *
+     * <p>一个教师可以同时指导多个社团。传空数组表示解绑全部。
+     * 已存在的绑定保留，新增的插入，不在列表里的置为退出（status=0）。
+     *
+     * @param id      教师用户ID
+     * @param body    {teamIds:[1,2,3]}
+     * @param isAdmin 是否管理员
+     * @return {bound, added, removed}
+     */
+    @PutMapping("/{id}/bind-teams")
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public ResultVo bindTeams(@PathVariable("id") Long id,
+                              @RequestBody Map<String, Object> body,
+                              @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        User teacher = userService.getById(id);
+        if (teacher == null || UserKindUtils.resolve(teacher) != UserKindUtils.KIND_TEACHER) {
+            return ResultUtils.error("教师不存在");
+        }
+        java.util.Set<Long> wanted = new java.util.LinkedHashSet<>();
+        Object raw = body == null ? null : body.get("teamIds");
+        if (raw instanceof java.util.List) {
+            for (Object item : (java.util.List<?>) raw) {
+                Long teamId = parseLong(item);
+                if (teamId != null) {
+                    wanted.add(teamId);
+                }
+            }
+        }
+        for (Long teamId : wanted) {
+            if (teamService.getById(teamId) == null) {
+                return ResultUtils.error("社团不存在：" + teamId);
+            }
+        }
+
+        QueryWrapper<Member> existingQuery = new QueryWrapper<>();
+        existingQuery.lambda()
+                .eq(Member::getUserId, id)
+                .eq(Member::getRole, 3)
+                .eq(Member::getStatus, 1);
+        java.util.Map<Long, Member> existing = new java.util.LinkedHashMap<>();
+        for (Member member : memberService.list(existingQuery)) {
+            existing.put(member.getTeamId(), member);
+        }
+
+        int added = 0;
+        int removed = 0;
+        for (Long teamId : wanted) {
+            if (existing.containsKey(teamId)) {
+                continue;
+            }
+            Member member = new Member();
+            member.setUserId(id);
+            member.setTeamId(teamId);
+            member.setRole(3);
+            member.setStatus(1);
+            member.setJoinTime(new Date());
+            memberService.save(member);
+            added++;
+        }
+        for (java.util.Map.Entry<Long, Member> entry : existing.entrySet()) {
+            if (wanted.contains(entry.getKey())) {
+                continue;
+            }
+            UpdateWrapper<Member> unbind = new UpdateWrapper<>();
+            unbind.lambda().eq(Member::getId, entry.getValue().getId()).set(Member::getStatus, 0);
+            memberService.update(unbind);
+            removed++;
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("bound", wanted.size());
+        data.put("added", added);
+        data.put("removed", removed);
+        return ResultUtils.success("已保存绑定关系", data);
+    }
+
+    private static Long parseLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
      * 绑定指导教师到社团（member 表 role=3, status=1）
      *
      * @param id      教师用户ID
