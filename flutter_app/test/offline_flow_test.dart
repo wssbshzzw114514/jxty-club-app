@@ -50,12 +50,24 @@ void main() {
     expect(admin.token, startsWith('offline-'));
     final teacher = await auth.teacherLogin('teacher', '123456');
     expect(teacher.userKind, 1);
-    final student = await auth.studentLogin('计算机2401', '张明', '360101200901010011');
+    // v1.8：学生先绑定（核验身份 + 设置手机号密码），再用手机号密码登录
+    final bound = await auth.studentBind(
+        '计算机2401', '张明', '360101200901010011', '13900001001', 'stu12345');
+    expect(bound.userKind, 0);
+    expect(bound.userId, 1001);
+    expect(bound.bound, isTrue);
+
+    final student = await auth.studentLogin('13900001001', 'stu12345');
     expect(student.userKind, 0);
     expect(student.userId, 1001);
 
     expect(() => auth.teacherLogin('admin', 'wrong'), throwsA(isA<ApiException>()));
-    expect(() => auth.studentLogin('计算机2401', '张明', '000000000000000000'),
+    // 身份不匹配时绑定失败
+    expect(() => auth.studentBind(
+        '计算机2401', '张明', '000000000000000000', '13900001002', 'stu12345'),
+        throwsA(isA<ApiException>()));
+    // 手机号密码错误时登录失败
+    expect(() => auth.studentLogin('13900001001', 'wrongpass'),
         throwsA(isA<ApiException>()));
   });
 

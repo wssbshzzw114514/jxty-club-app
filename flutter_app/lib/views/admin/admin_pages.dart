@@ -14,6 +14,7 @@ import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
 import '../widgets/common.dart';
+import '../widgets/confirm_danger.dart';
 
 /// 工作台：总览统计 + 待审批社团
 class AdminWorkbenchTab extends StatefulWidget {
@@ -200,37 +201,101 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
     }
   }
 
+  /// v1.8（需求 1）：删除社团要二次确认 —— 输入「删除 N 个社团」+ 校验当前密码
   Future<void> _batchDelete() async {
     if (_selected.isEmpty) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('批量删除社团'),
-        content: Text('确定删除选中的 ${_selected.length} 个社团吗？其成员关系也会一并清理。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除')),
-        ],
-      ),
-    );
-    if (ok == true && mounted) {
-      try {
+    final count = _selected.length;
+    final ok = await confirmDanger(
+      context,
+      title: '批量删除社团',
+      message: '即将删除选中的 $count 个社团，成员关系会一并清理并归档。'
+          '删除后可在「已删除社团」中找回。',
+      requireText: '删除$count个社团',
+      confirmLabel: '确认删除',
+      action: () async {
         await Repos.club.batchDeleteTeams(_selected.toList());
-        if (mounted) {
-          setState(() {
-            _selected.clear();
-            _selectMode = false;
-          });
-          showTip(context, '已删除');
-          _load();
-        }
-      } catch (e) {
-        if (mounted) showTip(context, e.toString(), error: true);
+      },
+    );
+    if (ok && mounted) {
+      setState(() {
+        _selected.clear();
+        _selectMode = false;
+      });
+      showTip(context, '已删除 $count 个社团，可在「已删除社团」中找回');
+      _load();
+    }
+  }
+
+  /// v1.8（需求 1）：删除单个社团，同样二次确认
+  Future<void> _deleteOne(Team t) async {
+    final ok = await confirmDanger(
+      context,
+      title: '删除社团',
+      message: '即将删除社团「${t.teamName}」，成员关系会一并清理并归档。'
+          '删除后可在「已删除社团」中找回。',
+      requireText: t.teamName,
+      confirmLabel: '确认删除',
+      action: () async {
+        await Repos.club.batchDeleteTeams([t.id]);
+      },
+    );
+    if (ok && mounted) {
+      showTip(context, '已删除「${t.teamName}」，可在「已删除社团」中找回');
+      _load();
+    }
+  }
+
+  /// v1.8（需求 1）：已删除社团列表，可恢复
+  Future<void> _showArchived() async {
+    try {
+      final list = await Repos.club.archivedTeams();
+      if (!mounted) return;
+      if (list.isEmpty) {
+        showTip(context, '暂无已删除的社团');
+        return;
       }
+      await showModalBottomSheet(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text('已删除社团（点击恢复）',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ),
+              for (final a in list)
+                ListTile(
+                  leading: const Icon(Icons.restore_from_trash_outlined),
+                  title: Text(a.teamName),
+                  subtitle: Text(
+                      '原ID ${a.teamId}'
+                      '${a.leader == null || a.leader!.isEmpty ? '' : ' · 负责人 ${a.leader}'}'
+                      '${a.deletedByName == null || a.deletedByName!.isEmpty ? '' : ' · 由 ${a.deletedByName} 删除'}'),
+                  trailing: TextButton(
+                    onPressed: () async {
+                      try {
+                        await Repos.club.restoreTeam(a.id);
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        showTip(context, '已恢复「${a.teamName}」');
+                        _load();
+                      } catch (e) {
+                        if (!ctx.mounted) return;
+                        showTip(ctx, e.toString(), error: true);
+                      }
+                    },
+                    child: const Text('恢复'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) showTip(context, e.toString(), error: true);
     }
   }
 
@@ -277,6 +342,11 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
               icon: const Icon(Icons.delete_outline),
               onPressed: _selected.isEmpty ? null : _batchDelete,
             ),
+          IconButton(
+            icon: const Icon(Icons.restore_from_trash_outlined),
+            tooltip: '已删除社团',
+            onPressed: _showArchived,
+          ),
           TextButton(
             onPressed: () => setState(() {
               _selectMode = !_selectMode;
@@ -326,6 +396,7 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
                                 onSelected: (v) {
                                   if (v == 'open') context.go('/admin/more');
                                   if (v == 'rename') _rename(t);
+                                  if (v == 'delete') _deleteOne(t);
                                   if (v == 'manage') {
                                     // ManagerViewModel 在 main.dart 全局注册，
                                     // 管理员无需加入社团即可直管该社团
@@ -337,6 +408,8 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
                                   PopupMenuItem(
                                       value: 'manage', child: Text('管理该社团')),
                                   PopupMenuItem(value: 'rename', child: Text('重命名')),
+                                  PopupMenuItem(
+                                      value: 'delete', child: Text('删除该社团')),
                                 ],
                               ),
                         onTap: _selectMode
@@ -1627,9 +1700,9 @@ class _AdminReportListPageState extends State<AdminReportListPage> {
                       return Card(
                         child: ListTile(
                           leading: const Icon(Icons.description_outlined),
-                          title: Text(r.teamName),
-                          subtitle:
-                              Text('${r.periodStart} ~ ${r.periodEnd}'),
+                          title: Text(r.teamName.isEmpty ? '社团 ${r.teamId}' : r.teamName),
+                          subtitle: Text(
+                              '社团ID ${r.teamId} · ${r.periodStart} ~ ${r.periodEnd}'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => context.push('/admin/report/${r.id}'),
                         ),

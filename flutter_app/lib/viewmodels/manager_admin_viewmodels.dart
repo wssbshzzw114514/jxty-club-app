@@ -167,10 +167,11 @@ class AttendanceViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> manualMark(int recordUserId, int status) async {
+  /// v1.8：场次级手动点名（可为未签到成员新建记录）
+  Future<void> manualMark(int userId, int status) async {
     if (detail == null) return;
     try {
-      await Repos.attendance.manualMark(recordUserId, status);
+      await Repos.attendance.manualMark(detail!.session.id, userId, status);
       await loadDetail(detail!.session.id);
     } catch (e) {
       error = e.toString();

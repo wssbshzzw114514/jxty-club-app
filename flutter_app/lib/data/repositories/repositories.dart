@@ -203,9 +203,14 @@ class Repos {
     quitApply = QuitApplyMockDataSource();
   }
 
+  /// 当前使用的 API 客户端（离线模式下为 null）。
+  /// 高危操作确认需要调 /api/user/verify-password 校验密码，用它发请求。
+  static ApiClient? apiClient;
+
   static void _installApi() {
     _installed = true;
     final api = ApiClient();
+    apiClient = api;
     auth = AuthApiDataSource(api);
     home = HomeApiDataSource(api);
     club = ClubApiDataSource(api);

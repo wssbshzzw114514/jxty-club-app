@@ -163,7 +163,8 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
-/// 学生三步核验：选班级 → 选姓名 → 输身份证号
+/// 学生登录（v1.8）：手机号 + 密码为日常入口；
+/// 首次登录或忘记密码时走「身份证核验绑定」，核对花名册后设置自己的手机号与密码。
 class _StudentLoginForm extends StatefulWidget {
   final AuthViewModel auth;
   const _StudentLoginForm({required this.auth});
@@ -173,7 +174,94 @@ class _StudentLoginForm extends StatefulWidget {
 }
 
 class _StudentLoginFormState extends State<_StudentLoginForm> {
+  final _phoneCtrl = TextEditingController();
+  final _pwdCtrl = TextEditingController();
+  bool _showBind = false;
+
+  @override
+  void dispose() {
+    _phoneCtrl.dispose();
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitLogin() async {
+    if (_phoneCtrl.text.isEmpty || _pwdCtrl.text.isEmpty) {
+      showTip(context, '请输入手机号和密码', error: true);
+      return;
+    }
+    final ok = await widget.auth.studentLogin(_phoneCtrl.text.trim(), _pwdCtrl.text);
+    if (!ok && mounted) {
+      showTip(context, widget.auth.error ?? '登录失败', error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_showBind) {
+      return _StudentBindForm(
+        auth: widget.auth,
+        onBack: () => setState(() => _showBind = false),
+      );
+    }
+    return ListView(children: [
+      TextField(
+        controller: _phoneCtrl,
+        keyboardType: TextInputType.phone,
+        decoration: const InputDecoration(
+            labelText: '手机号', prefixIcon: Icon(Icons.phone_outlined)),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _pwdCtrl,
+        obscureText: true,
+        decoration: const InputDecoration(
+            labelText: '密码', prefixIcon: Icon(Icons.lock_outline)),
+        onSubmitted: (_) => _submitLogin(),
+      ),
+      const SizedBox(height: 8),
+      FilledButton(
+        onPressed: widget.auth.loading ? null : _submitLogin,
+        child: widget.auth.loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : const Text('登录'),
+      ),
+      const SizedBox(height: 4),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton(
+          onPressed: () => setState(() => _showBind = true),
+          child: const Text('首次登录？设置手机号和密码'),
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        '首次登录需用班级 + 姓名 + 身份证号核对身份，然后设置自己的手机号与密码；'
+        '之后用手机号和密码登录。',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ]);
+  }
+}
+
+/// 首次绑定 / 忘记密码：核验身份后设置手机号与密码
+class _StudentBindForm extends StatefulWidget {
+  final AuthViewModel auth;
+  final VoidCallback onBack;
+  const _StudentBindForm({required this.auth, required this.onBack});
+
+  @override
+  State<_StudentBindForm> createState() => _StudentBindFormState();
+}
+
+class _StudentBindFormState extends State<_StudentBindForm> {
   final _idCardCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _pwdCtrl = TextEditingController();
+  final _pwd2Ctrl = TextEditingController();
   List<String> _classes = [];
   List<String> _names = [];
   String? _className;
@@ -184,6 +272,15 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
   void initState() {
     super.initState();
     _loadClasses();
+  }
+
+  @override
+  void dispose() {
+    _idCardCtrl.dispose();
+    _phoneCtrl.dispose();
+    _pwdCtrl.dispose();
+    _pwd2Ctrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadClasses() async {
@@ -211,10 +308,18 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
       showTip(context, '请完整选择班级、姓名并输入身份证号', error: true);
       return;
     }
-    final ok = await widget.auth
-        .studentLogin(_className!, _realName!, _idCardCtrl.text.trim());
+    if (_phoneCtrl.text.isEmpty) {
+      showTip(context, '请填写手机号', error: true);
+      return;
+    }
+    if (_pwdCtrl.text != _pwd2Ctrl.text) {
+      showTip(context, '两次输入的密码不一致', error: true);
+      return;
+    }
+    final ok = await widget.auth.studentBind(_className!, _realName!,
+        _idCardCtrl.text.trim(), _phoneCtrl.text.trim(), _pwdCtrl.text);
     if (!ok && mounted) {
-      showTip(context, widget.auth.error ?? '登录失败', error: true);
+      showTip(context, widget.auth.error ?? '绑定失败', error: true);
     }
   }
 
@@ -224,7 +329,7 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
     return ListView(children: [
       DropdownButtonFormField<String>(
         initialValue: _className,
-        decoration: const InputDecoration(labelText: '第一步：选择班级', prefixIcon: Icon(Icons.class_)),
+        decoration: const InputDecoration(labelText: '选择班级', prefixIcon: Icon(Icons.class_)),
         items: _classes
             .map((c) => DropdownMenuItem(value: c, child: Text(c)))
             .toList(),
@@ -239,7 +344,7 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
       DropdownButtonFormField<String>(
         initialValue: _realName,
         decoration: const InputDecoration(
-            labelText: '第二步：选择姓名', prefixIcon: Icon(Icons.person_outline)),
+            labelText: '选择姓名', prefixIcon: Icon(Icons.person_outline)),
         items: _names
             .map((n) => DropdownMenuItem(value: n, child: Text(n)))
             .toList(),
@@ -254,7 +359,31 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
         keyboardType: TextInputType.number,
         maxLength: 18,
         decoration: const InputDecoration(
-            labelText: '第三步：输入身份证号', prefixIcon: Icon(Icons.badge_outlined)),
+            labelText: '身份证号（用于核对身份）',
+            prefixIcon: Icon(Icons.badge_outlined)),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _phoneCtrl,
+        keyboardType: TextInputType.phone,
+        decoration: const InputDecoration(
+            labelText: '手机号（登录用）', prefixIcon: Icon(Icons.phone_outlined)),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _pwdCtrl,
+        obscureText: true,
+        decoration: const InputDecoration(
+            labelText: '设置密码（至少 8 位，含字母和数字）',
+            prefixIcon: Icon(Icons.lock_outline)),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _pwd2Ctrl,
+        obscureText: true,
+        decoration: const InputDecoration(
+            labelText: '确认密码', prefixIcon: Icon(Icons.lock_outline)),
+        onSubmitted: (_) => _submit(),
       ),
       const SizedBox(height: 8),
       FilledButton(
@@ -264,7 +393,15 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2))
-            : const Text('核验登录'),
+            : const Text('核对身份并绑定'),
+      ),
+      const SizedBox(height: 4),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton(
+          onPressed: widget.onBack,
+          child: const Text('返回手机号登录'),
+        ),
       ),
     ]);
   }

@@ -46,8 +46,33 @@ class AuthViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> studentLogin(String className, String realName, String idCard) =>
-      _doLogin(() => Repos.auth.studentLogin(className, realName, idCard));
+  /// v1.8：学生首次绑定（核验身份 + 设置手机号与密码）
+  Future<bool> studentBind(String className, String realName, String idCard,
+          String phone, String password) =>
+      _doLogin(() =>
+          Repos.auth.studentBind(className, realName, idCard, phone, password));
+
+  /// v1.8：学生日常登录（手机号 + 密码）
+  Future<bool> studentLogin(String phone, String password) =>
+      _doLogin(() => Repos.auth.studentLogin(phone, password));
+
+  /// v1.8：仅核对身份（忘记密码时用来确认身份，再走重新绑定）
+  Future<bool> studentVerify(String className, String realName, String idCard) async {
+    _loading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final ok = await Repos.auth.studentVerify(className, realName, idCard);
+      _loading = false;
+      notifyListeners();
+      return ok;
+    } catch (e) {
+      _error = e.toString();
+      _loading = false;
+      notifyListeners();
+      return false;
+    }
+  }
 
   Future<bool> teacherLogin(String username, String password) =>
       _doLogin(() => Repos.auth.teacherLogin(username, password));

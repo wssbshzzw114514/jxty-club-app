@@ -43,6 +43,10 @@ class LoginResult {
   final int userKind; // 0 学生 / 1 教师 / 2 管理员
   final bool isSuper;
   final List<String> permissions;
+  /// v1.8：首次登录需强制改密（后台统一建号的学生/教师）
+  final bool mustChangePassword;
+  /// v1.8：学生账号已完成手机号密码绑定
+  final bool bound;
 
   LoginResult({
     required this.token,
@@ -53,6 +57,8 @@ class LoginResult {
     this.userKind = -1,
     this.isSuper = false,
     this.permissions = const [],
+    this.mustChangePassword = false,
+    this.bound = false,
   });
 
   factory LoginResult.fromJson(Map<String, dynamic> json) => LoginResult(
@@ -64,6 +70,9 @@ class LoginResult {
         userKind: json['userKind'] as int? ?? -1,
         isSuper: json['isSuper'] == 1 || json['isSuper'] == true,
         permissions: parsePermissions(json['permissions']),
+        mustChangePassword:
+            json['mustChangePassword'] == 1 || json['mustChangePassword'] == true,
+        bound: json['bindStatus'] == 1 || json['bindStatus'] == true,
       );
 
   Map<String, dynamic> get profile => {
@@ -75,6 +84,37 @@ class LoginResult {
         'isSuper': isSuper ? 1 : 0,
         'permissions': permissions,
       };
+}
+
+/// 已删除社团归档（v1.8）：可从归档列表恢复
+class ArchivedTeam {
+  final int id;
+  final int teamId;
+  final String teamName;
+  final String? leader;
+  final String? location;
+  final String? deletedAt;
+  final String? deletedByName;
+
+  ArchivedTeam({
+    required this.id,
+    required this.teamId,
+    required this.teamName,
+    this.leader,
+    this.location,
+    this.deletedAt,
+    this.deletedByName,
+  });
+
+  factory ArchivedTeam.fromJson(Map<String, dynamic> json) => ArchivedTeam(
+        id: json['id'] as int? ?? 0,
+        teamId: json['teamId'] as int? ?? 0,
+        teamName: (json['teamName'] ?? '').toString(),
+        leader: json['leader']?.toString(),
+        location: json['location']?.toString(),
+        deletedAt: json['deletedAt']?.toString(),
+        deletedByName: json['deletedByName']?.toString(),
+      );
 }
 
 /// 权限列表兼容解析：支持数组与逗号分隔字符串（契约 §1.3）

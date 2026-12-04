@@ -32,41 +32,22 @@ class _MembersPageState extends State<MembersPage> {
     });
   }
 
+  /// v1.8（需求 4）：按班级筛选花名册学生 → 勾选 → 批量加入社团
   Future<void> _addMember() async {
-    final ctrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('添加成员'),
-        content: TextField(
-            controller: ctrl,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: '用户 ID')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('添加')),
-        ],
-      ),
-    );
-    if (ok == true && mounted) {
-      final vm = context.read<ManagerViewModel>();
-      final err = await _add(vm, int.tryParse(ctrl.text.trim()) ?? 0);
-      if (mounted) showTip(context, err ?? '已添加', error: err != null);
+    final vm = context.read<ManagerViewModel>();
+    if (vm.currentTeam == null) {
+      showTip(context, '请先选择社团', error: true);
+      return;
     }
-  }
-
-  Future<String?> _add(ManagerViewModel vm, int userId) async {
-    if (userId <= 0 || vm.currentTeam == null) return '请输入有效用户 ID';
-    try {
-      await Repos.club.addMember(vm.currentTeam!.id, userId);
+    final added = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => const _BatchAddMemberSheet(),
+    );
+    if (added != null && added > 0 && mounted) {
+      showTip(context, '已加入 $added 名成员');
       await vm.loadMembers();
-      return null;
-    } catch (e) {
-      return e.toString();
     }
   }
 
@@ -852,6 +833,211 @@ class _SessionDetailReportPageState extends State<SessionDetailReportPage> {
                             : null,
                       )),
                 ]),
+    );
+  }
+}
+
+/// 批量添加成员（v1.8）：按班级筛选 → 勾选学生 → 一次加入社团
+class _BatchAddMemberSheet extends StatefulWidget {
+  const _BatchAddMemberSheet();
+
+  @override
+  State<_BatchAddMemberSheet> createState() => _BatchAddMemberSheetState();
+}
+
+class _BatchAddMemberSheetState extends State<_BatchAddMemberSheet> {
+  List<String> _classes = [];
+  String? _className;
+  String _keyword = '';
+  List<RosterStudent> _students = [];
+  final Set<int> _selected = {};
+  int _role = 0;
+  bool _loading = false;
+  bool _searched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadClasses();
+  }
+
+  Future<void> _loadClasses() async {
+    try {
+      final classes = await Repos.roster.classes();
+      if (mounted) setState(() => _classes = classes);
+    } catch (_) {
+      // 班级下拉拿不到不阻塞，可以改用关键字搜索
+    }
+  }
+
+  Future<void> _search() async {
+    setState(() => _loading = true);
+    try {
+      final page = await Repos.roster.list(
+        className: _className,
+        keyword: _keyword.trim().isEmpty ? null : _keyword.trim(),
+        currentPage: 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _students = page.records;
+        _searched = true;
+        _selected.clear();
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _students = []);
+        showTip(context, e.toString(), error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_selected.isEmpty) {
+      showTip(context, '请先勾选要加入的学生', error: true);
+      return;
+    }
+    final vm = context.read<ManagerViewModel>();
+    final teamId = vm.currentTeam?.id;
+    if (teamId == null) {
+      showTip(context, '请先选择社团', error: true);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final added =
+          await Repos.club.batchAddMembers(teamId, _selected.toList(), role: _role);
+      if (!mounted) return;
+      Navigator.pop(context, added);
+    } catch (e) {
+      if (!mounted) return;
+      showTip(context, e.toString(), error: true);
+      setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.85,
+      maxChildSize: 0.95,
+      builder: (ctx, scrollController) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('批量添加成员', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _className,
+                  isDense: true,
+                  decoration: const InputDecoration(labelText: '按班级筛选'),
+                  items: [
+                    const DropdownMenuItem(value: null, child: Text('全部班级')),
+                    ..._classes.map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Text(c, overflow: TextOverflow.ellipsis))),
+                  ],
+                  onChanged: (v) => setState(() => _className = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: TextField(
+                  decoration: const InputDecoration(
+                      labelText: '姓名 / 手机号', isDense: true),
+                  onSubmitted: (_) => _search(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                onPressed: _loading ? null : _search,
+                icon: const Icon(Icons.search),
+                tooltip: '搜索',
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              const Text('角色'),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('普通成员')),
+                    ButtonSegment(value: 2, label: Text('社长')),
+                    ButtonSegment(value: 3, label: Text('指导教师')),
+                  ],
+                  selected: {_role},
+                  onSelectionChanged: (v) => setState(() => _role = v.first),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            if (_searched && _students.isNotEmpty)
+              Row(children: [
+                TextButton(
+                  onPressed: () =>
+                      setState(() => _selected.addAll(_students.map((s) => s.id))),
+                  child: const Text('全选'),
+                ),
+                TextButton(
+                  onPressed: () => setState(_selected.clear),
+                  child: const Text('清空'),
+                ),
+                const Spacer(),
+                Text('已选 ${_selected.length} 人',
+                    style: const TextStyle(fontSize: 12)),
+              ]),
+            const SizedBox(height: 4),
+            Expanded(
+              child: _loading && _students.isEmpty
+                  ? const LoadingView()
+                  : !_searched
+                      ? const Center(child: Text('选择班级或输入关键字后点击搜索'))
+                      : _students.isEmpty
+                          ? const Center(child: Text('没有匹配的学生'))
+                          : ListView.builder(
+                              controller: scrollController,
+                              itemCount: _students.length,
+                              itemBuilder: (_, i) {
+                                final st = _students[i];
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: _selected.contains(st.id),
+                                  title: Text(st.realName),
+                                  subtitle: Text('${st.className}'
+                                      '${st.phone == null || st.phone!.isEmpty ? '' : ' · ${st.phone}'}'),
+                                  onChanged: (v) => setState(() {
+                                    if (v == true) {
+                                      _selected.add(st.id);
+                                    } else {
+                                      _selected.remove(st.id);
+                                    }
+                                  }),
+                                );
+                              },
+                            ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: _loading ? null : _submit,
+              child: _loading
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text('加入社团（${_selected.length} 人）'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

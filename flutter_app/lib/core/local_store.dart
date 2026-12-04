@@ -80,6 +80,8 @@ class LocalStore {
   /// v1.3 加入/退出社团申请集合（离线审批持久化）
   List<Map<String, dynamic>> get joinApplies => _list('joinApplies');
   List<Map<String, dynamic>> get quitApplies => _list('quitApplies');
+  /// v1.8 已删除社团归档集合（删除后可找回）
+  List<Map<String, dynamic>> get archives => _list('archives');
   Map<String, dynamic> get configs =>
       (_state['configs'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
 
@@ -102,7 +104,7 @@ class LocalStore {
       'roster', 'teams', 'members', 'news', 'signups', 'notifications',
       'sessions', 'records', 'leaves', 'reports', 'categories', 'teachers',
       'teamApplies', 'accounts', 'classes', 'admins',
-      'joinApplies', 'quitApplies',
+      'joinApplies', 'quitApplies', 'archives',
     ];
     for (final k in listKeys) {
       _state.putIfAbsent(k, () => <dynamic>[]);
@@ -352,6 +354,7 @@ class LocalStore {
          'status': 0, 'comment': null, 'createTime': '2026-12-01 20:10:00'},
       ],
       // v1.3 加入/退出申请演示种子（待审数据，供社长端审批演示）
+      'archives': <Map<String, dynamic>>[],
       'joinApplies': <Map<String, dynamic>>[
         {'id': 91, 'teamId': 1, 'teamName': '程序设计社团', 'userId': 1003,
          'className': '数控2302', 'realName': '王浩', 'phone': '13800000103',

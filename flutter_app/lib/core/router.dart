@@ -51,6 +51,14 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         if (loc.startsWith('/student') && auth.userKind == 2) {
           return auth.homePath;
         }
+        // v1.8（需求 8）：教师与管理员账号不需要学生端的扫码签到 / 我的报名 / 请假说明。
+        // 学生社长是学生身份（userKind=0），仍可正常访问 —— 否则社长无法加入别的社团。
+        if (auth.userKind == 1 || auth.userKind == 2) {
+          const staffOnlyPaths = ['/scan', '/me/signups', '/me/attendance'];
+          if (staffOnlyPaths.any((p) => loc == p || loc.startsWith('$p/'))) {
+            return auth.homePath;
+          }
+        }
         return null;
       },
       routes: [

@@ -639,6 +639,9 @@ class _ProfileTabState extends State<ProfileTab> {
     final vm = context.watch<ProfileViewModel>();
     final kindLabel =
         auth.userKind == 2 ? '管理员' : auth.userKind == 1 ? '教师' : '学生';
+    // v1.8（需求 8）：教师与管理员账号不需要扫码签到、我的报名、请假说明。
+    // 学生社长仍是学生身份（userKind=0），这些入口要保留 —— 否则社长无法参加别的社团活动。
+    final isStaff = auth.userKind == 1 || auth.userKind == 2;
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
       body: ListView(children: [
@@ -655,13 +658,15 @@ class _ProfileTabState extends State<ProfileTab> {
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 16),
-        ListTile(
-          leading: const Icon(Icons.qr_code_scanner_outlined),
-          title: const Text('扫码签到'),
-          subtitle: const Text('扫描社团二维码或输入 6 位签到码'),
-          onTap: () => context.push('/scan'),
-        ),
-        const Divider(),
+        if (!isStaff) ...[
+          ListTile(
+            leading: const Icon(Icons.qr_code_scanner_outlined),
+            title: const Text('扫码签到'),
+            subtitle: const Text('扫描社团二维码或输入 6 位签到码'),
+            onTap: () => context.push('/scan'),
+          ),
+          const Divider(),
+        ],
         ListTile(
           leading: const Icon(Icons.groups_outlined),
           title: Text(Session.userKind == 2 ? '全部社团（可直管）' : '我的社团'),
@@ -672,22 +677,26 @@ class _ProfileTabState extends State<ProfileTab> {
                   : vm.myTeams.map((t) => t.teamName).join('、'))),
           onTap: () => context.push('/me/clubs'),
         ),
-        ListTile(
-          leading: const Icon(Icons.fact_check_outlined),
-          title: const Text('我的报名'),
-          onTap: () => context.push('/me/signups'),
-        ),
-        ListTile(
-          leading: const Icon(Icons.assignment_turned_in_outlined),
-          title: const Text('我的考勤记录'),
-          onTap: () => context.push('/me/attendance'),
-        ),
-        // v1.3：移除内置请假申请，改为引导截图联系社团负责人
-        ListTile(
-          leading: const Icon(Icons.event_busy_outlined),
-          title: const Text('请假说明'),
-          subtitle: const Text('请假请凭云知校截图联系社团负责人，由负责人手动登记'),
-        ),
+        if (!isStaff) ...[
+          ListTile(
+            leading: const Icon(Icons.fact_check_outlined),
+            title: const Text('我的报名'),
+            onTap: () => context.push('/me/signups'),
+          ),
+        ],
+        if (!isStaff) ...[
+          ListTile(
+            leading: const Icon(Icons.assignment_turned_in_outlined),
+            title: const Text('我的考勤记录'),
+            onTap: () => context.push('/me/attendance'),
+          ),
+          // v1.3：移除内置请假申请，改为引导截图联系社团负责人
+          ListTile(
+            leading: const Icon(Icons.event_busy_outlined),
+            title: const Text('请假说明'),
+            subtitle: const Text('请假请凭云知校截图联系社团负责人，由负责人手动登记'),
+          ),
+        ],
         ListTile(
           leading: const Icon(Icons.lock_outline),
           title: const Text('修改密码'),

@@ -14,9 +14,19 @@ int _currentUserId() {
 String _nowText() => DateTime.now().toLocal().toString().substring(0, 19);
 
 /// 登录与身份（§1.1、§2.1）
+///
+/// v1.8：学生身份识别改为「身份证核验一次性绑定 + 手机号独立密码登录」。
+/// 核验（班级+姓名+身份证号）只用于首次绑定，绑定后日常用手机号+密码登录，
+/// 避免「知道身份证号就能登进别人账号」。
 abstract class AuthDataSource {
   Future<AuthProviders> providers();
-  Future<LoginResult> studentLogin(String className, String realName, String idCard);
+  /// 首次绑定：核验花名册并写入手机号与自设密码
+  Future<LoginResult> studentBind(
+      String className, String realName, String idCard, String phone, String password);
+  /// 手机号 + 密码登录（学生日常入口）
+  Future<LoginResult> studentLogin(String phone, String password);
+  /// 仅核对身份不登录（忘记密码时确认身份）
+  Future<bool> studentVerify(String className, String realName, String idCard);
   Future<LoginResult> teacherLogin(String username, String password);
 }
 
@@ -28,13 +38,32 @@ class AuthApiDataSource extends ApiDataSource implements AuthDataSource {
       AuthProviders.fromJson(await api.get('/api/auth/providers'));
 
   @override
-  Future<LoginResult> studentLogin(
-          String className, String realName, String idCard) async =>
-      LoginResult.fromJson(await api.post('/api/auth/student-login', data: {
+  Future<LoginResult> studentBind(String className, String realName, String idCard,
+      String phone, String password) async =>
+      LoginResult.fromJson(await api.post('/api/auth/student-bind', data: {
         'className': className,
         'realName': realName,
         'idCard': idCard,
+        'phone': phone,
+        'password': password,
       }));
+
+  @override
+  Future<LoginResult> studentLogin(String phone, String password) async =>
+      LoginResult.fromJson(await api.post('/api/auth/student-login', data: {
+        'phone': phone,
+        'password': password,
+      }));
+
+  @override
+  Future<bool> studentVerify(String className, String realName, String idCard) async {
+    final data = await api.post('/api/auth/student-verify', data: {
+      'className': className,
+      'realName': realName,
+      'idCard': idCard,
+    });
+    return data is Map && data['matched'] == true;
+  }
 
   @override
   Future<LoginResult> teacherLogin(String username, String password) async =>
@@ -51,20 +80,64 @@ class AuthMockDataSource implements AuthDataSource {
   Future<AuthProviders> providers() async =>
       AuthProviders(wechat: false);
 
+  /// 离线模式：按演示花名册校验（身份证明文存在演示数据里）
+  Map<String, dynamic>? _matchRoster(
+      String className, String realName, String idCard) {
+    return _store.roster.cast<Map<String, dynamic>?>().firstWhere(
+          (s) =>
+              s != null &&
+              s['className'] == className.trim() &&
+              s['realName'] == realName.trim() &&
+              s['idCard'] == idCard.trim() &&
+              s['status'] == 1,
+          orElse: () => null,
+        );
+  }
+
   @override
-  Future<LoginResult> studentLogin(
-      String className, String realName, String idCard) async {
-    final Map<String, dynamic>? matched = _store.roster.cast<Map<String, dynamic>?>().firstWhere(
-      (s) =>
-          s != null &&
-          s['className'] == className.trim() &&
-          s['realName'] == realName.trim() &&
-          s['idCard'] == idCard.trim() &&
-          s['status'] == 1,
-      orElse: () => null,
-    );
+  Future<LoginResult> studentBind(String className, String realName, String idCard,
+      String phone, String password) async {
+    final matched = _matchRoster(className, realName, idCard);
     if (matched == null) {
       throw ApiException(400, '信息不匹配，请联系管理员核对花名册');
+    }
+    if (!RegExp(r'^1[3-9]\d{9}$').hasMatch(phone.trim())) {
+      throw ApiException(400, '手机号格式不正确');
+    }
+    if (password.length < 8 ||
+        RegExp(r'^\d+$').hasMatch(password) ||
+        RegExp(r'^[A-Za-z]+$').hasMatch(password)) {
+      throw ApiException(400, '密码需至少 8 位且同时包含字母和数字');
+    }
+    final uid = matched['userId'] as int? ?? 0;
+    // 演示数据里记录绑定关系，方便离线重复登录
+    matched['phone'] = phone.trim();
+    matched['password'] = password;
+    matched['bindStatus'] = 1;
+    await _store.persist();
+    return LoginResult(
+      token: 'offline-stu-$uid',
+      userId: uid,
+      username: matched['realName'].toString(),
+      nickname: matched['realName'].toString(),
+      isAdmin: false,
+      userKind: 0,
+      bound: true,
+    );
+  }
+
+  @override
+  Future<LoginResult> studentLogin(String phone, String password) async {
+    final matched = _store.roster.cast<Map<String, dynamic>?>().firstWhere(
+          (s) => s != null && s['phone'] == phone.trim() && s['status'] == 1,
+          orElse: () => null,
+        );
+    if (matched == null) {
+      throw ApiException(400, '手机号或密码错误');
+    }
+    final bound = matched['bindStatus'] == 1 && matched['password'] != null;
+    if (!bound || matched['password'] != password) {
+      throw ApiException(400, '手机号或密码错误');
     }
     final uid = matched['userId'] as int? ?? 0;
     return LoginResult(
@@ -74,8 +147,13 @@ class AuthMockDataSource implements AuthDataSource {
       nickname: matched['realName'].toString(),
       isAdmin: false,
       userKind: 0,
+      bound: true,
     );
   }
+
+  @override
+  Future<bool> studentVerify(String className, String realName, String idCard) async =>
+      _matchRoster(className, realName, idCard) != null;
 
   @override
   Future<LoginResult> teacherLogin(String username, String password) async {
@@ -192,6 +270,14 @@ abstract class ClubDataSource {
   Future<List<PresidentContact>> president(int teamId);
   /// v1.3 我管理的社团（§4.1）：role∈{2,3} 且 status=1
   Future<List<ManagedTeam>> myManaged();
+  /// v1.8：批量添加花名册学生到社团（rosterIds 为花名册 ID）
+  Future<int> batchAddMembers(int teamId, List<int> rosterIds, {int role = 0});
+  /// v1.8：已删除社团列表（可找回）
+  Future<List<ArchivedTeam>> archivedTeams();
+  /// v1.8：恢复已删除社团
+  Future<void> restoreTeam(int archiveId);
+  /// v1.8：彻底删除归档记录（不再找回）
+  Future<void> purgeArchive(int archiveId);
 }
 
 class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
@@ -296,6 +382,33 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
           .map((e) =>
               PresidentContact.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
+
+  @override
+  Future<int> batchAddMembers(int teamId, List<int> rosterIds, {int role = 0}) async {
+    if (rosterIds.isEmpty) return 0;
+    final data = await api.post('/api/team/$teamId/members/batch-add', data: {
+      'rosterIds': rosterIds,
+      'role': role,
+    });
+    final map = (data as Map).cast<String, dynamic>();
+    return (map['added'] as num?)?.toInt() ?? 0;
+  }
+
+  @override
+  Future<List<ArchivedTeam>> archivedTeams() async {
+    final data = await api.get('/api/team/archived');
+    return (data as List<dynamic>)
+        .map((e) => ArchivedTeam.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  @override
+  Future<void> restoreTeam(int archiveId) async =>
+      api.post('/api/team/archive/$archiveId/restore');
+
+  @override
+  Future<void> purgeArchive(int archiveId) async =>
+      api.delete('/api/team/archive/$archiveId');
 
   @override
   Future<List<ManagedTeam>> myManaged() async =>
@@ -532,6 +645,81 @@ class ClubMockDataSource implements ClubDataSource {
         role: m['role'] as int? ?? 0,
       );
     }).toList();
+  }
+
+  /// v1.8 离线批量加成员：rosterId 是花名册 ID，账号 ID 取花名册里的 userId 字段
+  @override
+  Future<int> batchAddMembers(int teamId, List<int> rosterIds, {int role = 0}) async {
+    if (rosterIds.isEmpty) return 0;
+    var added = 0;
+    for (final rosterId in rosterIds) {
+      final roster = _store.roster
+          .where((r) => r['id'] == rosterId)
+          .cast<Map<String, dynamic>?>()
+          .firstWhere((r) => r != null, orElse: () => null);
+      if (roster == null) continue;
+      final userId = roster['userId'] as int? ?? 0;
+      if (userId == 0) continue;
+      final exists = _store.members.any((m) =>
+          m['teamId'] == teamId && m['userId'] == userId && m['status'] == 1);
+      if (exists) continue;
+      _store.members.add({
+        'id': _store.nextId('members'),
+        'teamId': teamId,
+        'userId': userId,
+        'role': role,
+        'status': 1,
+        'joinTime': _nowText(),
+      });
+      added++;
+    }
+    if (added > 0) await _store.persist();
+    return added;
+  }
+
+  /// v1.8 离线归档：删除的社团先挪到 archives 集合，可恢复
+  @override
+  Future<List<ArchivedTeam>> archivedTeams() async {
+    return _store.archives
+        .map((e) => ArchivedTeam.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  @override
+  Future<void> restoreTeam(int archiveId) async {
+    final idx = _store.archives.indexWhere((a) => a['id'] == archiveId);
+    if (idx < 0) throw ApiException(404, '归档记录不存在');
+    final archive = _store.archives.removeAt(idx);
+    final teamId = _store.nextId('teams');
+    _store.teams.add({
+      'id': teamId,
+      'teamName': archive['teamName'],
+      'categoryId': archive['categoryId'],
+      'hasTop': archive['hasTop'] ?? '0',
+      'createTime': archive['createTime'] ?? _nowText(),
+    });
+    // 恢复被归档的成员关系
+    final members = archive['members'];
+    if (members is List) {
+      for (final m in members) {
+        final row = (m as Map).cast<String, dynamic>();
+        _store.members.add({
+          'id': _store.nextId('members'),
+          'teamId': teamId,
+          'userId': row['userId'],
+          'role': row['role'] ?? 0,
+          'status': row['status'] ?? 1,
+          'joinTime': row['joinTime'] ?? _nowText(),
+        });
+      }
+    }
+    await _store.persist();
+  }
+
+  @override
+  Future<void> purgeArchive(int archiveId) async {
+    _store.archives.removeWhere((a) => a['id'] == archiveId);
+    await _store.persist();
   }
 }
 

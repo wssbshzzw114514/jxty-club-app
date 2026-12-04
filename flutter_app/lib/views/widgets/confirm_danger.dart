@@ -1,0 +1,124 @@
+// 高危操作二次确认（v1.8）
+//
+// 服务端 WebUI 已有同款「输入指定文字 + 校验当前管理员密码」的确认流程，
+// 客户端保持一致：删除社团这类不可逆操作，除了对话��确认，还要再输一次密码，
+// 防止误触或者别人拿了手机直接点掉。
+import 'package:flutter/material.dart';
+
+import '../../core/api_client.dart';
+import '../../core/session.dart';
+import '../../data/repositories/repositories.dart';
+
+/// 弹窗确认高危操作
+///
+/// [requireText] 非空时，用户必须原样输入这段文字（通常是社团名）
+/// [verifyPassword] 为 true 时，额外要求输入当前登录密码，
+/// 并调用 `POST /api/user/verify-password` 校验（服务端只校验、不改密码）
+///
+/// 返回 true 表示用户已完成全部确认并执行了 [action]。
+Future<bool> confirmDanger(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String? requireText,
+  bool verifyPassword = true,
+  String confirmLabel = '确认执行',
+  Future<void> Function()? action,
+}) async {
+  final textCtrl = TextEditingController();
+  final pwdCtrl = TextEditingController();
+
+  final ok = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) {
+      return StatefulBuilder(
+        builder: (ctx, setState) {
+          final textOk =
+              requireText == null || requireText.isEmpty || textCtrl.text.trim() == requireText;
+          final pwdOk = !verifyPassword || pwdCtrl.text.isNotEmpty;
+          final canSubmit = textOk && pwdOk;
+          return AlertDialog(
+            title: Text(title),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(message),
+                  if (requireText != null && requireText.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text('请输入「$requireText」以确认'),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: textCtrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: '确认文字',
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ],
+                  if (verifyPassword) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: pwdCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: '当前登录密码',
+                        isDense: true,
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: canSubmit
+                    ? null
+                    : FilledButton.styleFrom(backgroundColor: Colors.grey),
+                onPressed: !canSubmit
+                    ? null
+                    : () async {
+                        try {
+                          if (verifyPassword) {
+                            final api = Repos.apiClient;
+                            if (api == null) {
+                              throw ApiException(400, '离线模式下无法校验密码，请先连接服务器');
+                            }
+                            await api.post('/api/user/verify-password',
+                                data: {'password': pwdCtrl.text});
+                          }
+                          if (action != null) await action();
+                          if (ctx.mounted) Navigator.pop(ctx, true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                            content: Text(e.toString()),
+                            backgroundColor: Theme.of(ctx).colorScheme.error,
+                          ));
+                        }
+                      },
+                child: Text(confirmLabel),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+
+  textCtrl.dispose();
+  pwdCtrl.dispose();
+  return ok == true;
+}
+
+/// 便捷方法：当前是否是超管（用于隐藏高危入口）
+bool get isSuperUser => Session.isSuper;

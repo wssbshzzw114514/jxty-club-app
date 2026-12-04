@@ -41,8 +41,14 @@ abstract class RosterDataSource {
   Future<List<String>> names(String className);
   Future<RosterImportResult> import(String filePath, String fileName,
       {String mode = 'append', List<int>? bytes});
+  /// v1.8：keyword 为统一模糊搜索（姓名 / 班级 / 手机号任一命中）
   Future<PageData<RosterStudent>> list(
-      {String? className, String? realName, int currentPage = 1, String? semester, int? teamId});
+      {String? className,
+      String? realName,
+      String? keyword,
+      int currentPage = 1,
+      String? semester,
+      int? teamId});
   Future<void> addStudent(String className, String realName, String idCard);
 
   /// v1.7 编辑学生（留空/为 null 的字段不修改）
@@ -116,6 +122,7 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
   Future<PageData<RosterStudent>> list(
           {String? className,
           String? realName,
+          String? keyword,
           int currentPage = 1,
           String? semester,
           int? teamId}) async =>
@@ -125,6 +132,7 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
           'pageSize': 20,
           if (className != null && className.isNotEmpty) 'className': className,
           if (realName != null && realName.isNotEmpty) 'realName': realName,
+          if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
           if (semester != null && semester.isNotEmpty) 'semester': semester,
           if (teamId != null && teamId > 0) 'teamId': teamId,
         }) as Map)
@@ -271,6 +279,7 @@ class RosterMockDataSource implements RosterDataSource {
   Future<PageData<RosterStudent>> list(
       {String? className,
       String? realName,
+      String? keyword,
       int currentPage = 1,
       String? semester,
       int? teamId}) async {
@@ -280,6 +289,16 @@ class RosterMockDataSource implements RosterDataSource {
     }
     if (realName != null && realName.isNotEmpty) {
       rows = rows.where((s) => (s['realName'] ?? '').toString().contains(realName)).toList();
+    }
+    // v1.8：统一关键字模糊搜索（姓名 / 班级 / 手机号任一命中）
+    if (keyword != null && keyword.isNotEmpty) {
+      final kw = keyword.trim();
+      rows = rows
+          .where((s) =>
+              (s['realName'] ?? '').toString().contains(kw) ||
+              (s['className'] ?? '').toString().contains(kw) ||
+              (s['phone'] ?? '').toString().contains(kw))
+          .toList();
     }
     if (teamId != null && teamId > 0) {
       final userIds = _store.members
@@ -608,7 +627,9 @@ abstract class AttendanceDataSource {
   Future<SessionDetail> sessionDetail(int id);
   Future<void> closeSession(int id);
   Future<CheckinResult> checkin({String? code, String? qrToken});
-  Future<void> manualMark(int recordId, int status);
+  /// v1.8：场次级手动点名（可为未签到的成员新建记录）
+  /// [sessionId] 场次ID，[userId] 社团成员的用户ID，[status] 1出勤 2迟到 3请假
+  Future<void> manualMark(int sessionId, int userId, int status);
   Future<PageData<AttendanceRecord>> myRecords({int currentPage = 1});
   Future<List<AttendanceSession>> teamSessions(int teamId);
 }
@@ -644,8 +665,9 @@ class AttendanceApiDataSource extends ApiDataSource implements AttendanceDataSou
           .cast<String, dynamic>());
 
   @override
-  Future<void> manualMark(int recordId, int status) =>
-      api.put('/api/attendance/record/$recordId/manual', data: {'status': status});
+  Future<void> manualMark(int sessionId, int userId, int status) =>
+      api.post('/api/attendance/session/$sessionId/manual',
+          data: {'userId': userId, 'status': status});
 
   @override
   Future<PageData<AttendanceRecord>> myRecords({int currentPage = 1}) async =>
@@ -832,13 +854,26 @@ class AttendanceMockDataSource implements AttendanceDataSource {
   }
 
   @override
-  Future<void> manualMark(int recordId, int status) async {
-    final r = _store.records.firstWhere((x) => x['id'] == recordId,
-        orElse: () => <String, dynamic>{});
-    if (r.isNotEmpty) {
-      r['status'] = status;
-      await _store.persist();
+  Future<void> manualMark(int sessionId, int userId, int status) async {
+    // 与服务端场次级手动点名同语义：已有记录就改状态，没有就新建一条
+    final rows = _store.records
+        .where((x) => x['sessionId'] == sessionId && x['userId'] == userId)
+        .toList();
+    if (rows.isNotEmpty) {
+      rows.first['status'] = status;
+      rows.first['method'] = 'manual';
+    } else {
+      _store.records.add({
+        'id': _store.nextId('records'),
+        'sessionId': sessionId,
+        'userId': userId,
+        'status': status,
+        'method': 'manual',
+        'checkinTime': _nowText(),
+        'createTime': _nowText(),
+      });
     }
+    await _store.persist();
   }
 
   @override
