@@ -65,19 +65,19 @@ class ConfigHomeTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.periodType").value("weekly"))
                 .andExpect(jsonPath("$.data.enabled").value(false));
 
-        // 非法 cron / periodType 被拒绝
+        // 非法 cron / periodType 被拒绝（v1.9 起统一返回 400 + 中文说明，不再暴露技术细节）
         mockMvc.perform(put("/api/config/report-schedule")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"cron\":\"not-a-cron\"}"))
-                .andExpect(jsonPath("$.code").value(500))
-                .andExpect(jsonPath("$.msg").value("cron 表达式不合法"));
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("生成时间设置有误，请重新选择频率与时间"));
         mockMvc.perform(put("/api/config/report-schedule")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"periodType\":\"hourly\"}"))
-                .andExpect(jsonPath("$.code").value(500))
-                .andExpect(jsonPath("$.msg").value("periodType 只能是 daily/weekly/monthly"));
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("统计周期只能是每天、每周或每月"));
     }
 
     @Test

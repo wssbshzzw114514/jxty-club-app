@@ -29,9 +29,12 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -54,13 +57,15 @@ public class TeamController {
     private final MemberMapper memberMapper;
     private final StudentRosterMapper studentRosterMapper;
     private final StudentAccountService studentAccountService;
+    private final fun.wsss.web.user.mapper.UserMapper userMapper;
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
                           TeamArchiveService teamArchiveService,
                           TeamArchiveMapper teamArchiveMapper,
                           MemberMapper memberMapper,
                           StudentRosterMapper studentRosterMapper,
-                          StudentAccountService studentAccountService) {
+                          StudentAccountService studentAccountService,
+                          fun.wsss.web.user.mapper.UserMapper userMapper) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.teamArchiveService = teamArchiveService;
@@ -68,6 +73,7 @@ public class TeamController {
         this.memberMapper = memberMapper;
         this.studentRosterMapper = studentRosterMapper;
         this.studentAccountService = studentAccountService;
+        this.userMapper = userMapper;
     }
 
     /**
@@ -376,6 +382,102 @@ public class TeamController {
         }
         List<TeamMemberRow> rows = teamMapper.selectMemberRows(id);
         return ResultUtils.success("查询成功", rows);
+    }
+
+    /**
+     * 可加入本社团的学生候选（v1.9）
+     *
+     * <p>「添加成员」弹窗的数据源：按班级 / 姓名 / 手机号筛选花名册，
+     * 并标出谁已经在本社团，前端把已加入的置灰，避免选了又提示“已在社团中”。
+     *
+     * @param id        社团ID
+     * @param className 班级（精确匹配，空白表示不限）
+     * @param keyword   姓名 / 手机号 / 班级 模糊匹配
+     * @param limit     最多返回条数（默认 300，上限 500）
+     * @param isAdmin   是否管理员
+     * @return {rows:[{rosterId, realName, className, phone, gender, semester, inTeam}], total}
+     */
+    @GetMapping("/{id}/member-candidates")
+    public ResultVo memberCandidates(@PathVariable("id") Long id,
+                                     @RequestParam(required = false) String className,
+                                     @RequestParam(required = false) String keyword,
+                                     @RequestParam(required = false, defaultValue = "300") Integer limit,
+                                     @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        if (teamService.getById(id) == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        int size = limit == null ? 300 : Math.max(1, Math.min(limit, 500));
+
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(StudentRoster::getStatus, 1)
+                .eq(StringUtils.isNotEmpty(className), StudentRoster::getClassName, className)
+                .orderByAsc(StudentRoster::getClassName)
+                .orderByAsc(StudentRoster::getId)
+                .last("LIMIT " + size);
+        if (StringUtils.isNotEmpty(keyword)) {
+            String kw = keyword.trim();
+            query.lambda().and(w -> w.like(StudentRoster::getRealName, kw)
+                    .or().like(StudentRoster::getPhone, kw)
+                    .or().like(StudentRoster::getClassName, kw));
+        }
+        List<StudentRoster> rosters = studentRosterMapper.selectList(query);
+
+        // 本社团现有成员（只算在团状态）
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, id).eq(Member::getStatus, 1);
+        Set<Long> memberUserIds = memberMapper.selectList(memberQuery).stream()
+                .map(Member::getUserId)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toCollection(HashSet::new));
+
+        // 花名册行 → 学生账号（stu_{id}），只查不建号
+        Map<Long, Long> rosterToUser = new HashMap<>();
+        List<String> usernames = rosters.stream().map(r -> "stu_" + r.getId()).collect(Collectors.toList());
+        if (!usernames.isEmpty()) {
+            QueryWrapper<User> userQuery = new QueryWrapper<>();
+            userQuery.lambda().in(User::getUsername, usernames);
+            for (User user : userMapper.selectList(userQuery)) {
+                Long rosterId = parseStuUsername(user.getUsername());
+                if (rosterId != null) {
+                    rosterToUser.put(rosterId, user.getUserId());
+                }
+            }
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (StudentRoster roster : rosters) {
+            Long userId = rosterToUser.get(roster.getId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("rosterId", roster.getId());
+            row.put("realName", roster.getRealName());
+            row.put("className", roster.getClassName());
+            row.put("phone", roster.getPhone());
+            row.put("gender", roster.getGender());
+            row.put("semester", roster.getSemester());
+            row.put("inTeam", userId != null && memberUserIds.contains(userId));
+            rows.add(row);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("rows", rows);
+        data.put("total", rows.size());
+        data.put("limit", size);
+        return ResultUtils.success("查询成功", data);
+    }
+
+    /** stu_{rosterId} → rosterId，非学生账号返回 null */
+    private Long parseStuUsername(String username) {
+        if (username == null || !username.startsWith("stu_")) {
+            return null;
+        }
+        try {
+            return Long.parseLong(username.substring(4));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

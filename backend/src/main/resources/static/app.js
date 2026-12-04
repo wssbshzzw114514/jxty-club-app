@@ -82,6 +82,17 @@
     return url.toString();
   }
 
+  /** HTTP 状态码 → 普通师生看得懂的说明（不暴露英文与堆栈） */
+  function httpErrorText(status) {
+    if (status === 401) return '登录已过期，请重新登录';
+    if (status === 403) return '没有权限执行这个操作，请联系超级管理员';
+    if (status === 404) return '请求的功能不存在，可能是服务端已更新，请刷新页面（Ctrl+F5）后重试';
+    if (status === 413) return '文件太大了，请压缩或拆分后再上传';
+    if (status === 429) return '操作太频繁了，请稍等一会儿再试';
+    if (status >= 500) return '服务器处理失败（' + status + '），请稍后重试或联系管理员';
+    return '操作未成功（' + status + '），请稍后重试';
+  }
+
   async function request(path, options) {
     options = options || {};
     var headers = {};
@@ -104,7 +115,7 @@
       throw new Error('无法连接服务端，请检查网络与服务器地址');
     }
 
-    if (!response.ok) throw new Error('HTTP ' + response.status);
+    if (!response.ok) throw new Error(httpErrorText(response.status));
 
     var type = response.headers.get('content-type') || '';
     if (type.indexOf('application/json') < 0) return await response.text();
@@ -112,7 +123,7 @@
     var json = await response.json();
     if (json.code !== 200) {
       if (json.code === 401) logout(true);
-      throw new Error(json.msg || '请求失败');
+      throw new Error(json.msg || '操作未成功，请稍后重试');
     }
     return json.data;
   }
@@ -137,20 +148,23 @@
 
   function openModal(title, bodyHtml, onConfirm, confirmText) {
     var root = $('#modal-root');
+    // 只读弹窗（详情 / 查看）不需要「取消」，否则底部会同时出现"取消""关闭"两个按钮
+    var viewOnly = ['关闭', '知道了', '返回'].indexOf(confirmText || '') >= 0;
     root.innerHTML =
       '<div class="modal-mask">' +
         '<div class="modal" role="dialog" aria-modal="true">' +
           '<div class="modal-head"><h3>' + esc(title) + '</h3><button class="modal-close" aria-label="关闭">&times;</button></div>' +
           '<div class="modal-body">' + bodyHtml + '</div>' +
           '<div class="modal-foot">' +
-            '<button id="modal-cancel">取消</button>' +
+            '<span id="modal-foot-extra" class="modal-foot-extra"></span>' +
+            (viewOnly ? '' : '<button id="modal-cancel">取消</button>') +
             '<button id="modal-confirm" class="primary">' + esc(confirmText || '保存') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>';
 
     $('.modal-close', root).onclick = closeModal;
-    $('#modal-cancel', root).onclick = closeModal;
+    if ($('#modal-cancel', root)) $('#modal-cancel', root).onclick = closeModal;
     $('.modal-mask', root).addEventListener('click', function (e) {
       if (e.target === $('.modal-mask', root)) closeModal();
     });
@@ -630,11 +644,12 @@
         var roster = await request('/api/roster/list', {
           query: { currentPage: 1, pageSize: 1, semester: semester }
         });
-        var classList = await request('/api/roster/admin-classes', { query: { semester: semester } });
+        var classData = await request('/api/roster/admin-classes', { query: { semester: semester } });
+        var classList = (classData && classData.classes) || [];
         $('#roster-card').innerHTML = '<h3>花名册分布</h3>' +
           '<div class="kv"><span class="k">当前学期</span><span class="v">' + esc(semester || '-') + '</span>' +
           '<span class="k">学生总数</span><span class="v">' + esc(num(roster.total)) + ' 人</span>' +
-          '<span class="k">班级数</span><span class="v">' + esc((classList || []).length) + ' 个</span></div>' +
+          '<span class="k">班级数</span><span class="v">' + esc(classList.length) + ' 个</span></div>' +
           '<div class="hint">数据来自服务端数据库，可在「学生花名册」中增删改查。</div>';
       } catch (e) {
         $('#roster-card').innerHTML = '<h3>花名册分布</h3><div class="empty">' + esc(e.message) + '</div>';
@@ -809,7 +824,8 @@
           '<span class="k">创建时间</span><span class="v">' + esc(fmt(detail.createTime)) + '</span>' +
           '<span class="k">介绍</span><span class="v">' + esc(detail.details || '-') + '</span></div>' +
           '<div class="member-head"><h3>成员管理</h3>' +
-          (isAdmin() ? '<button class="small primary" id="member-add">添加成员</button>' : '') + '</div>' +
+          (isAdmin() ? '<button class="small" id="member-refresh">刷新</button>' +
+            '<button class="small primary" id="member-add">添加成员</button>' : '') + '</div>' +
           memberHtml,
           function () { return true; }, '关闭');
 
@@ -817,7 +833,10 @@
           var rows = await request('/api/team/' + team.id + '/member-rows');
           var box = $('#team-members');
           if (!box) return;
-          box.outerHTML = pageTable(['姓名', '账号', '班级', '角色', '手机号', '加入时间', '操作'], rows, function (m) {
+          // 空列表时 pageTable 返回的是 .empty 而不是 .table-wrap，
+          // 不能直接 replace 掉外层——否则 #team-members 会被连同删掉，
+          // 之后再加成员就永远刷新不出来（v1.8「加了人不显示」的根因）
+          box.outerHTML = '<div id="team-members">' + pageTable(['姓名', '账号', '班级', '角色', '手机号', '加入时间', '操作'], rows, function (m) {
             var acts = '';
             if (isAdmin()) {
               acts = '<button class="small" data-mact="role" data-mid="' + m.memberId + '">改角色</button>' +
@@ -826,7 +845,7 @@
             return '<tr><td>' + esc(m.userName || '-') + '</td><td>' + esc(m.account || '-') + '</td><td>' +
               esc(m.className || '-') + '</td><td>' + esc(ROLE_NAME[String(m.role)] || m.role) + '</td><td>' +
               esc(m.phone || '-') + '</td><td>' + esc(m.joinTime || '-') + '</td><td class="actions">' + acts + '</td></tr>';
-          }, '暂无成员').replace('<div class="table-wrap">', '<div class="table-wrap" id="team-members">');
+          }, '暂无成员：点右上角「添加成员」，按班级或姓名从花名册里选人') + '</div>';
 
           $$('#modal-root [data-mact]').forEach(function (btn) {
             var mid = btn.getAttribute('data-mid');
@@ -855,21 +874,29 @@
 
         await loadMembers();
 
+        var refreshBtn = $('#member-refresh');
+        if (refreshBtn) refreshBtn.onclick = function () { loadMembers(); };
+
         var addBtn = $('#member-add');
         if (addBtn) {
           addBtn.onclick = async function () {
             var classes = [];
+            var classError = '';
             try {
               var clsData = await request('/api/roster/admin-classes');
-              classes = clsData.classes || [];
-            } catch (e) { /* 班级下拉拿不到不阻塞 */ }
+              classes = (clsData && clsData.classes) || [];
+            } catch (e) {
+              classError = e.message || '班级列表加载失败';
+            }
 
             openModal('批量添加成员',
+              (classError ? '<div class="hint warn">' + esc(classError) + '，可直接输入班级名称。</div>' : '') +
               '<div class="batch-add-panel">' +
-                '<label class="field"><span>按班级筛选</span><select id="add-class">' +
-                  '<option value="">全部班级</option>' +
-                  classes.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') +
-                '</select></label>' +
+                '<label class="field"><span>按班级筛选</span>' +
+                  '<input id="add-class" list="add-class-list" placeholder="选择班级，或直接输入（如 24化工工艺2班）" autocomplete="off">' +
+                  '<datalist id="add-class-list">' +
+                    classes.map(function (c) { return '<option value="' + esc(c) + '"></option>'; }).join('') +
+                  '</datalist></label>' +
                 '<label class="field"><span>按姓名 / 手机号搜索</span>' +
                   '<div class="row-inline"><input id="add-keyword" placeholder="输入学生姓名或手机号">' +
                   '<button id="add-search">搜索</button></div></label>' +
@@ -886,7 +913,7 @@
                   '<option value="3">指导教师</option></select></label>' +
               '</div>',
               async function () {
-                var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked');
+                var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked:not([disabled])');
                 if (!checked.length) { toast('请先选择学生', 'err'); return false; }
                 var ids = Array.prototype.map.call(checked, function (box) { return Number(box.value); });
                 var data = await request('/api/team/' + team.id + '/members/batch-add', {
@@ -894,49 +921,50 @@
                   body: { rosterIds: ids, role: $('#member-role').value }
                 });
                 toast('已加入 ' + data.added + ' 名成员' +
-                  (data.skipped ? '，跳过 ' + data.skipped + ' 名（已在社团中）' : ''));
-                setTimeout(loadMembers, 300);
-                return true;
+                  (data.skipped ? '，跳过 ' + data.skipped + ' 名（已在社团中或数据有误）' : ''));
+                // 关掉添加弹窗后立刻重开详情，让成员列表当场刷新，
+                // 避免“加完看不到人、以为没成功”
+                setTimeout(function () { showTeamDetail(team); }, 200);
+                return false;
               }, '批量加入');
 
             var candidatesBox = $('#add-candidates');
 
             function syncCount() {
-              var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked');
+              var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked:not([disabled])');
               var counter = $('#add-count');
               if (counter) counter.textContent = '已选 ' + checked.length + ' 人';
             }
 
             async function searchCandidates() {
-              var className = $('#add-class').value;
-              var keyword = $('#add-keyword').value.trim();
+              var className = ($('#add-class').value || '').trim();
+              var keyword = ($('#add-keyword').value || '').trim();
               if (!className && !keyword) {
-                candidatesBox.innerHTML = '<div class="empty">请选择班级或输入关键字</div>';
+                candidatesBox.innerHTML = '<div class="empty">请选择班级或输入姓名 / 手机号</div>';
                 return;
               }
               candidatesBox.innerHTML = '<div class="loading">搜索中...</div>';
               try {
-                var data = await request('/api/roster/list', {
-                  query: {
-                    currentPage: 1, pageSize: 100,
-                    className: className || undefined,
-                    keyword: keyword || undefined
-                  }
+                var data = await request('/api/team/' + team.id + '/member-candidates', {
+                  query: { className: className || undefined, keyword: keyword || undefined, limit: 300 }
                 });
-                var rows = data.records || [];
+                var rows = (data && data.rows) || [];
                 if (!rows.length) {
-                  candidatesBox.innerHTML = '<div class="empty">没有匹配的学生</div>';
+                  candidatesBox.innerHTML = '<div class="empty">没有匹配的学生，' +
+                    '请确认班级名称是否完整（可在「学生花名册」里查看班级全称）</div>';
                   syncCount();
                   return;
                 }
                 candidatesBox.innerHTML = '<div class="batch-add-list">' + rows.map(function (r) {
-                  return '<label class="batch-add-row">' +
-                    '<input type="checkbox" data-roster="' + r.id + '">' +
+                  return '<label class="batch-add-row' + (r.inTeam ? ' disabled' : '') + '">' +
+                    '<input type="checkbox" data-roster="' + r.rosterId + '"' + (r.inTeam ? ' disabled' : '') + '>' +
                     '<span class="name">' + esc(r.realName) + '</span>' +
                     '<span class="cls">' + esc(r.className || '-') + '</span>' +
                     '<span class="cls">' + esc(r.phone || '') + '</span>' +
+                    (r.inTeam ? '<span class="tag-in">已加入</span>' : '') +
                     '</label>';
-                }).join('') + '</div>';
+                }).join('') + '</div>' +
+                  '<div class="hint">共 ' + rows.length + ' 人，已加入本社团的会置灰、不可重复勾选。</div>';
                 $$('#add-candidates input[type=checkbox]').forEach(function (box) {
                   box.onchange = syncCount;
                 });
@@ -948,9 +976,10 @@
 
             $('#add-search').onclick = searchCandidates;
             $('#add-class').onchange = searchCandidates;
+            $('#add-class').onkeydown = function (e) { if (e.key === 'Enter') searchCandidates(); };
             $('#add-keyword').onkeydown = function (e) { if (e.key === 'Enter') searchCandidates(); };
             $('#add-select-all').onclick = function () {
-              $$('#add-candidates input[type=checkbox]').forEach(function (box) { box.checked = true; });
+              $$('#add-candidates input[type=checkbox]:not([disabled])').forEach(function (box) { box.checked = true; });
               syncCount();
             };
             $('#add-clear').onclick = function () {
@@ -1037,6 +1066,192 @@
 
   /* ---------------- 新闻活动 ---------------- */
 
+  /* ---------------- Markdown 正文编辑器 ---------------- */
+
+  /**
+   * Markdown → 安全 HTML
+   *
+   * <p>用内置的 marked 解析、DOMPurify 净化（不依赖外网 CDN，离线也能用）。
+   * breaks: true 是为了兼容历史纯文本正文——老内容里的换行仍然会显示成换行。
+   */
+  function renderMarkdown(text) {
+    var source = text === null || text === undefined ? '' : String(text);
+    if (!window.marked || !window.DOMPurify) {
+      return '<div style="white-space:pre-wrap">' + esc(source) + '</div>';
+    }
+    try {
+      var html = window.marked.parse(source, { gfm: true, breaks: true });
+      return window.DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
+    } catch (e) {
+      return '<div style="white-space:pre-wrap">' + esc(source) + '</div>';
+    }
+  }
+
+  /** 编辑器骨架：工具栏 + 输入区 + 实时预览 + 字数统计 */
+  function markdownEditorHtml(initialValue) {
+    var toolbar = [
+      ['bold', 'B', '粗体（Ctrl+B）', 'b'],
+      ['italic', 'I', '斜体（Ctrl+I）', 'i'],
+      ['h2', 'H2', '二级标题', ''],
+      ['h3', 'H3', '三级标题', ''],
+      ['ul', '• 列表', '无序列表', ''],
+      ['ol', '1. 列表', '有序列表', ''],
+      ['quote', '引用', '引用段落', ''],
+      ['code', '代码', '代码块', ''],
+      ['table', '表格', '插入表格', ''],
+      ['link', '链接', '插入链接', ''],
+      ['image', '图片', '插入图片', '']
+    ].map(function (item) {
+      return '<button type="button" data-md-cmd="' + item[0] + '" title="' + esc(item[2]) + '">' + item[1] + '</button>';
+    }).join('');
+
+    return '<div class="md-editor mode-split">' +
+      '<div class="md-toolbar">' + toolbar + '<span class="spacer"></span>' +
+        '<button type="button" class="small" data-md-mode="edit">编辑</button>' +
+        '<button type="button" class="small active" data-md-mode="split">分栏</button>' +
+        '<button type="button" class="small" data-md-mode="preview">预览</button>' +
+      '</div>' +
+      '<div class="md-body">' +
+        '<textarea class="md-input" spellcheck="false" placeholder="在这里写正文，支持 Markdown：&#10;**加粗**、*斜体*、## 标题、- 列表、> 引用、| 表格 |&#10;也可以直接把截图粘贴到这里自动上传">' +
+        esc(initialValue || '') + '</textarea>' +
+        '<div class="md-preview markdown-body"></div>' +
+      '</div>' +
+      '<div class="md-foot"><span class="md-count">0 字</span><span class="spacer"></span>' +
+        '<span class="hint">正文存 Markdown 原文，手机端同样按 Markdown 渲染</span></div>' +
+      '<input class="md-file" type="file" accept="image/*" multiple hidden>' +
+      '</div>';
+  }
+
+  /** 绑定编辑器交互 */
+  function bindMarkdownEditor(root) {
+    if (!root) return;
+    var textarea = $('.md-input', root);
+    var preview = $('.md-preview', root);
+    var counter = $('.md-count', root);
+    var fileInput = $('.md-file', root);
+    if (!textarea || !preview) return;
+
+    function refresh() {
+      preview.innerHTML = renderMarkdown(textarea.value);
+      if (counter) counter.textContent = textarea.value.length + ' 字';
+    }
+
+    function surround(before, after, placeholder) {
+      var start = textarea.selectionStart;
+      var end = textarea.selectionEnd;
+      var value = textarea.value;
+      var selected = value.slice(start, end) || placeholder || '文本';
+      textarea.value = value.slice(0, start) + before + selected + after + value.slice(end);
+      textarea.selectionStart = start + before.length;
+      textarea.selectionEnd = start + before.length + selected.length;
+      textarea.focus();
+      refresh();
+    }
+
+    function prefixLines(prefix) {
+      var start = textarea.selectionStart;
+      var end = textarea.selectionEnd;
+      var value = textarea.value;
+      var lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      var lineEnd = value.indexOf('\n', end);
+      if (lineEnd < 0) lineEnd = value.length;
+      var block = value.slice(lineStart, lineEnd) || '内容';
+      var next = block.split('\n').map(function (line, i) {
+        return prefix.replace('{n}', i + 1) + line;
+      }).join('\n');
+      textarea.value = value.slice(0, lineStart) + next + value.slice(lineEnd);
+      textarea.selectionStart = lineStart;
+      textarea.selectionEnd = lineStart + next.length;
+      textarea.focus();
+      refresh();
+    }
+
+    function insertText(text) {
+      var start = textarea.selectionStart;
+      var value = textarea.value;
+      textarea.value = value.slice(0, start) + text + value.slice(textarea.selectionEnd);
+      textarea.selectionStart = textarea.selectionEnd = start + text.length;
+      textarea.focus();
+      refresh();
+    }
+
+    function uploadImage(file) {
+      if (!file) return;
+      var form = new FormData();
+      form.append('file', file);
+      request('/api/upload/uploadImage', { method: 'POST', body: form })
+        .then(function (url) {
+          var name = (file.name || '图片').replace(/\.[^.]+$/, '');
+          insertText('![' + name + '](' + url + ')');
+          toast('图片已插入');
+        })
+        .catch(function (e) { toast(e.message || '图片上传失败', 'err'); });
+    }
+
+    root.addEventListener('click', function (e) {
+      var cmdBtn = e.target.closest('[data-md-cmd]');
+      if (cmdBtn) {
+        e.preventDefault();
+        var cmd = cmdBtn.getAttribute('data-md-cmd');
+        if (cmd === 'bold') surround('**', '**', '加粗文字');
+        else if (cmd === 'italic') surround('*', '*', '斜体文字');
+        else if (cmd === 'h2') prefixLines('## ');
+        else if (cmd === 'h3') prefixLines('### ');
+        else if (cmd === 'ul') prefixLines('- ');
+        else if (cmd === 'ol') prefixLines('{n}. ');
+        else if (cmd === 'quote') prefixLines('> ');
+        else if (cmd === 'code') surround('\n```\n', '\n```\n', '代码');
+        else if (cmd === 'table') insertText('\n| 项目 | 内容 |\n| --- | --- |\n| 示例 | 示例 |\n');
+        else if (cmd === 'link') surround('[', '](https://)', '链接文字');
+        else if (cmd === 'image') {
+          if (fileInput) fileInput.click();
+        }
+        return;
+      }
+      var modeBtn = e.target.closest('[data-md-mode]');
+      if (modeBtn) {
+        e.preventDefault();
+        var mode = modeBtn.getAttribute('data-md-mode');
+        root.className = 'md-editor mode-' + mode;
+        $$('[data-md-mode]', root).forEach(function (b) {
+          b.classList.toggle('active', b.getAttribute('data-md-mode') === mode);
+        });
+        if (mode !== 'edit') refresh();
+      }
+    });
+
+    textarea.addEventListener('input', refresh);
+    textarea.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        surround('**', '**', '加粗文字');
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        surround('*', '*', '斜体文字');
+      }
+    });
+    textarea.addEventListener('paste', function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image/') === 0) {
+          var file = items[i].getAsFile();
+          if (file) {
+            e.preventDefault();
+            uploadImage(file);
+            return;
+          }
+        }
+      }
+    });
+    if (fileInput) {
+      fileInput.addEventListener('change', function () {
+        Array.prototype.slice.call(fileInput.files || []).forEach(uploadImage);
+        fileInput.value = '';
+      });
+    }
+    refresh();
+  }
+
   async function pageNews(main) {
     main.innerHTML = head('新闻活动', '活动、新闻与公告的统一管理',
       isAdmin() ? '<button class="primary" id="news-add">发布内容</button>' : '') +
@@ -1101,7 +1316,9 @@
           '<span class="k">名额</span><span class="v">' + esc(n.maxParticipants || 0) + '</span>' +
           '<span class="k">浏览量</span><span class="v">' + esc(n.viewCount) + '</span>' +
           '<span class="k">创建时间</span><span class="v">' + esc(fmt(n.createTime)) + '</span></div>' +
-          '<div class="hint" style="white-space:pre-wrap">' + esc(n.details || '无正文') + '</div>',
+          (n.details && String(n.details).trim()
+            ? '<div class="markdown-body">' + renderMarkdown(n.details) + '</div>'
+            : '<div class="hint">暂无正文</div>'),
           function () { return true; }, '关闭');
       } catch (e) { toast(e.message, 'err'); }
     }
@@ -1118,28 +1335,64 @@
     }
 
     function openNewsForm(row, done) {
-      var fields = [
-        { name: 'title', label: '标题', required: true },
-        { name: 'type', label: '类型', type: 'select', options: [
-          { value: '0', label: '活动' }, { value: '1', label: '新闻' }, { value: '2', label: '公告' }
-        ] },
-        { name: 'teamId', label: '所属社团ID（留空为平台）', type: 'number' },
-        { name: 'image', label: '封面地址' },
-        { name: 'hasTop', label: '是否置顶', type: 'select', options: [
-          { value: '0', label: '否' }, { value: '1', label: '是' }
-        ] },
-        { name: 'status', label: '状态', type: 'select-number', options: [
-          { value: '1', label: '已发布' }, { value: '0', label: '草稿' }
-        ] },
-        { name: 'maxParticipants', label: '活动名额（0 不限）', type: 'number' },
-        { name: 'details', label: '正文', type: 'textarea' }
-      ];
-      var initial = row ? Object.assign({}, row) : { type: '1', status: 1, hasTop: '0', maxParticipants: 0 };
-      openFormModal(row ? '编辑内容' : '发布内容', fields, initial, async function (payload) {
+      var n = row || {};
+      var body =
+        '<div class="grid cols-2" style="gap:0 16px">' +
+          '<label class="field"><span>标题 *</span><input id="news-f-title" value="' + esc(n.title || '') + '"></label>' +
+          '<label class="field"><span>类型</span><select id="news-f-type">' +
+            [['0', '活动'], ['1', '新闻'], ['2', '公告']].map(function (o) {
+              return '<option value="' + o[0] + '"' +
+                (String(n.type === undefined ? '1' : n.type) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+            }).join('') + '</select></label>' +
+          '<label class="field"><span>所属社团</span><select id="news-f-team">' +
+            '<option value="">平台（不限社团）</option></select></label>' +
+          '<label class="field"><span>封面地址（可留空）</span><input id="news-f-image" value="' + esc(n.image || '') +
+            '" placeholder="/images/xxx.png"></label>' +
+          '<label class="field"><span>是否置顶</span><select id="news-f-top">' +
+            '<option value="0"' + (String(n.hasTop || '0') === '0' ? ' selected' : '') + '>否</option>' +
+            '<option value="1"' + (String(n.hasTop || '0') === '1' ? ' selected' : '') + '>是</option></select></label>' +
+          '<label class="field"><span>状态</span><select id="news-f-status">' +
+            '<option value="1"' + (Number(n.status === undefined ? 1 : n.status) === 1 ? ' selected' : '') + '>已发布</option>' +
+            '<option value="0"' + (Number(n.status) === 0 ? ' selected' : '') + '>草稿</option></select></label>' +
+          '<label class="field"><span>活动名额（0 表示不限）</span><input id="news-f-max" type="number" min="0" value="' +
+            esc(n.maxParticipants || 0) + '"></label>' +
+        '</div>' +
+        '<div class="field-label"><span>正文</span><span class="hint" style="margin:0">支持 Markdown，可直接粘贴截图</span></div>' +
+        markdownEditorHtml(n.details || '');
+
+      openModal(row ? '编辑内容' : '发布内容', body, async function (root) {
+        var title = $('#news-f-title', root).value.trim();
+        if (!title) {
+          toast('请填写标题', 'err');
+          return false;
+        }
+        var teamIdValue = $('#news-f-team', root).value;
+        var payload = {
+          title: title,
+          type: $('#news-f-type', root).value,
+          teamId: teamIdValue ? Number(teamIdValue) : null,
+          image: $('#news-f-image', root).value.trim(),
+          hasTop: $('#news-f-top', root).value,
+          status: Number($('#news-f-status', root).value),
+          maxParticipants: Number($('#news-f-max', root).value) || 0,
+          details: $('.md-input', root).value
+        };
         await request('/api/news', { method: row ? 'PUT' : 'POST', body: payload });
         toast(row ? '已保存' : '已发布');
         done();
-      });
+        return true;
+      }, row ? '保存' : '发布');
+
+      bindMarkdownEditor($('.md-editor'));
+
+      getTeams().then(function (teams) {
+        var select = $('#news-f-team');
+        if (!select) return;
+        select.innerHTML = '<option value="">平台（不限社团）</option>' + (teams || []).map(function (t) {
+          return '<option value="' + esc(t.id) + '"' +
+            (String(n.teamId || '') === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>';
+        }).join('');
+      }).catch(function () { /* 社团列表拉不到时保持"平台" */ });
     }
 
     $('#news-search').onclick = load;
@@ -1158,16 +1411,19 @@
         '<label class="field"><span>学期</span><select id="roster-semester"><option value="">全部学期</option></select></label>' +
         '<label class="field"><span>班级</span><select id="roster-class"><option value="">全部班级</option></select></label>' +
         '<label class="field"><span>社团</span><select id="roster-team"><option value="">全部社团</option></select></label>' +
-        '<label class="field"><span>关键字</span><input id="roster-name" placeholder="姓名 / 班级 / 手机号"></label>' +
+        '<label class="field"><span>关键字</span><input id="roster-name" placeholder="姓名 / 班级 / 学号 / 手机号"></label>' +
         '<label class="field"><span>状态</span><select id="roster-status"><option value="">全部</option>' +
         '<option value="1">启用</option><option value="0">停用</option></select></label>' +
         '<button id="roster-search">查询</button>' +
         '<span class="spacer"></span>' +
-        '<label class="field" style="min-width:170px"><span>Excel 导入</span><input id="roster-file" type="file" accept=".xlsx,.csv"></label>' +
+        '<label class="field" style="min-width:190px"><span>Excel / CSV 导入</span><input id="roster-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
         '<label class="field"><span>导入方式</span><select id="roster-mode">' +
-        '<option value="append">增量追加</option><option value="replace">按学期重建</option></select></label>' +
+        '<option value="append">增量追加</option><option value="update">按学号更新</option>' +
+        '<option value="replace">按学期重建</option></select></label>' +
         '<button id="roster-import">导入</button>' +
-      '</div><div id="roster-summary" class="hint inline"></div>' +
+      '</div><div class="hint">导入支持 .xlsx / .xls / .csv：列顺序不限，会自动识别姓名、班级、学号、手机号、身份证、性别；'
+        + '「每列一个班」的横排名单也能读，合并单元格会自动补全。导入前先预览，确认后才写库。</div>' +
+      '<div id="roster-summary" class="hint inline"></div>' +
       '<div id="roster-table"><div class="loading">加载中...</div></div></div>';
 
     var currentPage = 1;
@@ -1186,8 +1442,9 @@
     async function loadClasses() {
       try {
         var semester = $('#roster-semester').value;
-        var list = await request('/api/roster/admin-classes', { query: { semester: semester } });
-        $('#roster-class').innerHTML = '<option value="">全部班级</option>' + (list || []).map(function (c) {
+        var data = await request('/api/roster/admin-classes', { query: { semester: semester } });
+        var list = (data && data.classes) || [];
+        $('#roster-class').innerHTML = '<option value="">全部班级</option>' + list.map(function (c) {
           return '<option value="' + esc(c) + '">' + esc(c) + '</option>';
         }).join('');
       } catch (e) { /* 忽略 */ }
@@ -1221,9 +1478,9 @@
         $('#roster-summary').textContent = '共 ' + num(data.total) + ' 名学生' +
           (rows.length ? '，本页 ' + rows.length + ' 条' : '');
         $('#roster-table').innerHTML = pageTable(
-          ['ID', '学期', '班级', '姓名', '性别', '手机号', '所属社团', '身份证', '状态', '操作'], rows, function (r) {
+          ['ID', '学期', '班级', '学号', '姓名', '性别', '手机号', '所属社团', '身份证', '状态', '操作'], rows, function (r) {
             return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.semester) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + r.id + '">' +
-              esc(r.className) + '</a></td><td>' + esc(r.realName) + '</td><td>' + esc(r.gender || '-') +
+              esc(r.className) + '</a></td><td>' + esc(r.studentNo || '-') + '</td><td>' + esc(r.realName) + '</td><td>' + esc(r.gender || '-') +
               '</td><td>' + esc(r.phone || '-') + '</td><td>' + (r.teamNames
                 ? esc(r.teamNames)
                 : '<span class="hint">未加入</span>') +
@@ -1328,6 +1585,7 @@
           '<span class="k">ID</span><span class="v">' + esc(r.id) + '</span>' +
           '<span class="k">学期</span><span class="v">' + esc(r.semester) + '</span>' +
           '<span class="k">班级</span><span class="v">' + esc(r.className) + '</span>' +
+          '<span class="k">学号</span><span class="v">' + esc(r.studentNo || '未录入') + '</span>' +
           '<span class="k">姓名</span><span class="v">' + esc(r.realName) + '</span>' +
           '<span class="k">性别</span><span class="v">' + esc(r.gender || '-') + '</span>' +
           '<span class="k">手机号</span><span class="v">' + esc(r.phone || '未录入') + '</span>' +
@@ -1371,6 +1629,7 @@
         { name: 'semester', label: '学期', required: true, placeholder: '如 2025-2026-1' },
         { name: 'className', label: '班级', required: true },
         { name: 'realName', label: '姓名', required: true },
+        { name: 'studentNo', label: '学号（可留空）', placeholder: '各类名单里最可靠的识别依据' },
         { name: 'gender', label: '性别', type: 'select', options: [
           { value: '', label: '未填' }, { value: '男', label: '男' }, { value: '女', label: '女' }
         ] },
@@ -1428,26 +1687,126 @@
       window.open(buildUrl('/api/roster/template', {}), '_blank');
     };
 
+    /** 把错误明细导出成 CSV（带 BOM，Excel 打开不乱码） */
+    function downloadErrors(errors, prefix) {
+      if (!errors || !errors.length) return;
+      var lines = ['行号,班级,学号,姓名,原因'];
+      errors.forEach(function (e) {
+        lines.push([e.row, e.className, e.studentNo, e.realName, e.msg].map(function (v) {
+          var text = v === null || v === undefined ? '' : String(v);
+          return '"' + text.replace(/"/g, '""') + '"';
+        }).join(','));
+      });
+      var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (prefix || '导入错误明细') + '-' + ymd(new Date(), false) + '.csv';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }
+
+    /** 导入结果弹窗：成功/失败/更新条数 + 错误明细（可下载） */
+    function showImportResult(data) {
+      var errors = data.errors || [];
+      var list = errors.slice(0, 30).map(function (e) {
+        return '第 ' + esc(e.row) + ' 行：' + esc(e.msg) +
+          (e.realName ? '（' + esc(e.className || '') + ' · ' + esc(e.realName) + '）' : '');
+      }).join('<br>');
+      openModal('导入结果',
+        '<div class="kv">' +
+        '<span class="k">学期</span><span class="v">' + esc(data.semester) + '</span>' +
+        '<span class="k">读取行数</span><span class="v">' + esc(data.total) + ' 行' +
+          (data.ignored ? '（另有 ' + esc(data.ignored) + ' 行汇总/标题已自动跳过）' : '') + '</span>' +
+        '<span class="k">新增</span><span class="v">' + esc(data.created) + ' 人</span>' +
+        '<span class="k">更新</span><span class="v">' + esc(data.updated) + ' 人</span>' +
+        '<span class="k">失败</span><span class="v">' + esc(data.failed) + ' 人</span>' +
+        '</div>' +
+        (list
+          ? '<div class="hint">失败明细（最多显示 30 条，共 ' + errors.length + ' 条）：<br>' + list + '</div>'
+          : '<div class="hint">全部处理成功，没有失败行。</div>'),
+        function () { return true; }, '关闭');
+      var foot = $('#modal-foot-extra');
+      if (foot && errors.length) {
+        foot.innerHTML = '<button class="small" id="import-errors-download">下载错误明细</button>';
+        $('#import-errors-download').onclick = function () { downloadErrors(errors, '花名册导入错误'); };
+      }
+      load();
+    }
+
+    /** 导入入口：先预览（读到了哪些列 / 会新增多少），确认后再真正写库 */
     $('#roster-import').onclick = async function () {
       var input = $('#roster-file');
-      if (!input.files || !input.files.length) return toast('请先选择 Excel 文件', 'err');
-      var form = new FormData();
-      form.append('file', input.files[0]);
-      form.append('mode', $('#roster-mode').value);
-      if ($('#roster-semester').value) form.append('semester', $('#roster-semester').value);
+      if (!input.files || !input.files.length) return toast('请先选择 Excel 或 CSV 文件', 'err');
+      var file = input.files[0];
+      var mode = $('#roster-mode').value;
+      var semester = $('#roster-semester').value;
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = '解析中…';
+
+      function form() {
+        var fd = new FormData();
+        fd.append('file', file);
+        fd.append('mode', mode);
+        if (semester) fd.append('semester', semester);
+        return fd;
+      }
+
       try {
-        var data = await request('/api/roster/import', { method: 'POST', body: form });
-        var errors = (data.errors || []).slice(0, 20).map(function (e) {
-          return '第 ' + e.row + ' 行：' + e.msg;
-        }).join('<br>');
-        openModal('导入结果',
-          '<div class="kv"><span class="k">总行数</span><span class="v">' + esc(data.total) + '</span>' +
-          '<span class="k">成功</span><span class="v">' + esc(data.success) + '</span>' +
-          '<span class="k">失败</span><span class="v">' + esc(data.failed) + '</span></div>' +
-          (errors ? '<div class="hint">' + errors + '</div>' : '<div class="hint">全部导入成功</div>'),
-          function () { return true; }, '关闭');
-        load();
-      } catch (e) { toast(e.message, 'err'); }
+        var preview = await request('/api/roster/import', {
+          method: 'POST', body: (function () { var fd = form(); fd.append('preview', 'true'); return fd; })()
+        });
+
+        var mappingText = Object.keys(preview.mapping || {}).map(function (field) {
+          var label = { realName: '姓名', studentNo: '学号', className: '班级', gender: '性别', idCard: '身份证号', phone: '手机号' }[field] || field;
+          return label + ' ← ' + preview.mapping[field];
+        }).join('，');
+
+        var samples = (preview.samples || []).map(function (s) {
+          return '<tr><td>' + esc(s.row) + '</td><td>' + esc(s.className) + '</td><td>' + esc(s.studentNo || '-') +
+            '</td><td>' + esc(s.realName) + '</td><td>' + esc(s.gender || '-') + '</td><td>' + esc(s.phone || '-') +
+            '</td><td>' + esc(s.status) + '</td></tr>';
+        }).join('');
+
+        var body = '<div class="kv">' +
+          '<span class="k">文件格式</span><span class="v">' + esc(preview.format) +
+            (preview.sheetCount > 1 ? '（共 ' + esc(preview.sheetCount) + ' 张表，已选「' + esc(preview.sheetName) + '」）' : '（' + esc(preview.sheetName) + '）') + '</span>' +
+          '<span class="k">表头位置</span><span class="v">' +
+            (preview.headerFound ? '第 ' + esc(preview.headerRowNo) + ' 行' : '未找到表头，已按常见顺序猜测') + '</span>' +
+          '<span class="k">识别到的列</span><span class="v">' + esc(mappingText || '未识别') + '</span>' +
+          '<span class="k">有效数据</span><span class="v">' + esc(preview.total) + ' 行' +
+            (preview.ignored ? '（另有 ' + esc(preview.ignored) + ' 行已跳过）' : '') + '</span>' +
+          '<span class="k">将处理</span><span class="v">新增 ' + esc(preview.willCreate) + ' 人，已存在 ' +
+            esc(preview.willUpdate) + ' 人，读取有误 ' + esc(preview.invalid) + ' 行</span>' +
+          '</div>' +
+          ((preview.warnings || []).length
+            ? '<div class="hint">' + preview.warnings.map(esc).join('<br>') + '</div>' : '') +
+          (samples ? '<div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr>' +
+            '<th>行号</th><th>班级</th><th>学号</th><th>姓名</th><th>性别</th><th>手机号</th><th>状态</th>' +
+            '</tr></thead><tbody>' + samples + '</tbody></table></div>' : '') +
+          '<div class="hint inline">以上只是预览，还没有写入数据库。确认无误后点「确认导入」。' +
+          (preview.invalid ? '读取有误的行不会被导入。' : '') + '</div>';
+
+        openModal('导入预览：' + file.name, body, async function () {
+          var data = await request('/api/roster/import', {
+            method: 'POST', body: (function () { var fd = form(); return fd; })()
+          });
+          setTimeout(function () { showImportResult(data); }, 120);
+          return true;
+        }, '确认导入');
+        if (preview.invalid) {
+          var foot = $('#modal-foot-extra');
+          if (foot) {
+            foot.innerHTML = '<button class="small" id="preview-errors-download">下载错误明细</button>';
+            $('#preview-errors-download').onclick = function () { downloadErrors(preview.errors, '花名册预览错误'); };
+          }
+        }
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '导入';
+      }
     };
 
     await loadSemesters();
@@ -1717,7 +2076,7 @@
     var teams = [];
     try { teams = await getTeams(); } catch (e) { /* 忽略 */ }
 
-    main.innerHTML = head('考勤报表', '手动调取数据、手动生成报表；也可设置定时自动生成') +
+    main.innerHTML = head('考勤报表', '手动调取数据、手动生成报表；定时自动生成在「系统配置 → 报表自动生成」里设置') +
       '<div class="card"><h3>手动生成</h3>' +
         '<div class="toolbar toolbar-wrap">' +
           '<label class="field"><span>周期类型</span><select id="report-period">' +
@@ -2011,60 +2370,267 @@
 
   /* ---------------- 系统配置 ---------------- */
 
+  var CFG_WEEK_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+  /**
+   * 系统配置页：后端下发「分组 + 中文标签 + 控件类型 + 默认值」，这里直接渲染成
+   * 开关 / 下拉 / 数字 / 文本框，用户不用再面对 cfg_key 键值对；
+   * 报表周期单独用图形化卡片，界面上不出现 cron 表达式。
+   */
   async function pageConfig(main) {
-    main.innerHTML = head('系统配置', '键值对配置与报表自动生成周期') +
-      '<div class="card"><h3>配置项</h3><div id="config-list"><div class="loading">加载中...</div></div>' +
-      '<button class="primary" id="config-save" style="margin-top:12px">保存配置</button></div>' +
-      '<div class="card" id="report-card"><h3>报表周期（自动生成）</h3><div class="loading">加载中...</div></div>';
+    main.innerHTML = head('系统配置', '分组图形化设置，改完点「保存」立即生效',
+      '<button class="small" id="config-refresh">刷新</button>') +
+      '<div id="config-groups"><div class="card"><div class="loading">加载中...</div></div></div>' +
+      '<div class="card" id="report-card"><h3>报表自动生成</h3><div class="loading">加载中...</div></div>' +
+      '<div id="config-unknown"></div>';
+
+    $('#config-refresh').onclick = function () { pageConfig($('#main')); };
 
     try {
-      var configs = await request('/api/config');
-      $('#config-list').innerHTML = pageTable(['配置键', '配置值', '备注', '更新时间'], configs || [], function (c) {
-        return '<tr><td>' + esc(c.cfgKey) + '</td><td><input data-key="' + esc(c.cfgKey) + '" value="' + esc(c.cfgValue) + '"></td>' +
-          '<td>' + esc(c.remark || '-') + '</td><td>' + esc(fmt(c.updateTime)) + '</td></tr>';
-      }, '暂无配置');
+      var schema = await request('/api/config/schema');
+      renderConfigGroups(schema || {});
+    } catch (e) {
+      $('#config-groups').innerHTML = '<div class="card"><div class="empty">' + esc(e.message) + '</div></div>';
+    }
 
-      $('#config-save').onclick = async function () {
-        var values = {};
-        $$('#config-list input[data-key]').forEach(function (input) {
-          values[input.getAttribute('data-key')] = input.value;
-        });
-        try {
-          await request('/api/config', { method: 'PUT', body: { configs: values } });
-          toast('配置已保存');
-        } catch (e) { toast(e.message, 'err'); }
-      };
-    } catch (e) { $('#config-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+    loadReportCard();
+  }
 
+  /** 按控件类型渲染单个配置项的输入控件 */
+  function cfgControlHtml(item) {
+    var key = esc(item.key);
+    var value = item.value === undefined || item.value === null ? '' : String(item.value);
+    var ph = ' placeholder="' + esc(item.placeholder || '') + '"';
+    if (item.type === 'switch') {
+      return '<label class="switch"><input type="checkbox" data-cfg="' + key + '"' +
+        (value === 'true' ? ' checked' : '') + '><i></i></label>';
+    }
+    if (item.type === 'select') {
+      return '<select data-cfg="' + key + '">' + (item.options || []).map(function (o) {
+        return '<option value="' + esc(o.value) + '"' + (String(o.value) === value ? ' selected' : '') +
+          '>' + esc(o.label) + '</option>';
+      }).join('') + '</select>';
+    }
+    if (item.type === 'number') {
+      return '<input type="number" data-cfg="' + key + '" value="' + esc(value) + '"' +
+        (item.min === null || item.min === undefined ? '' : ' min="' + esc(item.min) + '"') +
+        (item.max === null || item.max === undefined ? '' : ' max="' + esc(item.max) + '"') + ph + '>';
+    }
+    if (item.type === 'textarea') {
+      return '<textarea data-cfg="' + key + '"' + ph + '>' + esc(value) + '</textarea>';
+    }
+    return '<input type="text" data-cfg="' + key + '" value="' + esc(value) + '"' + ph + '>';
+  }
+
+  /** 渲染分组卡片 + 未归类项 */
+  function renderConfigGroups(schema) {
+    var groups = schema.groups || [];
+    $('#config-groups').innerHTML = groups.map(function (group) {
+      var rows = (group.items || []).map(function (item) {
+        return '<div class="cfg-item">' +
+          '<div class="cfg-label">' + esc(item.label) +
+          (item.changed ? '<span class="badge info cfg-changed">已改过</span>' : '') + '</div>' +
+          '<div class="cfg-ctrl">' + cfgControlHtml(item) + '</div>' +
+          (item.hint ? '<div class="cfg-hint">' + esc(item.hint) + '</div>' : '') +
+          '</div>';
+      }).join('');
+      return '<div class="card cfg-card">' +
+        '<h3>' + esc(group.name) + '</h3>' +
+        (group.description ? '<div class="hint inline">' + esc(group.description) + '</div>' : '') +
+        '<div class="cfg-list">' + rows + '</div>' +
+        '<div class="row-inline">' +
+        '<button class="primary" data-save-group="' + esc(group.key) + '">保存「' + esc(group.name) + '」</button>' +
+        '<button class="small" data-reset-group="' + esc(group.key) + '">恢复本组默认</button>' +
+        '</div></div>';
+    }).join('') || '<div class="card"><div class="empty">暂无可配置项</div></div>';
+
+    $$('#config-groups [data-save-group]').forEach(function (btn) {
+      btn.onclick = function () { saveConfigGroup(btn); };
+    });
+    $$('#config-groups [data-reset-group]').forEach(function (btn) {
+      btn.onclick = function () { resetConfigGroup(btn); };
+    });
+
+    var unknown = schema.unknown || [];
+    if (!unknown.length) {
+      $('#config-unknown').innerHTML = '';
+      return;
+    }
+    $('#config-unknown').innerHTML = '<div class="card cfg-card"><h3>其它配置</h3>' +
+      '<div class="hint inline">这些是数据库里已有、但还没归入上面分组的配置项。这里同样可以直接修改，保证任何配置都找得到编辑入口。</div>' +
+      '<div class="cfg-list">' + unknown.map(function (u) {
+        return '<div class="cfg-item"><div class="cfg-label">' + esc(u.key) +
+          (u.remark ? '<span class="cfg-note">' + esc(u.remark) + '</span>' : '') + '</div>' +
+          '<div class="cfg-ctrl"><input type="text" data-cfg="' + esc(u.key) + '" value="' + esc(u.value) + '"></div>' +
+          '</div>';
+      }).join('') + '</div>' +
+      '<div class="row-inline"><button class="primary" id="config-save-unknown">保存其它配置</button></div></div>';
+    $('#config-save-unknown').onclick = function () { saveConfigGroup(this, '#config-unknown'); };
+  }
+
+  /** 保存某个卡片内所有配置项 */
+  async function saveConfigGroup(btn, scopeSelector) {
+    var card = scopeSelector ? $(scopeSelector) : btn.closest('.cfg-card');
+    var values = {};
+    $$('[data-cfg]', card).forEach(function (el) {
+      var key = el.getAttribute('data-cfg');
+      values[key] = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
+    });
+    if (!Object.keys(values).length) {
+      toast('没有需要保存的配置', 'err');
+      return;
+    }
+    btn.disabled = true;
+    try {
+      await request('/api/config', { method: 'PUT', body: { configs: values } });
+      toast('已保存');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /** 恢复本组默认值 */
+  function resetConfigGroup(btn) {
+    var card = btn.closest('.cfg-card');
+    var keys = $$('[data-cfg]', card).map(function (el) { return el.getAttribute('data-cfg'); });
+    confirmAction('恢复这一组的默认设置？当前填写的值会被覆盖。', async function () {
+      await request('/api/config/reset', { method: 'POST', body: { keys: keys } });
+      toast('已恢复默认');
+      pageConfig($('#main'));
+    });
+  }
+
+  /** 生成 时 / 分 下拉 */
+  function cfgTimeOptions(selected, max) {
+    var out = '';
+    for (var i = 0; i <= max; i++) {
+      out += '<option value="' + i + '"' + (i === Number(selected) ? ' selected' : '') + '>' +
+        (i < 10 ? '0' + i : i) + '</option>';
+    }
+    return out;
+  }
+
+  async function loadReportCard() {
     try {
       var schedule = await request('/api/config/report-schedule');
-      $('#report-card').innerHTML = '<h3>报表周期（自动生成）</h3><div class="kv">' +
-        '<span class="k">Cron</span><span class="v">' + esc(schedule.cron) + '</span>' +
-        '<span class="k">周期类型</span><span class="v">' + esc(schedule.periodType) + '</span>' +
-        '<span class="k">启用</span><span class="v">' + (schedule.enabled ? '是' : '否') + '</span></div>' +
-        '<div class="hint inline">定时任务按上面的周期自动生成考勤报表；临时补报表请到「考勤报表」手动调取数据并生成。</div>' +
-        '<div class="row-inline"><button id="report-edit">编辑周期</button>' +
-        '<button id="report-goto">去手动生成报表</button></div>';
-      $('#report-edit').onclick = function () {
-        var fields = [
-          { name: 'cron', label: 'Cron 表达式', required: true },
-          { name: 'periodType', label: '周期类型', type: 'select', options: [
-            { value: 'daily', label: '每日' }, { value: 'weekly', label: '每周' }, { value: 'monthly', label: '每月' }
-          ] },
-          { name: 'enabled', label: '启用', type: 'select', options: [
-            { value: 'true', label: '是' }, { value: 'false', label: '否' }
-          ] }
-        ];
-        openFormModal('编辑报表周期', fields, Object.assign({}, schedule, { enabled: String(schedule.enabled) }),
-          async function (payload) {
-            payload.enabled = payload.enabled === 'true';
-            await request('/api/config/report-schedule', { method: 'PUT', body: payload });
-            toast('已保存');
-            pageConfig($('#main'));
-          });
-      };
-      $('#report-goto').onclick = function () { location.hash = '#/reports'; };
-    } catch (e) { $('#report-card').innerHTML = '<h3>报表周期</h3><div class="empty">' + esc(e.message) + '</div>'; }
+      renderReportCard(schedule || {});
+    } catch (e) {
+      var box = $('#report-card');
+      if (box) box.innerHTML = '<h3>报表自动生成</h3><div class="empty">' + esc(e.message) + '</div>';
+    }
+  }
+
+  /** 报表自动生成：全图形化，界面不出现 cron */
+  function renderReportCard(s) {
+    var enabled = !!s.enabled;
+    var freq = s.frequency || 'daily';
+    var dow = Number(s.dayOfWeek) || 1;
+    var dom = Number(s.dayOfMonth) || 1;
+    var hour = s.hour === undefined || s.hour === null ? 2 : Number(s.hour);
+    var minute = s.minute === undefined || s.minute === null ? 0 : Number(s.minute);
+    var nextRuns = s.nextRuns || [];
+
+    var domOptions = '';
+    for (var d = 1; d <= 28; d++) {
+      domOptions += '<option value="' + d + '"' + (d === dom ? ' selected' : '') + '>' + d + ' 日</option>';
+    }
+
+    $('#report-card').innerHTML = '<h3>报表自动生成</h3>' +
+      '<div class="cfg-list">' +
+        '<div class="cfg-item"><div class="cfg-label">自动生成</div><div class="cfg-ctrl">' +
+          '<label class="switch"><input type="checkbox" id="rep-enabled"' + (enabled ? ' checked' : '') + '><i></i></label>' +
+        '</div><div class="cfg-hint">关闭后不再按时间自动生成，仍可点「立即生成一次」补报表。</div></div>' +
+
+        '<div class="cfg-item"><div class="cfg-label">多久生成一次</div><div class="cfg-ctrl">' +
+          '<select id="rep-frequency">' +
+          [['daily', '每天'], ['weekly', '每周'], ['monthly', '每月']].map(function (o) {
+            return '<option value="' + o[0] + '"' + (freq === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+          }).join('') + '</select></div></div>' +
+
+        '<div class="cfg-item" id="rep-dow-wrap"' + (freq === 'weekly' ? '' : ' style="display:none"') + '>' +
+          '<div class="cfg-label">星期几</div><div class="cfg-ctrl"><select id="rep-dow">' +
+          CFG_WEEK_NAMES.map(function (n, i) {
+            return '<option value="' + (i + 1) + '"' + (dow === i + 1 ? ' selected' : '') + '>' + n + '</option>';
+          }).join('') + '</select></div></div>' +
+
+        '<div class="cfg-item" id="rep-dom-wrap"' + (freq === 'monthly' ? '' : ' style="display:none"') + '>' +
+          '<div class="cfg-label">每月几号</div><div class="cfg-ctrl"><select id="rep-dom">' + domOptions + '</select></div>' +
+          '<div class="cfg-hint">只能选 1~28 号，避免 2 月没有 29~31 号导致当月漏生成。</div></div>' +
+
+        '<div class="cfg-item"><div class="cfg-label">几点生成</div><div class="cfg-ctrl cfg-time">' +
+          '<select id="rep-hour">' + cfgTimeOptions(hour, 23) + '</select><span>时</span>' +
+          '<select id="rep-minute">' + cfgTimeOptions(minute, 59) + '</select><span>分</span>' +
+        '</div><div class="cfg-hint">按服务器时间（北京时间 GMT+8）执行。</div></div>' +
+      '</div>' +
+
+      '<div class="hint inline">当前设置：<strong>' + esc(s.description || '每天 02:00') + '</strong> 自动生成，统计范围是<strong>' +
+      esc(s.periodText || '前一天') + '</strong>。' +
+      (s.simple === false ? ' 现有设置比较特殊，重新选一次「多久生成一次 + 时间」即可改成上面这种形式。' : '') + '</div>' +
+
+      (nextRuns.length
+        ? '<div class="kv cfg-next"><span class="k">下次生成</span><span class="v">' +
+          nextRuns.map(function (r) { return esc(r.time) + '（' + esc(r.text) + '）'; }).join('<br>') + '</span>' +
+          '<span class="k">上次统计范围</span><span class="v">' +
+          esc((s.lastPeriod && s.lastPeriod.from) || '-') + ' ~ ' + esc((s.lastPeriod && s.lastPeriod.to) || '-') +
+          '</span></div>'
+        : '') +
+
+      '<div class="row-inline">' +
+        '<button class="primary" id="rep-save">保存设置</button>' +
+        '<button id="rep-run-now">立即生成一次</button>' +
+        '<button class="small" id="rep-goto">去查看报表</button>' +
+      '</div><div id="rep-run-result"></div>';
+
+    $('#rep-frequency').onchange = function () {
+      $('#rep-dow-wrap').style.display = this.value === 'weekly' ? '' : 'none';
+      $('#rep-dom-wrap').style.display = this.value === 'monthly' ? '' : 'none';
+    };
+
+    $('#rep-save').onclick = async function () {
+      var btn = this;
+      btn.disabled = true;
+      try {
+        await request('/api/config/report-schedule', {
+          method: 'PUT',
+          body: {
+            enabled: $('#rep-enabled').checked,
+            frequency: $('#rep-frequency').value,
+            dayOfWeek: Number($('#rep-dow').value),
+            dayOfMonth: Number($('#rep-dom').value),
+            hour: Number($('#rep-hour').value),
+            minute: Number($('#rep-minute').value)
+          }
+        });
+        toast('报表设置已保存');
+        loadReportCard();
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    $('#rep-run-now').onclick = async function () {
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = '生成中…';
+      try {
+        var result = await request('/api/config/report-schedule/run-now', { method: 'POST' });
+        $('#rep-run-result').innerHTML = '<div class="hint inline">已按「' + esc(result.periodText) +
+          '」（' + esc(result.from) + ' ~ ' + esc(result.to) + '）生成 <strong>' + esc(result.generated) +
+          '</strong> 份报表。</div>';
+        toast('已生成 ' + result.generated + ' 份报表');
+      } catch (e) {
+        $('#rep-run-result').innerHTML = '<div class="hint inline">' + esc(e.message) + '</div>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '立即生成一次';
+      }
+    };
+
+    $('#rep-goto').onclick = function () { location.hash = '#/reports'; };
   }
 
   /* ---------------- 操作日志 / 管理员 / 连接设置 ---------------- */
@@ -2158,7 +2724,7 @@
         status: String(row.status === undefined || row.status === null ? 1 : row.status)
       }) : { status: '1' };
 
-      var headHtml = baseFields.slice(0, 4).map(function (f) { return fieldHtml(f, initial[f.name]); }).join('');
+      var headHtml = baseFields.map(function (f) { return fieldHtml(f, initial[f.name]); }).join('');
       var body = '<form id="admin-form">' + headHtml +
         '<div class="field-label"><span>权限配置</span>' +
           '<button type="button" class="small" id="perm-all">全选</button>' +
@@ -2307,83 +2873,156 @@
   /* ---------------- 数据管理（导出 / 导入 / 重置） ---------------- */
 
   async function pageData(main) {
-    // 数据重置与导入仅超管可执行；导出与概览普通管理员（有软件配置权限）也能用
+    // 导出与概览普通管理员可用；导入/重置只给超管
     var canDanger = isSuper();
-    main.innerHTML = head('数据管理', '导出备份、导入恢复、重置业务数据；重置为高危操作，需多层确认',
-      '<button id="data-export">导出备份</button>') +
-      '<div class="card"><h3>当前数据概览</h3>' +
-        '<div id="data-overview"><div class="loading">加载中...</div></div>' +
-        '<div class="hint">重置与导入会<b>清空并覆盖业务数据</b>（社团 / 成员 / 考勤 / 请假 / 报表 / 新闻 / 申请）。' +
-        '账号、权限与系统配置始终保留，不受影响。</div>' +
+    main.innerHTML = head('数据管理', '按模块导出、导入、重置；超管账号在任何操作下都会保留',
+      '<button id="data-export">导出所选</button>') +
+      '<div class="card"><h3>当前数据概览</h3><div id="data-overview"><div class="loading">加载中...</div></div></div>' +
+      '<div class="card"><h3>选择数据模块</h3>' +
+        '<div id="data-modules"><div class="loading">加载中...</div></div>' +
+        '<div class="row-inline" style="margin-top:10px">' +
+          '<button class="small" id="mod-all">全选</button>' +
+          '<button class="small" id="mod-none">全不选</button>' +
+          '<span class="spacer"></span><span class="hint inline" id="mod-hint">勾选本次要导出 / 导入 / 重置的数据范围</span>' +
+        '</div>' +
+        '<div class="hint">「账号与权限」只覆盖管理员与教师账号，学生账号由花名册派生、不受影响；' +
+        '<b>超管账号（含密码与全部权限）在任何导出、导入、重置中都会自动保留。</b></div>' +
       '</div>' +
       (canDanger
         ? '<div class="grid cols-2">' +
             '<div class="card"><h3>导入备份</h3>' +
-              '<div class="hint">选择此前导出的 JSON 备份文件，将覆盖当前业务数据。</div>' +
-              '<label class="field"><span>备份文件</span><input id="data-file" type="file" accept=".json"></label>' +
-              '<button id="data-import" class="danger">导入并覆盖</button>' +
+              '<div class="hint">选择此前本系统导出的 JSON 备份，按上方勾选的模块覆盖导入。' +
+              '导入前会显示备份的来源与条数，确认后才执行。</div>' +
+              '<label class="field"><span>备份文件（.json）</span><input id="data-file" type="file" accept=".json,application/json"></label>' +
+              '<button id="data-import" class="danger">导入并覆盖所选模块</button>' +
             '</div>' +
-            '<div class="card"><h3>重置业务数据</h3>' +
-              '<div class="danger-box">重置会清空全部业务数据，操作不可撤销。<br>' +
-              '如需保留现状，请先「导出备份」。</div>' +
-              '<button id="data-reset" class="danger">重置为初始状态</button>' +
+            '<div class="card"><h3>重置所选模块</h3>' +
+              '<div class="danger-box">重置会清空上方勾选模块的全部数据，操作不可撤销。<br>' +
+              '如需保留现状，请先「导出所选」。超管账号不会被删除。</div>' +
+              '<button id="data-reset" class="danger">重置所选模块</button>' +
             '</div>' +
           '</div>'
-        : '<div class="card"><div class="hint">导入与重置为高危操作，仅超级管理员可执行。' +
-          '如需重置，请联系超管。</div></div>');
+        : '<div class="card"><div class="hint">导入与重置为高危操作，仅超级管理员可执行。如需重置，请联系超管。</div></div>');
+
+    var modules = [];
+
+    async function loadModules() {
+      try {
+        modules = await request('/api/webui/data-modules') || [];
+        $('#data-modules').innerHTML = modules.map(function (m) {
+          return '<label class="data-module">' +
+            '<input type="checkbox" data-mod="' + esc(m.key) + '" checked>' +
+            '<span class="dm-main"><span class="dm-name">' + esc(m.name) + '</span>' +
+            '<span class="dm-desc">' + esc(m.description) + '</span></span>' +
+            '<span class="dm-count">' + num(m.count) + ' 条</span></label>';
+        }).join('') || '<div class="empty">暂无可管理的数据模块</div>';
+        syncHint();
+      } catch (e) {
+        $('#data-modules').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    }
+
+    function selectedModules() {
+      return $$('#data-modules input[data-mod]:checked').map(function (box) {
+        return box.getAttribute('data-mod');
+      });
+    }
+
+    function moduleName(key) {
+      var hit = modules.find(function (m) { return m.key === key; });
+      return hit ? hit.name : key;
+    }
+
+    function moduleNames(keys) {
+      return keys.map(moduleName).join('、') || '（未选择）';
+    }
+
+    function syncHint() {
+      var keys = selectedModules();
+      var hint = $('#mod-hint');
+      if (hint) hint.textContent = '已选 ' + keys.length + ' 个模块：' + moduleNames(keys);
+    }
 
     async function loadOverview() {
       try {
         var data = await request('/api/webui/data-overview');
         var items = [
           ['社团', data.teams], ['成员', data.members], ['新闻活动', data.news],
-          ['考勤场次', data.sessions], ['签到记录', data.records], ['请假', data.leaves],
-          ['报��快照', data.reports], ['花名册', data.roster], ['已删除社团归档', data.archives]
+          ['报名', data.signups], ['考勤场次', data.sessions], ['签到记录', data.records],
+          ['请假', data.leaves], ['报表快照', data.reports], ['花名册', data.roster],
+          ['已删除社团归档', data.archives], ['管理员/教师账号', data.accounts],
+          ['系统配置', data.configs], ['操作日志', data.auditLogs]
         ];
+        var supers = data.superAdmins || [];
         $('#data-overview').innerHTML = '<div class="grid cols-3">' + items.map(function (it) {
           return '<div class="stat"><div class="label">' + esc(it[0]) + '</div><div class="value">' +
             num(it[1]) + '</div></div>';
         }).join('') + '</div>' +
-          '<div class="hint">另有 <b>' + num(data.accountsKept) + '</b> 个账号将被保留（不受重置影响）。</div>';
+          '<div class="hint">受保护的超管账号：<b>' + (supers.length ? esc(supers.join('、')) : '（无，将自动提升一个管理员）') +
+          '</b>，不受任何重置/导入影响。</div>';
       } catch (e) {
         $('#data-overview').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
       }
     }
 
     $('#data-export').onclick = async function () {
+      var keys = selectedModules();
+      if (!keys.length) { toast('请先勾选至少一个数据模块', 'err'); return; }
       try {
-        var data = await request('/api/webui/data-export');
+        var data = await request('/api/webui/data-export', { query: { modules: keys.join(',') } });
         var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = '社团数据备份-' + ymd(new Date(), false) + '.json';
+        a.download = '社团数据备份-' + ymd(new Date(), false) + '-(' + keys.join('+') + ').json';
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-        toast('已导出备份文件');
+        toast('已导出 ' + keys.length + ' 个模块');
       } catch (e) { toast(e.message, 'err'); }
+    };
+
+    var modAll = $('#mod-all');
+    var modNone = $('#mod-none');
+    if (modAll) modAll.onclick = function () {
+      $$('#data-modules input[data-mod]').forEach(function (b) { b.checked = true; });
+      syncHint();
+    };
+    if (modNone) modNone.onclick = function () {
+      $$('#data-modules input[data-mod]').forEach(function (b) { b.checked = false; });
+      syncHint();
     };
 
     var importBtn = $('#data-import');
     if (importBtn) importBtn.onclick = function () {
+      var keys = selectedModules();
+      if (!keys.length) { toast('请先勾选要导入的数据模块', 'err'); return; }
       var input = $('#data-file');
       if (!input || !input.files || !input.files.length) {
         toast('请先选择备份文件', 'err');
         return;
       }
-      var file = input.files[0];
       var reader = new FileReader();
-      reader.onload = async function () {
+      reader.onload = function () {
         var payload;
         try {
           payload = JSON.parse(reader.result);
         } catch (e) {
-          toast('备份文件格式不正确', 'err');
+          toast('备份文件不是有效的 JSON，请确认文件未被改动', 'err');
           return;
         }
-        // 多层确认：密码 → 确认口令 → 一次性令牌 → 执行
+        if (!payload || !payload.data) {
+          toast('备份文件格式不正确：缺少 data 节点，请使用本系统「导出」生成的文件', 'err');
+          return;
+        }
+        var fileModules = payload.modules || Object.keys(payload.data);
+        var counts = payload.counts || {};
+        var summary = fileModules.map(function (k) {
+          return moduleName(k) + ' ' + num(counts[keyOfCounts(k, counts)]) + ' 条';
+        }).join('；');
         confirmDanger({
-          title: '导入数据并覆盖',
-          message: '导入会先清空当前业务数据，再按备份文件重建。此操作不可撤销，请先确认已导出当前数据。',
+          title: '导入备份并覆盖',
+          message: '备份导出时间：' + esc(payload.exportedAt || '未知') + '。\n' +
+            '备份包含：' + esc(summary || '未标注') + '。\n' +
+            '本次将清空并重建所选模块：' + esc(moduleNames(keys)) + '。此操作不可撤销，超管账号会被保留。',
           requireText: '导入数据',
           confirmText: '校验密码并继续',
           action: async function () {
@@ -2391,24 +3030,27 @@
               method: 'POST',
               body: { action: 'import-data', phrase: '重置数据' }
             });
-            var result = await request('/api/webui/data-import', {
+            await request('/api/webui/data-import', {
               method: 'POST',
-              body: { token: danger.token, data: payload }
+              body: { token: danger.token, modules: keys, data: payload }
             });
-            toast('导入完成：社团 ' + num(result.teams) + ' 个，成员 ' + num(result.members) + ' 名');
-            loadOverview();
+            toast('导入完成：' + moduleNames(keys));
+            await loadOverview();
+            await loadModules();
           }
         });
       };
-      reader.readAsText(file);
+      reader.readAsText(input.files[0]);
     };
 
     var resetBtn = $('#data-reset');
     if (resetBtn) resetBtn.onclick = function () {
+      var keys = selectedModules();
+      if (!keys.length) { toast('请先勾选要重置的数据模块', 'err'); return; }
       confirmDanger({
-        title: '重置业务数据',
-        message: '这会清空全部社团、成员、考勤、请假、报表、新闻与申请记录，回到部署初始状态。' +
-          '账号、权限与系统配置会保留。此操作不可撤销。',
+        title: '重置所选模块',
+        message: '即将清空：' + moduleNames(keys) + '。\n清空后不可撤销，账号权限与超管不受影响。' +
+          '如需留底请先「导出所选」。',
         requireText: '重置数据',
         confirmText: '校验密码并继续',
         action: async function () {
@@ -2416,17 +3058,29 @@
             method: 'POST',
             body: { action: 'reset-data', phrase: '重置数据' }
           });
-          var result = await request('/api/webui/data-reset', {
+          await request('/api/webui/data-reset', {
             method: 'POST',
-            body: { token: danger.token }
+            body: { token: danger.token, modules: keys }
           });
-          toast('业务数据已重置，账号与配置已保留');
-          loadOverview();
+          toast('已重置：' + moduleNames(keys) + '，超管账号已保留');
+          await loadOverview();
+          await loadModules();
         }
       });
     };
 
-    loadOverview();
+    function keyOfCounts(key, counts) {
+      var map = { teams: 'teams', attendance: 'sessions', content: 'news', roster: 'roster',
+        accounts: 'accounts', config: 'configs', audit: 'auditLogs' };
+      return map[key] || key;
+    }
+
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.matches && e.target.matches('#data-modules input[data-mod]')) syncHint();
+    });
+
+    await loadModules();
+    await loadOverview();
   }
 
   /* ---------------- 连接设置（只读地址 + 在线配置） ---------------- */

@@ -112,11 +112,14 @@ class DataManagementTest extends AbstractIntegrationTest {
     @Test
     void exportReturnsBusinessData() throws Exception {
         newTeam("导出测试社");
+        // v1.9 起导出按模块分包：{version, exportedAt, modules, counts, data:{teams, members, roster, ...}}
         mockMvc.perform(get("/api/webui/data-export").header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.teams").isArray())
-                .andExpect(jsonPath("$.data.members").isArray())
-                .andExpect(jsonPath("$.data.roster").isArray());
+                .andExpect(jsonPath("$.data.modules").isArray())
+                .andExpect(jsonPath("$.data.data.teams").isArray())
+                .andExpect(jsonPath("$.data.data.members").isArray())
+                .andExpect(jsonPath("$.data.data.roster").isArray())
+                .andExpect(jsonPath("$.data.counts.teams").isNumber());
     }
 
     @Test
@@ -128,10 +131,12 @@ class DataManagementTest extends AbstractIntegrationTest {
     @Test
     void overviewShowsWhatWillBeCleared() throws Exception {
         newTeam("统计社");
+        // v1.9 起总览会单独列出超管名单：页面上明确告诉管理员"这些一定保留"
         mockMvc.perform(get("/api/webui/data-overview").header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.teams").isNumber())
-                .andExpect(jsonPath("$.data.accountsKept").isNumber());
+                .andExpect(jsonPath("$.data.accounts").isNumber())
+                .andExpect(jsonPath("$.data.superAdmins").isArray());
     }
 
     @Test

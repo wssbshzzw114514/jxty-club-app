@@ -17,7 +17,7 @@ class GlobalExceptionHandlerTest {
         ResultVo vo = handler.handleException(
                 new IllegalStateException("Access denied for user 'root'@'localhost' using password: YES"));
 
-        assertThat(vo.getMsg()).isEqualTo("服务器内部错误");
+        assertThat(vo.getMsg()).isEqualTo("服务器处理失败，请稍后重试；若持续失败请联系管理员");
         assertThat(vo.getMsg()).doesNotContain("root").doesNotContain("password");
     }
 

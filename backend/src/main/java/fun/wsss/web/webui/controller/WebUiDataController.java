@@ -10,6 +10,7 @@ import fun.wsss.web.webui.service.DataManagementService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -49,6 +50,18 @@ public class WebUiDataController {
     }
 
     /**
+     * 数据模块清单（管理员）：前端渲染“要导出/导入/重置哪些数据”的勾选项
+     */
+    @GetMapping("/data-modules")
+    public ResultVo modules(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        return ResultUtils.success("查询成功", dataManagementService.moduleCatalog());
+    }
+
+    /**
      * 当前业务数据概览（管理员）：重置前先看清楚会被清掉什么
      */
     @GetMapping("/data-overview")
@@ -61,15 +74,19 @@ public class WebUiDataController {
     }
 
     /**
-     * 导出业务数据（管理员）：返回 JSON
+     * 导出数据（管理员）
+     *
+     * @param modules 逗号分隔的模块 key，空表示全部
      */
     @GetMapping("/data-export")
-    public ResultVo export(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+    public ResultVo export(@RequestParam(value = "modules", required = false) String modules,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
         }
-        return ResultUtils.success("导出成功", dataManagementService.exportData());
+        return ResultUtils.success("导出成功",
+                dataManagementService.exportData(splitModules(modules)));
     }
 
     /**
@@ -109,40 +126,42 @@ public class WebUiDataController {
     }
 
     /**
-     * 重置业务数据（管理员，多层确认）
+     * 重置所选数据模块（管理员，多层确认）
      *
-     * <p>清空社团 / 成员 / 考勤 / 请假 / 报表 / 新闻 / 申请 / 归档，
-     * <b>保留</b>所有账号、权限与系统配置。重置后重启服务即回到部署初始状态
-     * （22 个真实社团 + 2579 名花名册）。
+     * <p>只清空 body.modules 指定的模块；不传则清空全部数据模块。
+     * 超管账号无论选择哪些模块都会被完整保留。
      *
-     * @param body {token}
+     * @param body {token, modules?:["teams","roster"...]}
      * @return 统计
      */
     @PostMapping("/data-reset")
-    public ResultVo reset(@RequestBody(required = false) Map<String, String> body,
+    public ResultVo reset(@RequestBody(required = false) Map<String, Object> body,
                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
                           @RequestAttribute(value = "userId", required = false) Long userId) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
         }
-        String token = body == null ? null : body.get("token");
+        String token = body == null ? null : String.valueOf(body.get("token"));
         if (!dangerTokenService.consume(token, DangerTokenService.ACTION_RESET_DATA, userId)) {
             return ResultUtils.error("确认令牌无效或已过期，请重新走一遍确认流程", StatusCode.FORBIDDEN);
         }
         try {
-            Map<String, Object> stats = dataManagementService.resetBusinessData();
-            return ResultUtils.success("业务数据已重置，账号与配置已保留", stats);
+            List<String> modules = asStringList(body == null ? null : body.get("modules"));
+            Map<String, Object> stats = dataManagementService.resetData(modules);
+            return ResultUtils.success("所选数据已重置，超管账号始终保留", stats);
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
         } catch (Exception e) {
-            return ResultUtils.error("重置失败：" + e.getMessage());
+            return ResultUtils.error("重置失败，请稍后重试或查看服务端日志");
         }
     }
 
     /**
-     * 导入业务数据（管理员，多层确认）
+     * 导入备份（管理员，多层确认）
      *
-     * @param body {token, data: 导出的 JSON}
-     * @return 统计
+     * @param body {token, modules?:[...], data: 导出的备份文件内容}
+     * @return 各模块重建条数
      */
     @PostMapping("/data-import")
     public ResultVo importData(@RequestBody(required = false) Map<String, Object> body,
@@ -158,18 +177,52 @@ public class WebUiDataController {
         }
         Object raw = body == null ? null : body.get("data");
         if (!(raw instanceof Map)) {
-            return ResultUtils.error("导入内容格式不正确", StatusCode.BAD_REQUEST);
+            return ResultUtils.error("导入内容格式不正确，请选择本系统导出的 JSON 备份文件",
+                    StatusCode.BAD_REQUEST);
         }
         try {
             @SuppressWarnings("unchecked")
-            Map<String, Object> data = (Map<String, Object>) raw;
-            Map<String, Object> stats = dataManagementService.importData(data);
-            return ResultUtils.success("导入完成", stats);
+            Map<String, Object> payload = (Map<String, Object>) raw;
+            if (!payload.containsKey("data")) {
+                // 兼容只传 data 节点的旧格式
+                Map<String, Object> wrapper = new LinkedHashMap<>();
+                wrapper.put("data", payload);
+                payload = wrapper;
+            }
+            List<String> modules = asStringList(body == null ? null : body.get("modules"));
+            Map<String, Object> stats = dataManagementService.importData(payload, modules);
+            return ResultUtils.success("导入完成，超管账号已保留", stats);
         } catch (IllegalArgumentException e) {
             return ResultUtils.error(e.getMessage());
         } catch (Exception e) {
-            return ResultUtils.error("导入失败：" + e.getMessage());
+            return ResultUtils.error("导入失败，数据已回滚，请检查备份文件后重试");
         }
+    }
+
+    /** 逗号分隔的模块串 → 列表 */
+    private List<String> splitModules(String modules) {
+        if (modules == null || modules.isBlank()) {
+            return List.of();
+        }
+        List<String> list = new java.util.ArrayList<>();
+        for (String part : modules.split(",")) {
+            if (!part.isBlank()) {
+                list.add(part.trim());
+            }
+        }
+        return list;
+    }
+
+    private List<String> asStringList(Object raw) {
+        List<String> list = new java.util.ArrayList<>();
+        if (raw instanceof List<?> items) {
+            for (Object item : items) {
+                if (item != null) {
+                    list.add(String.valueOf(item));
+                }
+            }
+        }
+        return list;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {

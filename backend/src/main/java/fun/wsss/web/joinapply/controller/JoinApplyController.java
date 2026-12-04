@@ -42,19 +42,22 @@ public class JoinApplyController {
     private final TeamService teamService;
     private final PermissionService permissionService;
     private final NotificationService notificationService;
+    private final fun.wsss.web.config.service.SysConfigService sysConfigService;
 
     public JoinApplyController(JoinApplyService joinApplyService,
                                JoinApplyMapper joinApplyMapper,
                                MemberService memberService,
                                TeamService teamService,
                                PermissionService permissionService,
-                               NotificationService notificationService) {
+                               NotificationService notificationService,
+                               fun.wsss.web.config.service.SysConfigService sysConfigService) {
         this.joinApplyService = joinApplyService;
         this.joinApplyMapper = joinApplyMapper;
         this.memberService = memberService;
         this.teamService = teamService;
         this.permissionService = permissionService;
         this.notificationService = notificationService;
+        this.sysConfigService = sysConfigService;
     }
 
     private static ResultVo forbidden(String msg) {
@@ -84,6 +87,11 @@ public class JoinApplyController {
                            @RequestAttribute(value = "userId", required = false) Long userId) {
         if (userId == null) {
             return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        // 后台可关闭「学生自主提交入团申请」，关闭后只能由管理员添加成员
+        if (!Boolean.parseBoolean(sysConfigService.getValue("join.apply.enabled", "true"))) {
+            return ResultUtils.error("当前未开放自主申请入团，请联系社团管理员",
+                    StatusCode.BAD_REQUEST);
         }
         Long teamId = parseLong(body == null ? null : body.get("teamId"));
         String className = body == null ? null : trim(body.get("className"));

@@ -4,33 +4,54 @@ import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.config.entity.SysConfig;
+import fun.wsss.web.config.schema.ConfigSchemaCatalog;
 import fun.wsss.web.config.service.SysConfigService;
+import fun.wsss.web.report.service.ReportService;
+import fun.wsss.web.report.task.ReportCronUtils;
+import fun.wsss.web.report.task.ReportScheduleConfig;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 软件自定义配置控制器（管理员）
  *
- * <p>GET/PUT /api/config 全量读写 sys_config；
- * GET/PUT /api/config/report-schedule 报表周期配置（report.cron / report.periodType / report.enabled）。
+ * <p>面向没有计算机基础的师生，配置分成两层：
+ * <ul>
+ *   <li>{@code GET /api/config/schema} 返回「分组 + 中文标签 + 控件类型 + 默认值」的目录，并合并当前值，
+ *       前端据此直接渲染开关 / 下拉 / 数字 / 文本框；</li>
+ *   <li>{@code PUT /api/config} 按目录校验后落库，未登记的老键也允许保存（不丢配置）。</li>
+ * </ul>
  *
- * @author backend-dev（jxty-club-app 阶段2）
+ * <p>报表周期不再暴露 cron：{@code GET/PUT /api/config/report-schedule} 只收发
+ * 每天/每周/每月 + 周几或几号 + 时 + 分，cron 由服务端组装；另提供「立即生成一次」。
+ *
+ * @author backend-dev（jxty-club-app v1.9）
  */
 @RestController
 @RequestMapping("/api/config")
 public class ConfigController {
 
+    private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
     private final SysConfigService sysConfigService;
     private final fun.wsss.web.user.service.UserService userService;
+    private final ReportService reportService;
 
     public ConfigController(SysConfigService sysConfigService,
-                            fun.wsss.web.user.service.UserService userService) {
+                            fun.wsss.web.user.service.UserService userService,
+                            ReportService reportService) {
         this.sysConfigService = sysConfigService;
         this.userService = userService;
+        this.reportService = reportService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -38,6 +59,11 @@ public class ConfigController {
             return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
         }
         return null;
+    }
+
+    /** 参数 / 业务校验不通过（前端只展示中文说明，不暴露技术细节） */
+    private static ResultVo badRequest(String message) {
+        return ResultUtils.error(message, StatusCode.BAD_REQUEST);
     }
 
     /**
@@ -73,7 +99,7 @@ public class ConfigController {
     }
 
     /**
-     * 全部配置键值对（管理员）
+     * 全部配置键值对（管理员，兼容老接口）
      *
      * @return 配置列表
      */
@@ -85,6 +111,89 @@ public class ConfigController {
         }
         List<SysConfig> list = sysConfigService.list();
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 配置目录 + 当前值（管理员）
+     *
+     * <p>返回值里 groups 只含前端要渲染的项（hidden 的已过滤），unknown 是库里有、目录未登记的老键，
+     * 保证任何一项配置都有编辑入口，不会出现「找不到改的地方」。
+     *
+     * @param isAdmin 是否管理员
+     * @return {groups, unknown, updatedAt}
+     */
+    @GetMapping("/schema")
+    public ResultVo schema(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Map<String, String> stored = new LinkedHashMap<>();
+        String updatedAt = null;
+        for (SysConfig cfg : sysConfigService.list()) {
+            stored.put(cfg.getCfgKey(), cfg.getCfgValue());
+            if (cfg.getUpdateTime() != null) {
+                String text = cfg.getUpdateTime().toString();
+                if (updatedAt == null || text.compareTo(updatedAt) > 0) {
+                    updatedAt = text;
+                }
+            }
+        }
+
+        List<Map<String, Object>> groups = new ArrayList<>();
+        Set<String> known = new LinkedHashSet<>();
+        for (ConfigSchemaCatalog.Group group : ConfigSchemaCatalog.groups()) {
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (ConfigSchemaCatalog.Item item : group.getItems()) {
+                known.add(item.getKey());
+                if (item.isHidden()) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("key", item.getKey());
+                row.put("label", item.getLabel());
+                row.put("type", item.getType());
+                row.put("placeholder", item.getPlaceholder());
+                row.put("hint", item.getHint());
+                row.put("required", item.isRequired());
+                row.put("min", item.getMin());
+                row.put("max", item.getMax());
+                row.put("options", item.getOptions());
+                row.put("defaultValue", item.getDefaultValue());
+                String value = stored.get(item.getKey());
+                row.put("value", value == null ? item.getDefaultValue() : value);
+                row.put("changed", value != null && !value.equals(item.getDefaultValue()));
+                items.add(row);
+            }
+            if (items.isEmpty()) {
+                continue;
+            }
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("key", group.getKey());
+            node.put("name", group.getName());
+            node.put("description", group.getDescription());
+            node.put("items", items);
+            groups.add(node);
+        }
+
+        List<Map<String, Object>> unknown = new ArrayList<>();
+        for (SysConfig cfg : sysConfigService.list()) {
+            if (known.contains(cfg.getCfgKey())) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("key", cfg.getCfgKey());
+            row.put("value", cfg.getCfgValue());
+            row.put("remark", cfg.getRemark());
+            row.put("updateTime", cfg.getUpdateTime());
+            unknown.add(row);
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("groups", groups);
+        data.put("unknown", unknown);
+        data.put("updatedAt", updatedAt);
+        return ResultUtils.success("查询成功", data);
     }
 
     /**
@@ -104,21 +213,74 @@ public class ConfigController {
         }
         Object configs = body == null ? null : body.get("configs");
         if (!(configs instanceof Map)) {
-            return ResultUtils.error("configs 参数格式不正确");
+            return badRequest("configs 参数格式不正确");
         }
         Map<String, Object> raw = (Map<String, Object>) configs;
         Map<String, String> values = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : raw.entrySet()) {
-            values.put(entry.getKey(), entry.getValue() == null ? null : entry.getValue().toString());
+            String key = entry.getKey() == null ? "" : entry.getKey().trim();
+            if (key.isEmpty()) {
+                return badRequest("配置键不能为空");
+            }
+            String value = entry.getValue() == null ? "" : entry.getValue().toString();
+            String error = ConfigSchemaCatalog.validate(key, value);
+            if (error != null) {
+                return badRequest(error);
+            }
+            values.put(key, value);
+        }
+        if (values.isEmpty()) {
+            return badRequest("没有需要保存的配置");
         }
         int count = sysConfigService.putValues(values);
-        return ResultUtils.success("已更新 " + count + " 项配置");
+        return ResultUtils.success("已保存 " + count + " 项配置");
     }
 
     /**
-     * 报表周期配置（管理员）
+     * 恢复默认值（管理员）
      *
-     * @return {cron, periodType, enabled}
+     * @param body    {keys:[...]}，为空表示恢复目录内全部项
+     * @param isAdmin 是否管理员
+     * @return 结果
+     */
+    @PostMapping("/reset")
+    public ResultVo reset(@RequestBody(required = false) Map<String, Object> body,
+                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Map<String, String> defaults = ConfigSchemaCatalog.defaults();
+        Object rawKeys = body == null ? null : body.get("keys");
+        Map<String, String> values = new LinkedHashMap<>();
+        if (rawKeys instanceof List<?> list && !list.isEmpty()) {
+            for (Object key : list) {
+                String k = key == null ? "" : key.toString().trim();
+                if (defaults.containsKey(k)) {
+                    values.put(k, defaults.get(k));
+                }
+            }
+        } else {
+            values.putAll(defaults);
+        }
+        // 报表 cron 有联动，交给报表周期接口单独维护，这里不重置
+        values.remove("report.cron");
+        if (values.isEmpty()) {
+            return badRequest("没有可恢复默认值的配置项");
+        }
+        int count = sysConfigService.putValues(values);
+        return ResultUtils.success("已恢复 " + count + " 项默认设置");
+    }
+
+    /* ===================== 报表自动生成（图形化） ===================== */
+
+    /**
+     * 报表自动生成设置（管理员）
+     *
+     * <p>只返回图形化字段：频率 / 周几或几号 / 时 / 分 + 下次执行时间（人话），不含需要手写的内容。
+     *
+     * @param isAdmin 是否管理员
+     * @return 见方法实现
      */
     @GetMapping("/report-schedule")
     public ResultVo reportSchedule(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
@@ -126,18 +288,47 @@ public class ConfigController {
         if (forbidden != null) {
             return forbidden;
         }
-        Map<String, Object> data = new HashMap<>();
-        data.put("cron", sysConfigService.getValue("report.cron", "0 0 2 * * *"));
-        data.put("periodType", sysConfigService.getValue("report.periodType", "daily"));
-        data.put("enabled", Boolean.parseBoolean(sysConfigService.getValue("report.enabled", "true")));
+        boolean enabled = Boolean.parseBoolean(sysConfigService.getValue("report.enabled", "true"));
+        String cron = sysConfigService.getValue("report.cron", ReportCronUtils.DEFAULT_CRON);
+        String periodType = sysConfigService.getValue("report.periodType", "daily");
+
+        Map<String, Object> parsed = ReportCronUtils.parse(cron);
+        String frequency = String.valueOf(parsed.get("frequency"));
+        int dayOfWeek = toInt(parsed.get("dayOfWeek"), 1);
+        int dayOfMonth = toInt(parsed.get("dayOfMonth"), 1);
+        int hour = toInt(parsed.get("hour"), 2);
+        int minute = toInt(parsed.get("minute"), 0);
+        boolean simple = Boolean.TRUE.equals(parsed.get("simple"));
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("enabled", enabled);
+        data.put("cron", cron);
+        data.put("simple", simple);
+        data.put("frequency", frequency);
+        data.put("periodType", periodType);
+        data.put("dayOfWeek", dayOfWeek);
+        data.put("dayOfMonth", dayOfMonth);
+        data.put("hour", hour);
+        data.put("minute", minute);
+        data.put("description", ReportCronUtils.describe(frequency, dayOfWeek, dayOfMonth, hour, minute));
+        data.put("periodText", ReportCronUtils.periodText(periodType));
+        data.put("nextRuns", ReportCronUtils.nextRuns(cron, 3));
+
+        Map<String, Date> last = ReportScheduleConfig.lastPeriod(periodType);
+        Map<String, String> lastPeriod = new LinkedHashMap<>();
+        lastPeriod.put("from", HUMAN.format(toLocal(last.get("from"))));
+        lastPeriod.put("to", HUMAN.format(toLocal(last.get("to"))));
+        data.put("lastPeriod", lastPeriod);
         return ResultUtils.success("查询成功", data);
     }
 
     /**
-     * 更新报表周期配置（管理员）
+     * 更新报表自动生成设置（管理员）
      *
-     * @param body    {cron?, periodType?, enabled?}
-     * @param isAdmin 是否管理员（来自 token）
+     * <p>推荐只传图形化字段；兼容老客户端直接传 cron（会被反解成图形化字段校验）。
+     *
+     * @param body    {enabled?, frequency?, dayOfWeek?, dayOfMonth?, hour?, minute?, cron?}
+     * @param isAdmin 是否管理员
      * @return 结果
      */
     @PutMapping("/report-schedule")
@@ -148,34 +339,133 @@ public class ConfigController {
             return forbidden;
         }
         if (body == null) {
-            return ResultUtils.error("参数不能为空");
+            return badRequest("参数不能为空");
         }
         Map<String, String> values = new LinkedHashMap<>();
-        Object cron = body.get("cron");
-        if (cron != null) {
-            try {
-                new org.springframework.scheduling.support.CronTrigger(cron.toString());
-            } catch (IllegalArgumentException e) {
-                return ResultUtils.error("cron 表达式不合法");
-            }
-            values.put("report.cron", cron.toString());
-        }
-        Object periodType = body.get("periodType");
-        if (periodType != null) {
-            String type = periodType.toString();
-            if (!type.equals("daily") && !type.equals("weekly") && !type.equals("monthly")) {
-                return ResultUtils.error("periodType 只能是 daily/weekly/monthly");
-            }
-            values.put("report.periodType", type);
-        }
+
         Object enabled = body.get("enabled");
         if (enabled != null) {
             values.put("report.enabled", Boolean.parseBoolean(enabled.toString()) ? "true" : "false");
         }
-        if (values.isEmpty()) {
-            return ResultUtils.error("没有需要更新的字段");
+
+        String cron;
+        if (body.containsKey("frequency")) {
+            String frequency = body.get("frequency") == null ? "daily" : body.get("frequency").toString();
+            if (!Set.of("daily", "weekly", "monthly").contains(frequency)) {
+                return badRequest("生成频率只能是每天、每周或每月");
+            }
+            Integer hour = toInteger(body.get("hour"));
+            Integer minute = toInteger(body.get("minute"));
+            Integer dayOfWeek = toInteger(body.get("dayOfWeek"));
+            Integer dayOfMonth = toInteger(body.get("dayOfMonth"));
+            if (hour == null || hour < 0 || hour > 23) {
+                return badRequest("生成时间「时」要填 0 到 23 之间的整数");
+            }
+            if (minute == null || minute < 0 || minute > 59) {
+                return badRequest("生成时间「分」要填 0 到 59 之间的整数");
+            }
+            if ("weekly".equals(frequency) && (dayOfWeek == null || dayOfWeek < 1 || dayOfWeek > 7)) {
+                return badRequest("请选择星期几（周一至周日）");
+            }
+            if ("monthly".equals(frequency) && (dayOfMonth == null || dayOfMonth < 1 || dayOfMonth > 28)) {
+                return badRequest("每月生成请选择 1 到 28 号（避免月末缺号）");
+            }
+            cron = ReportCronUtils.build(frequency, dayOfWeek, dayOfMonth, hour, minute);
+            values.put("report.periodType", ReportCronUtils.periodTypeOf(frequency));
+            values.put("report.cron", cron);
+        } else {
+            Object rawCron = body.get("cron");
+            Object periodType = body.get("periodType");
+            // 统计周期单独校验：只改周期（不动生成时间）也要拒绝非法取值
+            String normalizedPeriod = null;
+            if (periodType != null) {
+                normalizedPeriod = periodType.toString();
+                if (!Set.of("daily", "weekly", "monthly").contains(normalizedPeriod)) {
+                    return badRequest("统计周期只能是每天、每周或每月");
+                }
+            }
+            if (rawCron == null) {
+                if (normalizedPeriod != null) {
+                    values.put("report.periodType", normalizedPeriod);
+                }
+                if (values.isEmpty()) {
+                    return badRequest("没有需要更新的内容");
+                }
+                int count = sysConfigService.putValues(values);
+                return ResultUtils.success("已保存 " + count + " 项设置");
+            }
+            cron = rawCron.toString().trim();
+            try {
+                org.springframework.scheduling.support.CronExpression.parse(cron);
+            } catch (IllegalArgumentException e) {
+                return badRequest("生成时间设置有误，请重新选择频率与时间");
+            }
+            values.put("report.cron", cron);
+            if (normalizedPeriod != null) {
+                values.put("report.periodType", normalizedPeriod);
+            }
         }
         int count = sysConfigService.putValues(values);
-        return ResultUtils.success("已更新 " + count + " 项配置");
+        return ResultUtils.success("已保存 " + count + " 项设置");
+    }
+
+    /**
+     * 立即生成一次考勤报表（管理员）
+     *
+     * <p>按当前周期设置取「上一个周期」生成，用于补报表 / 验证设置是否生效。
+     *
+     * @param isAdmin 是否管理员
+     * @return 生成结果摘要
+     */
+    @PostMapping("/report-schedule/run-now")
+    public ResultVo runReportNow(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        String periodType = sysConfigService.getValue("report.periodType", "daily");
+        Map<String, Date> period = ReportScheduleConfig.lastPeriod(periodType);
+        Map<String, Object> result;
+        try {
+            result = reportService.generate(period.get("from"), period.get("to"), periodType);
+        } catch (Exception e) {
+            return ResultUtils.error("生成失败，请稍后重试；如持续失败请联系技术支持");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("periodType", periodType);
+        data.put("periodText", ReportCronUtils.periodText(periodType));
+        data.put("from", HUMAN.format(toLocal(period.get("from"))));
+        data.put("to", HUMAN.format(toLocal(period.get("to"))));
+        data.put("generated", result == null ? 0 : result.get("generated"));
+        data.put("teams", result == null ? List.of() : result.get("teams"));
+        int generated = result == null || result.get("generated") == null ? 0
+                : toInt(result.get("generated"), 0);
+        return ResultUtils.success("已为「" + ReportCronUtils.periodText(periodType) + "」生成 "
+                + generated + " 份报表", data);
+    }
+
+    /* ===================== 工具方法 ===================== */
+
+    private static Integer toInteger(Object value) {
+        if (value == null || value.toString().isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.toString().trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static int toInt(Object value, int fallback) {
+        Integer parsed = toInteger(value);
+        return parsed == null ? fallback : parsed;
+    }
+
+    private static LocalDateTime toLocal(Date date) {
+        if (date == null) {
+            return LocalDateTime.now();
+        }
+        return LocalDateTime.ofInstant(date.toInstant(), java.time.ZoneId.of("GMT+8"));
     }
 }

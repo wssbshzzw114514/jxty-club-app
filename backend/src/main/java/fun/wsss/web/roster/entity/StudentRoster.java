@@ -36,6 +36,14 @@ public class StudentRoster {
     private String className;
 
     /**
+     * 学号 / 学籍号（v1.9 起，可空）
+     *
+     * <p>各类花名册里最可靠的唯一标识：导入时优先按「学期 + 学号」判重与更新，
+     * 为空时自动回落到手机号、再回落到班级 + 姓名。
+     */
+    private String studentNo;
+
+    /**
      * 真实姓名
      */
     private String realName;

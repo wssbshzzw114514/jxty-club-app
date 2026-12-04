@@ -160,9 +160,12 @@ public class RosterController {
     /**
      * 班级下拉（管理员，用于筛选，不区分状态）
      *
+     * <p>v1.9 起返回结构化对象而不是裸数组：下拉的数据来源、可选学期、当前学期一起返回，
+     * 前端「按班级筛选」不再因为拿错字段而渲染成空下拉。
+     *
      * @param semester 学期（空则全部）
      * @param isAdmin  是否管理员
-     * @return 班级列表
+     * @return {classes:[...], semesters:[...], current:"2025-2026-1"}
      */
     @GetMapping("/admin-classes")
     public ResultVo adminClasses(@RequestParam(required = false) String semester,
@@ -175,7 +178,16 @@ public class RosterController {
         query.select("DISTINCT class_name")
                 .eq(StringUtils.isNotEmpty(semester), "semester", semester)
                 .orderByAsc("class_name");
-        return ResultUtils.success("查询成功", studentRosterMapper.selectObjs(query));
+        List<Object> classes = studentRosterMapper.selectObjs(query).stream()
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        List<Object> semesters = studentRosterMapper.selectObjs(new QueryWrapper<StudentRoster>()
+                .select("DISTINCT semester").orderByDesc("semester"));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("classes", classes);
+        data.put("semesters", semesters);
+        data.put("current", semesters.isEmpty() ? resolveSemester(null) : String.valueOf(semesters.get(0)));
+        return ResultUtils.success("查询成功", data);
     }
 
     /**
@@ -191,17 +203,23 @@ public class RosterController {
     public ResultVo importFile(@RequestParam("file") MultipartFile file,
                                @RequestParam(required = false, defaultValue = "append") String mode,
                                @RequestParam(required = false) String semester,
+                               @RequestParam(required = false, defaultValue = "false") boolean preview,
                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
         }
         try {
+            if (preview) {
+                // 先看「读到了哪些列、多少条能导入」，确认无误再真正写库
+                RosterImportService.Preview result = rosterImportService.preview(file, semester);
+                return ResultUtils.success("解析完成，请核对后再导入", result.toMap());
+            }
             RosterImportService.ImportResult result =
                     rosterImportService.importFile(file, mode, semester);
             return ResultUtils.success("导入完成", result.toMap());
         } catch (IllegalArgumentException e) {
-            return ResultUtils.error(e.getMessage());
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         }
     }
 
@@ -238,11 +256,12 @@ public class RosterController {
                 .eq(status != null, StudentRoster::getStatus, status)
                 .orderByAsc(StudentRoster::getClassName)
                 .orderByAsc(StudentRoster::getId);
-        // 统一关键字模糊搜索：姓名 / 班级 / 手机号 任一命中即可（OR 关系）
+        // 统一关键字模糊搜索：姓名 / 班级 / 学号 / 手机号 任一命中即可（OR 关系）
         if (StringUtils.isNotEmpty(keyword)) {
             String kw = keyword.trim();
             query.lambda().and(w -> w.like(StudentRoster::getRealName, kw)
                     .or().like(StudentRoster::getClassName, kw)
+                    .or().like(StudentRoster::getStudentNo, kw)
                     .or().like(StudentRoster::getPhone, kw));
         }
         if (teamId != null) {
@@ -297,6 +316,7 @@ public class RosterController {
         }
         String className = trim(body.get("className"));
         String realName = trim(body.get("realName"));
+        String studentNo = trim(body.get("studentNo"));
         String gender = normalizeGender(body.get("gender"));
         String idCard = trim(body.get("idCard"));
         String phone = trim(body.get("phone"));
@@ -304,6 +324,9 @@ public class RosterController {
 
         if (className.isEmpty() || realName.isEmpty()) {
             return ResultUtils.error("班级、姓名不能为空");
+        }
+        if (studentNo.length() > 50) {
+            return ResultUtils.error("学号太长了（最多 50 个字符）");
         }
         String idError = checkIdCard(idCard);
         if (idError != null) {
@@ -333,6 +356,7 @@ public class RosterController {
         roster.setSemester(semesterFinal);
         roster.setClassName(className);
         roster.setRealName(realName);
+        roster.setStudentNo(studentNo.isEmpty() ? null : studentNo);
         roster.setGender(gender);
         roster.setIdCardHash(idCard.isEmpty() ? ID_CARD_PENDING : RosterUtils.hashIdCard(idCard));
         roster.setPhone(phone.isEmpty() ? null : phone);
@@ -368,12 +392,16 @@ public class RosterController {
         }
         String className = trim(body.get("className"));
         String realName = trim(body.get("realName"));
+        String studentNo = trim(body.get("studentNo"));
         String gender = normalizeGender(body.get("gender"));
         String idCard = trim(body.get("idCard"));
         String phone = trim(body.get("phone"));
         String semester = trim(body.get("semester"));
         if (className.isEmpty() || realName.isEmpty()) {
             return ResultUtils.error("班级、姓名不能为空");
+        }
+        if (studentNo.length() > 50) {
+            return ResultUtils.error("学号太长了（最多 50 个字符）");
         }
         String idError = checkIdCard(idCard);
         if (idError != null) {
@@ -404,6 +432,7 @@ public class RosterController {
                 .set(StudentRoster::getSemester, semesterFinal)
                 .set(StudentRoster::getClassName, className)
                 .set(StudentRoster::getRealName, realName)
+                .set(StudentRoster::getStudentNo, studentNo.isEmpty() ? null : studentNo)
                 .set(StudentRoster::getGender, gender)
                 .set(StudentRoster::getPhone, phone.isEmpty() ? null : phone)
                 .set(StudentRoster::getUpdateTime, new Date());
@@ -529,13 +558,14 @@ public class RosterController {
 
         StringBuilder csv = new StringBuilder();
         csv.append('\uFEFF');
-        csv.append("学期,班级,姓名,性别,手机号,身份证,状态\r\n");
+        csv.append("学期,班级,学号,姓名,性别,手机号,身份证,状态\r\n");
         for (StudentRoster row : rows) {
             boolean hasIdCard = row.getIdCardHash() != null
                     && !row.getIdCardHash().isBlank()
                     && !ID_CARD_PENDING.equals(row.getIdCardHash());
             csv.append(cell(row.getSemester())).append(',')
                     .append(cell(row.getClassName())).append(',')
+                    .append(cell(row.getStudentNo())).append(',')
                     .append(cell(row.getRealName())).append(',')
                     .append(cell(row.getGender())).append(',')
                     .append(cell(row.getPhone())).append(',')
@@ -562,7 +592,7 @@ public class RosterController {
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             XSSFSheet sheet = workbook.createSheet("花名册");
             Row header = sheet.createRow(0);
-            String[] titles = {"班级", "姓名", "身份证号", "手机号", "性别"};
+            String[] titles = {"班级", "姓名", "学号", "身份证号", "手机号", "性别"};
             for (int i = 0; i < titles.length; i++) {
                 header.createCell(i).setCellValue(titles[i]);
             }
@@ -570,14 +600,16 @@ public class RosterController {
             Row example = sheet.createRow(1);
             example.createCell(0).setCellValue("计算机2401");
             example.createCell(1).setCellValue("张三");
-            example.createCell(2).setCellValue("3603xxxxxxxxxxxxxx");
-            example.createCell(3).setCellValue("13800000000");
-            example.createCell(4).setCellValue("男");
+            example.createCell(2).setCellValue("20240101");
+            example.createCell(3).setCellValue("3603xxxxxxxxxxxxxx");
+            example.createCell(4).setCellValue("13800000000");
+            example.createCell(5).setCellValue("男");
             sheet.setColumnWidth(0, 6000);
             sheet.setColumnWidth(1, 4000);
-            sheet.setColumnWidth(2, 9000);
-            sheet.setColumnWidth(3, 6000);
-            sheet.setColumnWidth(4, 3000);
+            sheet.setColumnWidth(2, 5000);
+            sheet.setColumnWidth(3, 9000);
+            sheet.setColumnWidth(4, 6000);
+            sheet.setColumnWidth(5, 3000);
             workbook.write(out);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
