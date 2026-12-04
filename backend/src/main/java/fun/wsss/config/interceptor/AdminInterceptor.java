@@ -91,6 +91,17 @@ public class AdminInterceptor implements HandlerInterceptor {
     /** 管理员账号模块：仅超管 */
     private static final String ADMIN_ACCOUNT_PREFIX = "/api/admin-account";
 
+    /**
+     * 数据管理的高危写接口：仅超管
+     *
+     * <p>重置与导入会覆盖全部业务数据，不可逆，因此权限收到最严一档。
+     * 只读的导出与概览不受此限制，走「软件配置」权限即可。
+     */
+    private static final List<String> DANGER_DATA_PATHS = List.of(
+            "/api/webui/data-reset",
+            "/api/webui/data-import"
+    );
+
     private final ObjectMapper objectMapper;
     private final AdminPermissionCache permissionCache;
 
@@ -120,6 +131,16 @@ public class AdminInterceptor implements HandlerInterceptor {
                 return true;
             }
             writeError(response, "仅超级管理员可管理管理员账号", StatusCode.FORBIDDEN);
+            return false;
+        }
+
+        // 2) 数据重置 / 导入：不可逆操作，只有超管能执行
+        //    （导出与概览是只读，归「软件配置」权限）
+        if (isDangerDataPath(uri)) {
+            if (snapshot != null && snapshot.superAdmin()) {
+                return true;
+            }
+            writeError(response, "数据重置与导入仅超级管理员可执行", StatusCode.FORBIDDEN);
             return false;
         }
 
@@ -224,6 +245,12 @@ public class AdminInterceptor implements HandlerInterceptor {
             keys.add(PermissionCatalog.CONFIG);
             return keys;
         }
+        // 数据管理（导出 / 概览 / 签发一次性令牌）归「软件配置」权限；
+        // 重置与导入由超管规则单独拦截
+        if (uri.startsWith("/api/webui/data-") || uri.equals("/api/webui/danger-token")) {
+            keys.add(PermissionCatalog.CONFIG);
+            return keys;
+        }
         if (uri.startsWith("/api/news")) {
             keys.add(PermissionCatalog.NEWS);
             return keys;
@@ -240,6 +267,11 @@ public class AdminInterceptor implements HandlerInterceptor {
 
     private boolean isAdminAccountPath(String uri) {
         return uri.equals(ADMIN_ACCOUNT_PREFIX) || uri.startsWith(ADMIN_ACCOUNT_PREFIX + "/");
+    }
+
+    /** 是否是不可逆的数据操作接口 */
+    private boolean isDangerDataPath(String uri) {
+        return DANGER_DATA_PATHS.contains(uri);
     }
 
     private boolean matchesAny(String uri, List<String> prefixes) {

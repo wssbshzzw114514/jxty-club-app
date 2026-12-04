@@ -49,8 +49,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             new Rule("GET", "/api/category/list"),
             new Rule("GET", "/api/category/getSelectList"),
             new Rule("GET", "/api/signup/count"),
-            // 学生核验登录与登录页可用方式（本项目新增）
+            // 学生身份绑定与登录（v1.8）：绑定用身份证核验、登录用手机号密码，都是未登录接口
             new Rule("POST", "/api/auth/student-login"),
+            new Rule("POST", "/api/auth/student-bind"),
+            new Rule("POST", "/api/auth/student-verify"),
             new Rule("POST", "/api/auth/wechat-login"),
             new Rule("GET", "/api/auth/providers"),
             // WebUI 未登录时也要显示客户端连接地址

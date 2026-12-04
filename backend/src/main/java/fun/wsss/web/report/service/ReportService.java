@@ -47,6 +47,7 @@ public class ReportService {
     private final StudentRosterMapper studentRosterMapper;
     private final AttendanceReportMapper reportMapper;
     private final AttendanceReportItemMapper reportItemMapper;
+    private final fun.wsss.web.team.service.TeamService teamService;
 
     public ReportService(AttendanceSessionMapper sessionMapper,
                          AttendanceRecordMapper recordMapper,
@@ -55,7 +56,8 @@ public class ReportService {
                          UserService userService,
                          StudentRosterMapper studentRosterMapper,
                          AttendanceReportMapper reportMapper,
-                         AttendanceReportItemMapper reportItemMapper) {
+                         AttendanceReportItemMapper reportItemMapper,
+                         fun.wsss.web.team.service.TeamService teamService) {
         this.sessionMapper = sessionMapper;
         this.recordMapper = recordMapper;
         this.leaveRequestMapper = leaveRequestMapper;
@@ -64,6 +66,7 @@ public class ReportService {
         this.studentRosterMapper = studentRosterMapper;
         this.reportMapper = reportMapper;
         this.reportItemMapper = reportItemMapper;
+        this.teamService = teamService;
     }
 
     /**
@@ -160,7 +163,7 @@ public class ReportService {
     /**
      * 单社团统计（不落库）
      *
-     * @return {teamId, sessions, members, shouldAttend, attended, late, absent, leave, rate}
+     * @return {teamId, teamName, sessions, members, shouldAttend, attended, late, absent, leave, rate}
      */
     public Map<String, Object> summarize(Long teamId, Date from, Date to) {
         QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
@@ -206,8 +209,14 @@ public class ReportService {
                 should++;
                 AttendanceRecord record = byUser.get(member.getUserId());
                 if (record != null) {
+                    // v1.8：手动标的状态 3 是「请假」，不能计入出勤
+                    Integer recordStatus = record.getStatus();
+                    if (recordStatus != null && recordStatus == 3) {
+                        leave++;
+                        continue;
+                    }
                     attended++;
-                    if (record.getStatus() != null && record.getStatus() == 2) {
+                    if (recordStatus != null && recordStatus == 2) {
                         late++;
                     }
                 } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
@@ -220,6 +229,7 @@ public class ReportService {
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("teamId", teamId);
+        row.put("teamName", teamName(teamId));
         row.put("sessions", sessions.size());
         row.put("members", members.size());
         row.put("shouldAttend", should);
@@ -230,6 +240,111 @@ public class ReportService {
         row.put("rate", should == 0 ? 0.0
                 : BigDecimal.valueOf(attended * 100.0 / should).setScale(1, RoundingMode.HALF_UP).doubleValue());
         return row;
+    }
+
+    /**
+     * 社团名称（v1.8：报表里显示社团名而不只是 ID）
+     */
+    private String teamName(Long teamId) {
+        if (teamId == null) {
+            return null;
+        }
+        return teamNameCache.computeIfAbsent(teamId, id -> {
+            fun.wsss.web.team.entity.Team team = teamService.getById(id);
+            return team == null ? ("社团 " + id) : team.getName();
+        });
+    }
+
+    /** 社团名缓存（一次请求内复用，避免逐行查库） */
+    private final Map<Long, String> teamNameCache = new HashMap<>();
+
+    /**
+     * 逐人明细（v1.8）：精确到人名的考勤情况
+     *
+     * @param teamId   社团ID
+     * @param from     周期开始
+     * @param to       周期结束
+     * @return 每成员一行 {userId, nickName, className, phone, shouldAttend, attended, absent, late, leave, rate}
+     */
+    public List<Map<String, Object>> memberDetails(Long teamId, Date from, Date to) {
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to)
+                .orderByAsc(AttendanceSession::getStartTime);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, teamId).eq(Member::getStatus, 1);
+        List<Member> members = memberService.list(memberQuery);
+
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .eq(LeaveRequest::getTeamId, teamId)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        Map<Long, List<AttendanceRecord>> recordsBySession = new HashMap<>();
+        if (!sessionIds.isEmpty()) {
+            QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+            recordQuery.lambda().in(AttendanceRecord::getSessionId, sessionIds);
+            recordsBySession = recordMapper.selectList(recordQuery).stream()
+                    .collect(Collectors.groupingBy(AttendanceRecord::getSessionId));
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<Long, String> names = new HashMap<>();
+        for (Member member : members) {
+            int should = 0;
+            int attended = 0;
+            int absent = 0;
+            int late = 0;
+            int leave = 0;
+            for (AttendanceSession session : sessions) {
+                if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                should++;
+                Map<Long, AttendanceRecord> byUser = recordsBySession.getOrDefault(session.getId(), List.of())
+                        .stream().collect(Collectors.toMap(AttendanceRecord::getUserId, r -> r, (a, b) -> a));
+                AttendanceRecord record = byUser.get(member.getUserId());
+                if (record != null) {
+                    Integer recordStatus = record.getStatus();
+                    if (recordStatus != null && recordStatus == 3) {
+                        leave++;
+                        continue;
+                    }
+                    attended++;
+                    if (recordStatus != null && recordStatus == 2) {
+                        late++;
+                    }
+                } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
+                    leave++;
+                } else {
+                    absent++;
+                }
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("userId", member.getUserId());
+            row.put("nickName", resolveNickName(member.getUserId(), names));
+            String[] identity = resolveIdentity(member.getUserId());
+            row.put("className", identity[0]);
+            row.put("phone", identity[1]);
+            row.put("role", member.getRole());
+            row.put("shouldAttend", should);
+            row.put("attended", attended);
+            row.put("absent", absent);
+            row.put("late", late);
+            row.put("leave", leave);
+            row.put("rate", should == 0 ? 0.0
+                    : BigDecimal.valueOf(attended * 100.0 / should).setScale(1, RoundingMode.HALF_UP).doubleValue());
+            rows.add(row);
+        }
+        return rows;
     }
 
     private Map<String, Object> generateTeam(Long teamId, Date from, Date to, String periodType) {
@@ -310,8 +425,14 @@ public class ReportService {
                 counter[0]++;
                 AttendanceRecord record = byUser.get(member.getUserId());
                 if (record != null) {
+                    // v1.8：手动标的状态 3 是「请假」，不能计入出勤
+                    Integer recordStatus = record.getStatus();
+                    if (recordStatus != null && recordStatus == 3) {
+                        counter[4]++;
+                        continue;
+                    }
                     counter[1]++;
-                    if (record.getStatus() != null && record.getStatus() == 2) {
+                    if (recordStatus != null && recordStatus == 2) {
                         counter[3]++;
                     }
                 } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {

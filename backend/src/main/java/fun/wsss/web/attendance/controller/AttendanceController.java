@@ -52,6 +52,7 @@ public class AttendanceController {
     private final AttendanceRecordMapper recordMapper;
     private final PermissionService permissionService;
     private final MemberService memberService;
+    private final MemberMapper memberMapper;
     private final UserService userService;
     private final fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper;
 
@@ -62,6 +63,7 @@ public class AttendanceController {
                                 AttendanceRecordMapper recordMapper,
                                 PermissionService permissionService,
                                 MemberService memberService,
+                                MemberMapper memberMapper,
                                 UserService userService,
                                 fun.wsss.web.roster.mapper.StudentRosterMapper studentRosterMapper,
                                 @Value("${jwt.secret}") String jwtSecret) {
@@ -69,6 +71,7 @@ public class AttendanceController {
         this.recordMapper = recordMapper;
         this.permissionService = permissionService;
         this.memberService = memberService;
+        this.memberMapper = memberMapper;
         this.userService = userService;
         this.studentRosterMapper = studentRosterMapper;
         this.jwtSecret = jwtSecret;
@@ -347,6 +350,9 @@ public class AttendanceController {
     /**
      * 手动点名 / 补签（管理该社团者）
      *
+     * <p>只能修改<b>已存在</b>的签到记录（即学生已签过到）。给未签到的人补记录
+     * 请用 {@code POST /api/attendance/session/{id}/manual}。
+     *
      * @param id     签到记录ID（已存在的记录）
      * @param body   {status?} 1-出勤 2-迟到
      * @param userId 当前用户
@@ -388,6 +394,118 @@ public class AttendanceController {
         data.put("checkinTime", fmt(record.getCheckinTime()));
         data.put("serverTime", now());
         return ResultUtils.success("操作成功", data);
+    }
+
+    /**
+     * 手动点名：为社团成员新建一条签到记录（v1.8）
+     *
+     * <p>网页管理端与手机端都可以用这个接口：
+     * 管理员在场次页面直接点名谁出勤/迟到/请假，不必等学生自己扫码。
+     * 已有记录则改为更新（等价于 PUT /record/{id}/manual）。
+     *
+     * @param id     场次ID
+     * @param body   {userId, status} status: 1-出勤 2-迟到 3-请假
+     * @param userId 当前用户
+     * @return 结果
+     */
+    @PostMapping("/session/{id}/manual")
+    public ResultVo manualMark(@PathVariable("id") Long id,
+                               @RequestBody Map<String, Object> body,
+                               @RequestAttribute(value = "userId", required = false) Long userId) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        AttendanceSession session = sessionMapper.selectById(id);
+        if (session == null) {
+            return ResultUtils.error("场次不存在");
+        }
+        if (!permissionService.isAttendanceManager(userId, session.getTeamId())) {
+            return forbidden();
+        }
+        Long targetUserId = toLong(body == null ? null : body.get("userId"));
+        if (targetUserId == null) {
+            return ResultUtils.error("请选择要标记的成员");
+        }
+        Integer status = toInt(body == null ? null : body.get("status"));
+        if (status == null) {
+            status = 1;
+        }
+        if (status != 1 && status != 2 && status != 3) {
+            return ResultUtils.error("状态只能是 1（出勤）/ 2（迟到）/ 3（请假）");
+        }
+        // 只能点名本社团的在册成员
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda()
+                .eq(Member::getTeamId, session.getTeamId())
+                .eq(Member::getUserId, targetUserId)
+                .eq(Member::getStatus, 1);
+        if (memberMapper.selectCount(memberQuery) == 0) {
+            return ResultUtils.error("该成员不在本社团中");
+        }
+
+        Date nowDate = new Date();
+        AttendanceRecord record = recordMapper.selectOne(new QueryWrapper<AttendanceRecord>()
+                .lambda().eq(AttendanceRecord::getSessionId, id)
+                .eq(AttendanceRecord::getUserId, targetUserId)
+                .last("LIMIT 1"));
+        boolean created = record == null;
+        if (created) {
+            record = new AttendanceRecord();
+            record.setSessionId(id);
+            record.setUserId(targetUserId);
+            record.setCreateTime(nowDate);
+        }
+        record.setStatus(status);
+        record.setMethod("manual");
+        if (record.getCheckinTime() == null) {
+            record.setCheckinTime(nowDate);
+        }
+        try {
+            if (created) {
+                recordMapper.insert(record);
+            } else {
+                recordMapper.updateById(record);
+            }
+        } catch (DuplicateKeyException e) {
+            return ResultUtils.error("该成员已签到");
+        }
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("recordId", record.getId());
+        data.put("userId", targetUserId);
+        data.put("status", record.getStatus());
+        data.put("created", created);
+        data.put("checkinTime", fmt(record.getCheckinTime()));
+        data.put("serverTime", now());
+        return ResultUtils.success(created ? "已标记" : "已更新", data);
+    }
+
+    private Long toLong(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private Integer toInt(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return Integer.valueOf(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

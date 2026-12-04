@@ -108,4 +108,25 @@ public class User {
      */
     @TableField("create_time")
     private Date createTime;
+
+    /**
+     * 绑定状态（v1.8 新增）：0-未绑定手机号密码 1-已完成绑定
+     *
+     * <p>学生账号的绑定流程：先用「班级 + 姓名 + 身份证号」核验通过（证明本人持有花名册信息），
+     * 再设置手机号与独立密码；绑定完成后日常用手机号 + 密码登录。
+     */
+    @TableField("bind_status")
+    private Integer bindStatus;
+
+    /**
+     * 首次登录是否强制改密（v1.8 新增）：1-需要先改密才能正常使用
+     */
+    @TableField("must_change_pwd")
+    private Integer mustChangePwd;
+
+    /**
+     * 关联的花名册 ID（v1.8 新增）：student_roster.id
+     */
+    @TableField("roster_id")
+    private Long rosterId;
 }

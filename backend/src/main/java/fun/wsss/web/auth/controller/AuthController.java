@@ -5,10 +5,9 @@ import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import fun.wsss.config.jwt.JwtUtils;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.auth.service.StudentBindService;
 import fun.wsss.web.permission.PermissionCatalog;
 import fun.wsss.web.roster.entity.StudentRoster;
-import fun.wsss.web.roster.mapper.StudentRosterMapper;
-import fun.wsss.web.roster.util.RosterUtils;
 import fun.wsss.web.user.entity.LoginVO;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.entity.UserKindUtils;
@@ -16,26 +15,30 @@ import fun.wsss.web.user.service.UserService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * 认证控制器（本项目新增）
  *
- * <p>学生核验登录：班级+姓名+身份证号哈希 与花名册（status=1）匹配后签发 JWT；
- * 首次登录自动创建 sys_user 账号（username=stu_{rosterId}，user_kind=0，随机 BCrypt 密码）。
+ * <p><b>v1.8 身份识别改造</b>：学生登录从「身份证核验直接进」改为
+ * 「身份证核验一次性绑定 + 手机号独立密码日常登录」。
+ * <ul>
+ *   <li>{@code POST /api/auth/student-bind}：班级 + 姓名 + 身份证号 + 手机号 + 自设密码，
+ *       核对花名册通过后建号并绑定；</li>
+ *   <li>{@code POST /api/auth/student-login}：手机号 + 密码登录；</li>
+ *   <li>{@code POST /api/auth/student-verify}：仅核对身份不登录，
+ *       用于「忘记密码」时确认身份后走重新绑定；</li>
+ * </ul>
  * 身份证号只以 SHA-256 哈希参与匹配，日志与响应都不含明文。
  *
- * @author backend-dev（jxty-club-app 阶段2）
+ * @author backend-dev（jxty-club-app 阶段2 / v1.8 身份识别改造）
  */
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-
-    private final StudentRosterMapper studentRosterMapper;
+    private final StudentBindService studentBindService;
     private final UserService userService;
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
@@ -46,7 +49,7 @@ public class AuthController {
     private final String wechatAppid;
     private final String wechatSecret;
 
-    public AuthController(StudentRosterMapper studentRosterMapper,
+    public AuthController(StudentBindService studentBindService,
                           UserService userService,
                           JwtUtils jwtUtils,
                           PasswordEncoder passwordEncoder,
@@ -54,7 +57,7 @@ public class AuthController {
                           @org.springframework.beans.factory.annotation.Value("${wechat.appid:}") String wechatAppid,
                           @org.springframework.beans.factory.annotation.Value("${wechat.secret:}") String wechatSecret,
                           fun.wsss.config.AppVersion appVersion) {
-        this.studentRosterMapper = studentRosterMapper;
+        this.studentBindService = studentBindService;
         this.userService = userService;
         this.jwtUtils = jwtUtils;
         this.passwordEncoder = passwordEncoder;
@@ -65,76 +68,116 @@ public class AuthController {
     }
 
     /**
-     * 学生核验登录
+     * 学生绑定账号（首次登录 / 忘记密码后重新绑定）
      *
-     * @param body {className, realName, idCard}
+     * <p>用班级 + 姓名 + 身份证号核对花名册，核对通过才写入手机号与自设密码。
+     * 身份证号泄露 alone 不足以登录 —— 还需要本人设定的密码。
+     *
+     * @param body {className, realName, idCard, phone, password}
      * @return 同 LoginVO 结构 + userKind=0
      */
-    @PostMapping("/student-login")
-    public ResultVo studentLogin(@RequestBody Map<String, String> body) {
+    @PostMapping("/student-bind")
+    public ResultVo studentBind(@RequestBody Map<String, String> body) {
+        String className = body == null ? null : body.get("className");
+        String realName = body == null ? null : body.get("realName");
+        String idCard = body == null ? null : body.get("idCard");
+        String phone = body == null ? null : body.get("phone");
+        String password = body == null ? null : body.get("password");
+        if (StringUtils.isEmpty(className) || StringUtils.isEmpty(realName) || StringUtils.isEmpty(idCard)) {
+            return ResultUtils.error("班级、姓名、身份证号不能为空");
+        }
+        if (StringUtils.isEmpty(phone)) {
+            return ResultUtils.error("请填写手机号");
+        }
+        if (!StudentBindService.isValidPhone(phone.trim())) {
+            return ResultUtils.error("手机号格式不正确");
+        }
+        String passwordError = StudentBindService.checkPassword(password);
+        if (passwordError != null) {
+            return ResultUtils.error(passwordError);
+        }
+
+        StudentRoster roster = studentBindService.verifyIdentity(className.trim(), realName.trim(), idCard.trim());
+        if (roster == null) {
+            return ResultUtils.error("信息不匹配，请联系管理员核对花名册");
+        }
+        // 手机号必须唯一对应一个账号，否则会出现「两个人的号共用一个手机号」
+        User occupied = studentBindService.findAccountByPhone(phone.trim(), null);
+        if (occupied != null) {
+            return ResultUtils.error("该手机号已被使用，请换一个");
+        }
+        if (roster.getPhone() != null && !roster.getPhone().isBlank()
+                && !roster.getPhone().equals(phone.trim())) {
+            return ResultUtils.error("手机号与花名册登记的不一致，请联系管理员核对");
+        }
+
+        User user = studentBindService.bind(roster, phone.trim(), password);
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            return ResultUtils.error("账号已被禁用");
+        }
+        return ResultUtils.success("绑定成功", buildLoginVO(user));
+    }
+
+    /**
+     * 仅核对身份（不登录）：忘记密码时先证明身份，再走绑定接口重设密码
+     *
+     * @param body {className, realName, idCard}
+     * @return {matched:true, bound:是否已绑定}
+     */
+    @PostMapping("/student-verify")
+    public ResultVo studentVerify(@RequestBody Map<String, String> body) {
         String className = body == null ? null : body.get("className");
         String realName = body == null ? null : body.get("realName");
         String idCard = body == null ? null : body.get("idCard");
         if (StringUtils.isEmpty(className) || StringUtils.isEmpty(realName) || StringUtils.isEmpty(idCard)) {
             return ResultUtils.error("班级、姓名、身份证号不能为空");
         }
-
-        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
-        query.lambda()
-                .eq(StudentRoster::getClassName, className.trim())
-                .eq(StudentRoster::getRealName, realName.trim())
-                .eq(StudentRoster::getIdCardHash, RosterUtils.hashIdCard(idCard.trim()))
-                .eq(StudentRoster::getStatus, 1)
-                .orderByDesc(StudentRoster::getSemester)
-                .last("LIMIT 1");
-        StudentRoster roster = studentRosterMapper.selectOne(query);
+        StudentRoster roster = studentBindService.verifyIdentity(className.trim(), realName.trim(), idCard.trim());
         if (roster == null) {
             return ResultUtils.error("信息不匹配，请联系管理员核对花名册");
         }
-
-        User user = findOrCreateStudentUser(roster);
-        if (user.getStatus() != null && user.getStatus() == 0) {
-            return ResultUtils.error("账号已被禁用");
-        }
-        String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
-        LoginVO loginVO = new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),
-                user.getIsAdmin(), UserKindUtils.resolve(user),
-                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user));
-        return ResultUtils.success("登录成功", loginVO);
+        Map<String, Object> data = new HashMap<>();
+        data.put("matched", true);
+        data.put("bound", roster.getPhone() != null && !roster.getPhone().isBlank());
+        return ResultUtils.success("核对通过", data);
     }
 
     /**
-     * 首次登录自动建号：username 用花名册 ID 占位（stu_{rosterId}），
-     * 密码随机 BCrypt（学生端只走核验登录，用不到密码；保留密码便于后台重置）。
+     * 学生登录（手机号 + 密码）
+     *
+     * @param body {phone, password}
+     * @return 同 LoginVO 结构 + userKind=0
      */
-    private User findOrCreateStudentUser(StudentRoster roster) {
-        String username = "stu_" + roster.getId();
-        QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, username).last("LIMIT 1");
-        User user = userService.getOne(query);
-        if (user != null) {
-            return user;
+    @PostMapping("/student-login")
+    public ResultVo studentLogin(@RequestBody Map<String, String> body) {
+        String phone = body == null ? null : body.get("phone");
+        String password = body == null ? null : body.get("password");
+        if (StringUtils.isEmpty(phone) || StringUtils.isEmpty(password)) {
+            return ResultUtils.error("手机号和密码不能为空");
         }
-        user = new User();
-        user.setUsername(username);
-        user.setPassword(passwordEncoder.encode(randomPassword()));
-        user.setNickname(roster.getRealName());
-        user.setPhone(roster.getPhone());
-        user.setSex("0");
-        user.setStatus(1);
-        user.setIsAdmin(0);
-        user.setUserKind(UserKindUtils.KIND_STUDENT);
-        userService.save(user);
-        return user;
+        User user = studentBindService.findAccountByPhone(phone.trim(), null);
+        if (user == null || user.getUserKind() == null || user.getUserKind() != UserKindUtils.KIND_STUDENT) {
+            return ResultUtils.error("手机号或密码错误");
+        }
+        if (!passwordEncoder.matches(password, user.getPassword())) {
+            return ResultUtils.error("手机号或密码错误");
+        }
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            return ResultUtils.error("账号已被禁用");
+        }
+        return ResultUtils.success("登录成功", buildLoginVO(user));
     }
 
-    private String randomPassword() {
-        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-        StringBuilder sb = new StringBuilder(16);
-        for (int i = 0; i < 16; i++) {
-            sb.append(chars.charAt(RANDOM.nextInt(chars.length())));
-        }
-        return sb.toString();
+    /**
+     * 组装登录响应；mustChangePassword=1 时客户端要强制跳去改密页
+     */
+    private LoginVO buildLoginVO(User user) {
+        String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
+        return new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),
+                user.getIsAdmin(), UserKindUtils.resolve(user),
+                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user),
+                user.getMustChangePwd() == null ? 0 : user.getMustChangePwd(),
+                user.getBindStatus() == null ? 0 : user.getBindStatus());
     }
 
     /**

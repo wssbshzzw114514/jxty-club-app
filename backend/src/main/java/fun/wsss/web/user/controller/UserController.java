@@ -111,7 +111,9 @@ public class UserController {
         String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
         LoginVO loginVO = new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),
                 user.getIsAdmin(), UserKindUtils.resolve(user),
-                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user));
+                PermissionCatalog.isSuper(user) ? 1 : 0, PermissionCatalog.loginPermissions(user),
+                user.getMustChangePwd() == null ? 0 : user.getMustChangePwd(),
+                user.getBindStatus() == null ? 0 : user.getBindStatus());
         return ResultUtils.success("登录成功", loginVO);
     }
 
@@ -435,6 +437,8 @@ public class UserController {
             return ResultUtils.error("原密码不正确");
         }
         exist.setPassword(passwordEncoder.encode(parm.getNewPassword()));
+        // v1.8：首次登录强制改密在此解除标记
+        exist.setMustChangePwd(0);
         if (userService.updateById(exist)) {
             return ResultUtils.success("密码修改成功");
         }

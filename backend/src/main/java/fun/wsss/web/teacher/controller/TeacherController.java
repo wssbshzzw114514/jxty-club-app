@@ -114,6 +114,7 @@ public class TeacherController {
     public ResultVo list(@RequestParam(defaultValue = "1") Integer currentPage,
                          @RequestParam(defaultValue = "10") Integer pageSize,
                          @RequestParam(required = false) String nickName,
+                         @RequestParam(required = false) String keyword,
                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
@@ -126,6 +127,13 @@ public class TeacherController {
                 .eq(User::getStatus, 1)
                 .like(StringUtils.isNotEmpty(nickName), User::getNickname, nickName)
                 .orderByDesc(User::getUserId);
+        // 统一关键字模糊搜索（v1.8）：姓名 / 账号 / 手机号 任一命中
+        if (StringUtils.isNotEmpty(keyword)) {
+            String kw = keyword.trim();
+            query.lambda().and(w -> w.like(User::getNickname, kw)
+                    .or().like(User::getUsername, kw)
+                    .or().like(User::getPhone, kw));
+        }
         IPage<User> list = userService.page(page, query);
         list.getRecords().forEach(item -> item.setPassword(null));
         return ResultUtils.success("查询成功", list);

@@ -9,35 +9,25 @@ import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.club.entity.ClubMemberVo;
-import fun.wsss.web.attendance.entity.AttendanceRecord;
-import fun.wsss.web.attendance.entity.AttendanceSession;
-import fun.wsss.web.attendance.mapper.AttendanceRecordMapper;
-import fun.wsss.web.attendance.mapper.AttendanceSessionMapper;
-import fun.wsss.web.leave.entity.LeaveRequest;
-import fun.wsss.web.leave.mapper.LeaveRequestMapper;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.mapper.MemberMapper;
-import fun.wsss.web.news.entity.News;
-import fun.wsss.web.news.mapper.NewsMapper;
-import fun.wsss.web.report.entity.AttendanceReport;
-import fun.wsss.web.report.entity.AttendanceReportItem;
-import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
-import fun.wsss.web.report.mapper.AttendanceReportMapper;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.roster.service.StudentAccountService;
 import fun.wsss.web.team.entity.Team;
+import fun.wsss.web.team.entity.TeamArchive;
 import fun.wsss.web.team.entity.TeamMemberRow;
 import fun.wsss.web.team.entity.TeamMemberVo;
 import fun.wsss.web.team.entity.TeamPage;
+import fun.wsss.web.team.mapper.TeamArchiveMapper;
 import fun.wsss.web.team.mapper.TeamMapper;
+import fun.wsss.web.team.service.TeamArchiveService;
 import fun.wsss.web.team.service.TeamService;
-import fun.wsss.web.teamapply.entity.TeamApply;
-import fun.wsss.web.teamapply.mapper.TeamApplyMapper;
 import fun.wsss.web.user.entity.User;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,39 +49,25 @@ public class TeamController {
 
     private final TeamService teamService;
     private final TeamMapper teamMapper;
+    private final TeamArchiveService teamArchiveService;
+    private final TeamArchiveMapper teamArchiveMapper;
     private final MemberMapper memberMapper;
-    private final NewsMapper newsMapper;
     private final StudentRosterMapper studentRosterMapper;
     private final StudentAccountService studentAccountService;
-    private final TeamApplyMapper teamApplyMapper;
-    private final AttendanceSessionMapper attendanceSessionMapper;
-    private final AttendanceRecordMapper attendanceRecordMapper;
-    private final LeaveRequestMapper leaveRequestMapper;
-    private final AttendanceReportMapper reportMapper;
-    private final AttendanceReportItemMapper reportItemMapper;
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
-                          MemberMapper memberMapper, NewsMapper newsMapper,
+                          TeamArchiveService teamArchiveService,
+                          TeamArchiveMapper teamArchiveMapper,
+                          MemberMapper memberMapper,
                           StudentRosterMapper studentRosterMapper,
-                          StudentAccountService studentAccountService,
-                          TeamApplyMapper teamApplyMapper,
-                          AttendanceSessionMapper attendanceSessionMapper,
-                          AttendanceRecordMapper attendanceRecordMapper,
-                          LeaveRequestMapper leaveRequestMapper,
-                          AttendanceReportMapper reportMapper,
-                          AttendanceReportItemMapper reportItemMapper) {
+                          StudentAccountService studentAccountService) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
+        this.teamArchiveService = teamArchiveService;
+        this.teamArchiveMapper = teamArchiveMapper;
         this.memberMapper = memberMapper;
-        this.newsMapper = newsMapper;
         this.studentRosterMapper = studentRosterMapper;
         this.studentAccountService = studentAccountService;
-        this.teamApplyMapper = teamApplyMapper;
-        this.attendanceSessionMapper = attendanceSessionMapper;
-        this.attendanceRecordMapper = attendanceRecordMapper;
-        this.leaveRequestMapper = leaveRequestMapper;
-        this.reportMapper = reportMapper;
-        this.reportItemMapper = reportItemMapper;
     }
 
     /**
@@ -156,65 +132,93 @@ public class TeamController {
     }
 
     /**
-     * 删除社团（级联清理成员，新闻保留但解除社团归属）
+     * 删除社团（v1.8：先归档再清理，删错了可以从「已删除社团」找回）
      *
      * @param id 社团ID
      * @return 结果
      */
     @DeleteMapping("/{id}")
     @Transactional(rollbackFor = Exception.class)
-    public ResultVo delete(@PathVariable("id") Long id) {
+    public ResultVo delete(@PathVariable("id") Long id,
+                           @RequestAttribute(value = "userId", required = false) Long userId) {
         Team team = teamService.getById(id);
         if (team == null) {
             return ResultUtils.error("社团不存在");
         }
-        Map<String, Object> cascade = purgeTeamDependencies(id);
-        if (teamService.removeById(id)) {
-            cascade.put("removedMembers", cascade.get("removedMembers"));
-            cascade.put("teamName", team.getName());
-            return ResultUtils.success("已删除社团「" + team.getName() + "」", cascade);
-        }
-        return ResultUtils.error("删除失败");
+        Map<String, Object> counts = teamArchiveService.archiveAndPurge(id, userId);
+        return ResultUtils.success("已删除社团「" + team.getName() + "」（可在已删除社团中找回）", counts);
     }
 
     /**
-     * 删除社团前清理所有依赖它的业务数据，避免留下悬挂 team_id
+     * 已删除社团列表（管理员）：可从中恢复
      *
-     * <p>attendance_session / leave_request / attendance_report 的 team_id 是 NOT NULL，
-     * 不能置空，只能随社团一起删除（含明细）；team_apply 与 news 保留历史，仅解除归属。
-     *
-     * @param teamId 社团ID
-     * @return 各表处理条数
+     * @param isAdmin 是否管理员
+     * @return 归档列表
      */
-    private Map<String, Object> purgeTeamDependencies(Long teamId) {
-        Map<String, Object> counts = new LinkedHashMap<>();
-        int members = memberMapper.delete(new QueryWrapper<Member>().lambda().eq(Member::getTeamId, teamId));
-        counts.put("removedMembers", members);
+    @GetMapping("/archived")
+    public ResultVo archived(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        QueryWrapper<TeamArchive> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(TeamArchive::getStatus, 0)
+                .orderByDesc(TeamArchive::getDeletedAt);
+        List<TeamArchive> list = teamArchiveMapper.selectList(query);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (TeamArchive archive : list) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", archive.getId());
+            row.put("teamId", archive.getTeamId());
+            row.put("teamName", archive.getTeamName());
+            row.put("categoryId", archive.getCategoryId());
+            row.put("leader", archive.getLeader());
+            row.put("location", archive.getLocation());
+            row.put("deletedAt", archive.getDeletedAt());
+            row.put("deletedByName", archive.getDeletedByName());
+            rows.add(row);
+        }
+        return ResultUtils.success("查询成功", rows);
+    }
 
-        UpdateWrapper<News> newsUpdate = new UpdateWrapper<>();
-        newsUpdate.lambda().eq(News::getTeamId, teamId).set(News::getTeamId, null);
-        counts.put("detachedNews", newsMapper.update(null, newsUpdate));
+    /**
+     * 恢复已删除社团（管理员）
+     *
+     * @param archiveId 归档记录ID
+     * @return 恢复结果
+     */
+    @PostMapping("/archive/{archiveId}/restore")
+    public ResultVo restore(@PathVariable("archiveId") Long archiveId) {
+        // 校验放在事务外：事务内抛异常再 catch 会把事务标记成 rollback-only，
+        // 提交时抛 UnexpectedRollbackException，真实提示就被盖成「服务器内部错误」
+        try {
+            teamArchiveService.checkRestorable(archiveId);
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
+        }
+        try {
+            Map<String, Object> result = teamArchiveService.restore(archiveId);
+            return ResultUtils.success("已恢复社团「" + result.get("teamName") + "」", result);
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage());
+        }
+    }
 
-        UpdateWrapper<TeamApply> applyUpdate = new UpdateWrapper<>();
-        applyUpdate.lambda().eq(TeamApply::getTeamId, teamId).set(TeamApply::getTeamId, null);
-        counts.put("detachedApplies", teamApplyMapper.update(null, applyUpdate));
-
-        QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
-        recordQuery.inSql("session_id", "SELECT id FROM attendance_session WHERE team_id = " + teamId);
-        counts.put("removedAttendanceRecords", attendanceRecordMapper.delete(recordQuery));
-        counts.put("removedSessions",
-                attendanceSessionMapper.delete(new QueryWrapper<AttendanceSession>().lambda()
-                        .eq(AttendanceSession::getTeamId, teamId)));
-
-        counts.put("removedLeaves", leaveRequestMapper.delete(new QueryWrapper<LeaveRequest>().lambda()
-                .eq(LeaveRequest::getTeamId, teamId)));
-
-        QueryWrapper<AttendanceReportItem> itemQuery = new QueryWrapper<>();
-        itemQuery.inSql("report_id", "SELECT id FROM attendance_report WHERE team_id = " + teamId);
-        counts.put("removedReportItems", reportItemMapper.delete(itemQuery));
-        counts.put("removedReports", reportMapper.delete(new QueryWrapper<AttendanceReport>().lambda()
-                .eq(AttendanceReport::getTeamId, teamId)));
-        return counts;
+    /**
+     * 彻底删除归档记录（不再找回）
+     *
+     * @param archiveId 归档记录ID
+     * @return 结果
+     */
+    @DeleteMapping("/archive/{archiveId}")
+    public ResultVo purgeArchive(@PathVariable("archiveId") Long archiveId) {
+        TeamArchive archive = teamArchiveMapper.selectById(archiveId);
+        if (archive == null) {
+            return ResultUtils.error("归档记录不存在");
+        }
+        return teamArchiveService.purgeArchive(archiveId)
+                ? ResultUtils.success("归档记录已彻底删除")
+                : ResultUtils.error("删除失败");
     }
 
     /**
@@ -225,7 +229,8 @@ public class TeamController {
      */
     @PostMapping("/batch-delete")
     @Transactional(rollbackFor = Exception.class)
-    public ResultVo batchDelete(@RequestBody Map<String, List<Integer>> body) {
+    public ResultVo batchDelete(@RequestBody Map<String, List<Integer>> body,
+                                @RequestAttribute(value = "userId", required = false) Long userId) {
         List<Integer> ids = body == null ? null : body.get("ids");
         if (ids == null || ids.isEmpty()) {
             return ResultUtils.error("请选择要删除的社团");
@@ -236,14 +241,15 @@ public class TeamController {
                 continue;
             }
             Long teamId = rawId.longValue();
-            purgeTeamDependencies(teamId);
-            if (teamService.removeById(teamId)) {
-                deleted++;
+            if (teamService.getById(teamId) == null) {
+                continue;
             }
+            teamArchiveService.archiveAndPurge(teamId, userId);
+            deleted++;
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("deleted", deleted);
-        return ResultUtils.success("已删除 " + deleted + " 个社团", data);
+        return ResultUtils.success("已删除 " + deleted + " 个社团（可在已删除社团中找回）", data);
     }
 
     /**
@@ -425,6 +431,83 @@ public class TeamController {
     }
 
     /**
+     * 批量添加成员（管理员）：一次把多名花名册学生加入社团
+     *
+     * <p>支持按班级勾选后批量提交：前端先调 {@code GET /api/roster/list?className=xxx}
+     * 拿到该班学生，再把选中的 rosterId 一次性传进来。
+     *
+     * @param id      社团ID
+     * @param body    {rosterIds: [..], role?}
+     * @param isAdmin 是否管理员
+     * @return 结果 {added, skipped, skippedDetail}
+     */
+    @PostMapping("/{id}/members/batch-add")
+    @Transactional(rollbackFor = Exception.class)
+    public ResultVo batchAddMembers(@PathVariable("id") Long id,
+                                    @RequestBody Map<String, Object> body,
+                                    @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (isAdmin == null || isAdmin != 1) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        Team team = teamService.getById(id);
+        if (team == null) {
+            return ResultUtils.error("社团不存在");
+        }
+        Object rawIds = body == null ? null : body.get("rosterIds");
+        if (!(rawIds instanceof List) || ((List<?>) rawIds).isEmpty()) {
+            return ResultUtils.error("请选择要加入的学生");
+        }
+        int role = parseRole(body.get("role") == null ? null : String.valueOf(body.get("role")));
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        int added = 0;
+        for (Object rawId : (List<?>) rawIds) {
+            Long rosterId = parseLong(rawId == null ? null : String.valueOf(rawId));
+            if (rosterId == null) {
+                skipped.add(skippedRow(rawId, "花名册ID不合法"));
+                continue;
+            }
+            StudentRoster roster = studentRosterMapper.selectById(rosterId);
+            if (roster == null) {
+                skipped.add(skippedRow(rosterId, "花名册中找不到该学生"));
+                continue;
+            }
+            User user = findOrCreateStudentUser(roster);
+            QueryWrapper<Member> active = new QueryWrapper<>();
+            active.lambda().eq(Member::getTeamId, id)
+                    .eq(Member::getUserId, user.getUserId())
+                    .eq(Member::getStatus, 1);
+            if (memberMapper.selectCount(active) > 0) {
+                skipped.add(skippedRow(rosterId, roster.getRealName() + " 已在社团中"));
+                continue;
+            }
+            Member member = new Member();
+            member.setTeamId(id);
+            member.setUserId(user.getUserId());
+            member.setRole(role);
+            member.setStatus(1);
+            member.setJoinTime(new Date());
+            if (memberMapper.insert(member) > 0) {
+                added++;
+            } else {
+                skipped.add(skippedRow(rosterId, roster.getRealName() + " 添加失败"));
+            }
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("added", added);
+        data.put("skipped", skipped.size());
+        data.put("skippedDetail", skipped);
+        return ResultUtils.success("已加入 " + added + " 名成员"
+                + (skipped.isEmpty() ? "" : "，跳过 " + skipped.size() + " 名"), data);
+    }
+
+    private Map<String, Object> skippedRow(Object id, String reason) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("rosterId", id);
+        row.put("reason", reason);
+        return row;
+    }
+
+    /**
      * 修改成员角色 / 状态（管理员）
      *
      * @param id       社团ID
@@ -520,6 +603,13 @@ public class TeamController {
         query.lambda()
                 .like(StringUtils.isNotEmpty(parm.getName()), Team::getName, parm.getName())
                 .orderByAsc(Team::getCreateTime);
+        // 统一关键字模糊搜索（v1.8）：名称 / 负责人 / 活动地点 任一命中
+        if (StringUtils.isNotEmpty(parm.getKeyword())) {
+            String kw = parm.getKeyword().trim();
+            query.lambda().and(w -> w.like(Team::getName, kw)
+                    .or().like(Team::getLeader, kw)
+                    .or().like(Team::getLocation, kw));
+        }
         IPage<Team> list = teamService.page(page, query);
         return ResultUtils.success("查询成功", list);
     }

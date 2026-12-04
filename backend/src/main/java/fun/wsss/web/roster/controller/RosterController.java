@@ -220,6 +220,7 @@ public class RosterController {
                          @RequestParam(defaultValue = "20") Integer pageSize,
                          @RequestParam(required = false) String className,
                          @RequestParam(required = false) String realName,
+                         @RequestParam(required = false) String keyword,
                          @RequestParam(required = false) String semester,
                          @RequestParam(required = false) Integer status,
                          @RequestParam(required = false) Long teamId,
@@ -237,6 +238,13 @@ public class RosterController {
                 .eq(status != null, StudentRoster::getStatus, status)
                 .orderByAsc(StudentRoster::getClassName)
                 .orderByAsc(StudentRoster::getId);
+        // 统一关键字模糊搜索：姓名 / 班级 / 手机号 任一命中即可（OR 关系）
+        if (StringUtils.isNotEmpty(keyword)) {
+            String kw = keyword.trim();
+            query.lambda().and(w -> w.like(StudentRoster::getRealName, kw)
+                    .or().like(StudentRoster::getClassName, kw)
+                    .or().like(StudentRoster::getPhone, kw));
+        }
         if (teamId != null) {
             List<Long> rosterIds = rosterTeamService.rosterIdsInTeam(teamId);
             if (rosterIds.isEmpty()) {

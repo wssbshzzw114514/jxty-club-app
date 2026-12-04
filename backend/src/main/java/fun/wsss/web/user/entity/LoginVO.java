@@ -2,6 +2,7 @@ package fun.wsss.web.user.entity;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.util.List;
 
@@ -11,6 +12,7 @@ import java.util.List;
  * @author Wsssfun
  */
 @Data
+@NoArgsConstructor
 @AllArgsConstructor
 public class LoginVO {
     private String token;
@@ -24,4 +26,13 @@ public class LoginVO {
     private Integer isSuper;
     /** 模块权限集合（v1.2）：超管返回 ["*"]，普通管理员为分配到的 key 列表 */
     private List<String> permissions;
+    /** v1.8：1-首次登录需强制改密（后台统一建号的学生/教师），0-正常 */
+    private Integer mustChangePassword;
+    /** v1.8：1-学生账号已完成手机号密码绑定 */
+    private Integer bindStatus;
+
+    public LoginVO(String token, Long userId, String username, String nickname,
+                   Integer isAdmin, Integer userKind, Integer isSuper, List<String> permissions) {
+        this(token, userId, username, nickname, isAdmin, userKind, isSuper, permissions, 0, 0);
+    }
 }

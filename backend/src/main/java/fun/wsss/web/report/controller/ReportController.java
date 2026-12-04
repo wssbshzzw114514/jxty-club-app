@@ -46,17 +46,20 @@ public class ReportController {
     private final AttendanceReportItemMapper reportItemMapper;
     private final PermissionService permissionService;
     private final MemberMapper memberMapper;
+    private final fun.wsss.web.team.service.TeamService teamService;
 
     public ReportController(ReportService reportService,
                             AttendanceReportMapper reportMapper,
                             AttendanceReportItemMapper reportItemMapper,
                             PermissionService permissionService,
-                            MemberMapper memberMapper) {
+                            MemberMapper memberMapper,
+                            fun.wsss.web.team.service.TeamService teamService) {
         this.reportService = reportService;
         this.reportMapper = reportMapper;
         this.reportItemMapper = reportItemMapper;
         this.permissionService = permissionService;
         this.memberMapper = memberMapper;
+        this.teamService = teamService;
     }
 
     private boolean isAdmin(Integer isAdmin) {
@@ -140,6 +143,7 @@ public class ReportController {
     public ResultVo preview(@RequestParam(required = false) String from,
                             @RequestParam(required = false) String to,
                             @RequestParam(required = false) Long teamId,
+                            @RequestParam(required = false, defaultValue = "false") Boolean detail,
                             @RequestAttribute(value = "userId", required = false) Long userId,
                             @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         if (userId == null) {
@@ -165,11 +169,84 @@ public class ReportController {
         if (fromDate == null || toDate == null || !toDate.after(fromDate)) {
             return ResultUtils.error("时间范围不正确");
         }
+        List<Map<String, Object>> rows = reportService.preview(fromDate, toDate, teamId);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("from", fromDate);
         data.put("to", toDate);
-        data.put("teams", reportService.preview(fromDate, toDate, teamId));
+        data.put("teams", rows);
+        // v1.8：detail=true 时附上逐人明细（精确到人名）
+        if (Boolean.TRUE.equals(detail)) {
+            List<Map<String, Object>> members = new ArrayList<>();
+            for (Map<String, Object> row : rows) {
+                Object tid = row.get("teamId");
+                if (!(tid instanceof Number number)) {
+                    continue;
+                }
+                for (Map<String, Object> member : reportService.memberDetails(number.longValue(), fromDate, toDate)) {
+                    Map<String, Object> item = new LinkedHashMap<>(member);
+                    item.put("teamId", number.longValue());
+                    item.put("teamName", row.get("teamName"));
+                    members.add(item);
+                }
+            }
+            data.put("members", members);
+        }
         return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 逐人考勤明细（v1.8）：精确到人名查看某社团在时间段内的考勤情况
+     *
+     * @param teamId 社团ID（不传则返回全部有场次的社团）
+     * @param from   开始日期
+     * @param to     结束日期
+     * @return [{teamId, teamName, userId, nickName, className, phone, shouldAttend, attended, absent, late, leave, rate}]
+     */
+    @GetMapping("/member-details")
+    public ResultVo memberDetails(@RequestParam(required = false) Long teamId,
+                                  @RequestParam(required = false) String from,
+                                  @RequestParam(required = false) String to,
+                                  @RequestAttribute(value = "userId", required = false) Long userId,
+                                  @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        boolean admin = isAdmin(isAdmin);
+        Set<Long> managed = admin ? null : managedTeamIds(userId);
+        if (!admin && managed.isEmpty()) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        if (teamId != null && !admin && !managed.contains(teamId)) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        Date fromDate;
+        Date toDate;
+        if (StringUtils.isEmpty(from) || StringUtils.isEmpty(to)) {
+            Map<String, Date> period = ReportScheduleConfig.lastPeriod("daily");
+            fromDate = period.get("from");
+            toDate = period.get("to");
+        } else {
+            fromDate = parseDate(from, false);
+            toDate = parseDate(to, true);
+        }
+        if (fromDate == null || toDate == null || !toDate.after(fromDate)) {
+            return ResultUtils.error("时间范围不正确");
+        }
+        List<Map<String, Object>> teams = reportService.preview(fromDate, toDate, teamId);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> row : teams) {
+            Object tid = row.get("teamId");
+            if (!(tid instanceof Number number)) {
+                continue;
+            }
+            for (Map<String, Object> member : reportService.memberDetails(number.longValue(), fromDate, toDate)) {
+                Map<String, Object> item = new LinkedHashMap<>(member);
+                item.put("teamId", number.longValue());
+                item.put("teamName", row.get("teamName"));
+                result.add(item);
+            }
+        }
+        return ResultUtils.success("查询成功", result);
     }
 
     /**
@@ -248,11 +325,29 @@ public class ReportController {
                     .filter(r -> managed.contains(r.getTeamId()))
                     .collect(Collectors.toList());
         }
+        // v1.8：报表列表补上社团名称，不用只看 ID
+        Map<Long, String> teamNames = new HashMap<>();
+        List<Map<String, Object>> records = new ArrayList<>();
+        for (AttendanceReport report : visible) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", report.getId());
+            row.put("teamId", report.getTeamId());
+            row.put("teamName", teamNames.computeIfAbsent(report.getTeamId(), tid -> {
+                fun.wsss.web.team.entity.Team team = teamService.getById(tid);
+                return team == null ? ("社团 " + tid) : team.getName();
+            }));
+            row.put("periodStart", report.getPeriodStart());
+            row.put("periodEnd", report.getPeriodEnd());
+            row.put("periodType", report.getPeriodType());
+            row.put("summaryJson", report.getSummaryJson());
+            row.put("createTime", report.getCreateTime());
+            records.add(row);
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("total", admin ? reports.getTotal() : visible.size());
         data.put("currentPage", reports.getCurrent());
         data.put("size", reports.getSize());
-        data.put("records", visible);
+        data.put("records", records);
         return ResultUtils.success("查询成功", data);
     }
 

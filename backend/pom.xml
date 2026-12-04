@@ -121,6 +121,17 @@
 			<version>0.12.7</version>
 			<scope>runtime</scope>
 		</dependency>
+		<!-- 二维码生成：网页管理端展示考勤二维码，成员用手机客户端扫码签到 -->
+		<dependency>
+			<groupId>com.google.zxing</groupId>
+			<artifactId>core</artifactId>
+			<version>3.5.3</version>
+		</dependency>
+		<dependency>
+			<groupId>com.google.zxing</groupId>
+			<artifactId>javase</artifactId>
+			<version>3.5.3</version>
+		</dependency>
 	</dependencies>
 
 	<build>

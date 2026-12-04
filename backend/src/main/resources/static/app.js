@@ -29,6 +29,7 @@
     { id: 'config', label: '系统配置', icon: 'C', group: '管理', admin: true },
     { id: 'audit', label: '操作日志', icon: 'L', group: '管理', admin: true },
     { id: 'admins', label: '管理员账号', icon: 'S', group: '管理', superOnly: true },
+    { id: 'data', label: '数据管理', icon: 'D', group: '系统', admin: true },
     { id: 'access', label: '连接设置', icon: 'I', group: '系统' }
   ];
 
@@ -542,6 +543,7 @@
       config: pageConfig,
       audit: pageAudit,
       admins: pageAdmins,
+      data: pageData,
       access: pageAccess
     };
     var render = pages[route] || pageDashboard;
@@ -650,14 +652,15 @@
 
   async function pageTeams(main) {
     var selectedTeamIds = {};
-    main.innerHTML = head('社团管理', '查看、新增、编辑、删除社团，维护成员与推荐位',
+    main.innerHTML = head('社团管理', '查看、新增、编辑、删除社团，维护成员与推荐位；删错了可在「已删除社团」找回',
       isAdmin()
         ? '<button id="team-batch">批量新增</button>' +
           '<button class="danger" id="team-batch-del" disabled>批量删除</button>' +
+          '<button id="team-archived">已删除社团</button>' +
           '<button class="primary" id="team-add">新增社团</button>'
         : '') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="输入社团名称"></label>' +
+        '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="社团名称 / 负责人 / 地点"></label>' +
         '<button id="team-search">查询</button><span class="spacer"></span>' +
         '<span class="hint inline">点击社团名称可查看详情与成员</span>' +
       '</div><div id="team-table"><div class="loading">加载中...</div></div></div>';
@@ -668,7 +671,7 @@
         selectedTeamIds = {};
         syncBatchDeleteBtn();
         var data = await request('/api/team/list', {
-          query: { currentPage: 1, pageSize: 200, name: $('#team-name').value.trim() }
+          query: { currentPage: 1, pageSize: 200, keyword: $('#team-name').value.trim() }
         });
         var rows = data.records || [];
         var columns = ['ID', '社团名称', '分类', '负责人', '地点', '创建时间', '推荐', '操作'];
@@ -717,12 +720,12 @@
               return confirmDanger({
                 title: '删除社团',
                 message: '即将删除社团「' + team.name + '」。成员记录会一并清理，相关新闻会解除社团归属，' +
-                  '考勤/报表等历史数据的社团关联会被置空。此操作不可恢复。',
+                  '考勤/报表等历史数据也会一并归档。删除后可在「已删除社团」中找回。',
                 requireText: team.name,
                 confirmText: '确认删除',
                 action: async function () {
                   await request('/api/team/' + id, { method: 'DELETE' });
-                  toast('已删除社团「' + team.name + '」');
+                  toast('已删除社团「' + team.name + '」，可在「已删除社团」中找回');
                   load();
                 }
               });
@@ -854,42 +857,105 @@
 
         var addBtn = $('#member-add');
         if (addBtn) {
-          addBtn.onclick = function () {
-            openModal('添加成员',
-              '<label class="field"><span>按姓名搜索花名册</span>' +
-              '<div class="row-inline"><input id="roster-keyword" placeholder="输入学生姓名或班级"><button id="roster-search-btn">搜索</button></div></label>' +
-              '<div id="roster-candidates" class="hint">输入关键字后点击搜索</div>' +
-              '<label class="field"><span>角色</span><select id="member-role">' +
-              '<option value="0">普通成员</option><option value="1">管理员</option>' +
-              '<option value="2">社长</option><option value="3">指导教师</option></select></label>',
+          addBtn.onclick = async function () {
+            var classes = [];
+            try {
+              var clsData = await request('/api/roster/admin-classes');
+              classes = clsData.classes || [];
+            } catch (e) { /* 班级下拉拿不到不阻塞 */ }
+
+            openModal('批量添加成员',
+              '<div class="batch-add-panel">' +
+                '<label class="field"><span>按班级筛选</span><select id="add-class">' +
+                  '<option value="">全部班级</option>' +
+                  classes.map(function (c) { return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join('') +
+                '</select></label>' +
+                '<label class="field"><span>按姓名 / 手机号搜索</span>' +
+                  '<div class="row-inline"><input id="add-keyword" placeholder="输入学生姓名或手机号">' +
+                  '<button id="add-search">搜索</button></div></label>' +
+                '<div id="add-candidates" class="hint">选择班级或输入关键字后点击搜索</div>' +
+                '<div class="batch-add-toolbar">' +
+                  '<button class="small" id="add-select-all">全选</button>' +
+                  '<button class="small" id="add-clear">清空</button>' +
+                  '<span class="spacer"></span>' +
+                  '<span class="hint inline" id="add-count">已选 0 人</span>' +
+                '</div>' +
+                '<label class="field"><span>角色</span><select id="member-role">' +
+                  '<option value="0">普通成员</option>' +
+                  '<option value="2">社长</option>' +
+                  '<option value="3">指导教师</option></select></label>' +
+              '</div>',
               async function () {
-                var checked = document.querySelector('input[name="member-roster"]:checked');
-                if (!checked) { toast('请先选择学生', 'err'); return false; }
-                await request('/api/team/' + team.id + '/member', {
+                var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked');
+                if (!checked.length) { toast('请先选择学生', 'err'); return false; }
+                var ids = Array.prototype.map.call(checked, function (box) { return Number(box.value); });
+                var data = await request('/api/team/' + team.id + '/members/batch-add', {
                   method: 'POST',
-                  body: { rosterId: checked.value, role: $('#member-role').value }
+                  body: { rosterIds: ids, role: $('#member-role').value }
                 });
-                toast('已加入社团');
+                toast('已加入 ' + data.added + ' 名成员' +
+                  (data.skipped ? '，跳过 ' + data.skipped + ' 名（已在社团中）' : ''));
                 setTimeout(loadMembers, 300);
                 return true;
-              }, '加入社团');
+              }, '批量加入');
 
-            $('#roster-search-btn').onclick = async function () {
-              var keyword = $('#roster-keyword').value.trim();
-              if (!keyword) return toast('请输入姓名或班级', 'err');
+            var candidatesBox = $('#add-candidates');
+
+            function syncCount() {
+              var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked');
+              var counter = $('#add-count');
+              if (counter) counter.textContent = '已选 ' + checked.length + ' 人';
+            }
+
+            async function searchCandidates() {
+              var className = $('#add-class').value;
+              var keyword = $('#add-keyword').value.trim();
+              if (!className && !keyword) {
+                candidatesBox.innerHTML = '<div class="empty">请选择班级或输入关键字</div>';
+                return;
+              }
+              candidatesBox.innerHTML = '<div class="loading">搜索中...</div>';
               try {
                 var data = await request('/api/roster/list', {
-                  query: { currentPage: 1, pageSize: 30, realName: keyword, className: keyword }
+                  query: {
+                    currentPage: 1, pageSize: 100,
+                    className: className || undefined,
+                    keyword: keyword || undefined
+                  }
                 });
                 var rows = data.records || [];
-                if (!rows.length) { $('#roster-candidates').innerHTML = '<div class="empty">没有匹配的学生</div>'; return; }
-                $('#roster-candidates').innerHTML = rows.map(function (r) {
-                  return '<label class="candidate"><input type="radio" name="member-roster" value="' + r.id + '">' +
-                    '<span>' + esc(r.className) + ' · ' + esc(r.realName) + '</span></label>';
-                }).join('');
+                if (!rows.length) {
+                  candidatesBox.innerHTML = '<div class="empty">没有匹配的学生</div>';
+                  syncCount();
+                  return;
+                }
+                candidatesBox.innerHTML = '<div class="batch-add-list">' + rows.map(function (r) {
+                  return '<label class="batch-add-row">' +
+                    '<input type="checkbox" data-roster="' + r.id + '">' +
+                    '<span class="name">' + esc(r.realName) + '</span>' +
+                    '<span class="cls">' + esc(r.className || '-') + '</span>' +
+                    '<span class="cls">' + esc(r.phone || '') + '</span>' +
+                    '</label>';
+                }).join('') + '</div>';
+                $$('#add-candidates input[type=checkbox]').forEach(function (box) {
+                  box.onchange = syncCount;
+                });
+                syncCount();
               } catch (e) {
-                $('#roster-candidates').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+                candidatesBox.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
               }
+            }
+
+            $('#add-search').onclick = searchCandidates;
+            $('#add-class').onchange = searchCandidates;
+            $('#add-keyword').onkeydown = function (e) { if (e.key === 'Enter') searchCandidates(); };
+            $('#add-select-all').onclick = function () {
+              $$('#add-candidates input[type=checkbox]').forEach(function (box) { box.checked = true; });
+              syncCount();
+            };
+            $('#add-clear').onclick = function () {
+              $$('#add-candidates input[type=checkbox]').forEach(function (box) { box.checked = false; });
+              syncCount();
             };
           };
         }
@@ -898,6 +964,58 @@
 
     $('#team-search').onclick = load;
     $('#team-name').onkeydown = function (e) { if (e.key === 'Enter') load(); };
+
+    var archivedBtn = $('#team-archived');
+    if (archivedBtn) {
+      archivedBtn.onclick = async function () {
+        try {
+          var rows = await request('/api/team/archived');
+          openModal('已删除社团（可找回）',
+            (rows && rows.length
+              ? pageTable(['社团名称', '原ID', '负责人', '删除时间', '操作'], rows, function (a) {
+                return '<tr><td>' + esc(a.teamName || '-') + '</td><td>' + esc(a.teamId) + '</td><td>' +
+                  esc(a.leader || '-') + '</td><td>' + esc(fmt(a.deletedAt)) + '</td>' +
+                  '<td class="actions"><button class="small primary" data-restore="' + a.id + '">恢复</button>' +
+                  '<button class="small danger" data-purge="' + a.id + '">彻底删除</button></td></tr>';
+              }, '暂无已删除社团')
+              : '<div class="empty">暂无已删除的社团</div>') +
+            '<div class="hint">恢复后社团成员、考勤、请假、报表等历史数据会一并还原。</div>',
+            function () { return true; }, '关闭');
+
+          $$('#modal-root [data-restore]').forEach(function (btn) {
+            btn.onclick = function () {
+              var id = btn.getAttribute('data-restore');
+              btn.disabled = true;
+              request('/api/team/archive/' + id + '/restore', { method: 'POST' })
+                .then(function () {
+                  toast('已恢复社团');
+                  closeModal();
+                  load();
+                })
+                .catch(function (e) { toast(e.message, 'err'); btn.disabled = false; });
+            };
+          });
+
+          $$('#modal-root [data-purge]').forEach(function (btn) {
+            btn.onclick = function () {
+              var id = btn.getAttribute('data-purge');
+              confirmDanger({
+                title: '彻底删除归档',
+                message: '彻底删除后该社团及其历史数据将无法再找回，请谨慎操作。',
+                requireText: '彻底删除',
+                confirmText: '确认彻底删除',
+                action: async function () {
+                  await request('/api/team/archive/' + id, { method: 'DELETE' });
+                  toast('已彻底删除');
+                  closeModal();
+                }
+              });
+            };
+          });
+        } catch (e) { toast(e.message, 'err'); }
+      };
+    }
+
     if (isAdmin()) {
       $('#team-add').onclick = function () { openTeamForm(null, load); };
       $('#team-batch').onclick = function () {
@@ -923,7 +1041,7 @@
     main.innerHTML = head('新闻活动', '活动、新闻与公告的统一管理',
       isAdmin() ? '<button class="primary" id="news-add">发布内容</button>' : '') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>标题</span><input id="news-title" placeholder="标题关键字"></label>' +
+        '<label class="field"><span>关键字</span><input id="news-title" placeholder="标题 / 正文"></label>' +
         '<label class="field"><span>类型</span><select id="news-type"><option value="">全部</option><option value="0">活动</option><option value="1">新闻</option><option value="2">公告</option></select></label>' +
         '<label class="field"><span>状态</span><select id="news-status"><option value="">全部</option><option value="1">已发布</option><option value="0">草稿</option></select></label>' +
         '<button id="news-search">查询</button>' +
@@ -936,7 +1054,7 @@
         var data = await request('/api/news/list', {
           query: {
             currentPage: 1, pageSize: 100,
-            title: $('#news-title').value.trim(),
+            keyword: $('#news-title').value.trim(),
             type: $('#news-type').value,
             status: $('#news-status').value
           }
@@ -1040,7 +1158,7 @@
         '<label class="field"><span>学期</span><select id="roster-semester"><option value="">全部学期</option></select></label>' +
         '<label class="field"><span>班级</span><select id="roster-class"><option value="">全部班级</option></select></label>' +
         '<label class="field"><span>社团</span><select id="roster-team"><option value="">全部社团</option></select></label>' +
-        '<label class="field"><span>姓名</span><input id="roster-name" placeholder="姓名关键字"></label>' +
+        '<label class="field"><span>关键字</span><input id="roster-name" placeholder="姓名 / 班级 / 手机号"></label>' +
         '<label class="field"><span>状态</span><select id="roster-status"><option value="">全部</option>' +
         '<option value="1">启用</option><option value="0">停用</option></select></label>' +
         '<button id="roster-search">查询</button>' +
@@ -1081,7 +1199,7 @@
         pageSize: 20,
         semester: $('#roster-semester').value,
         className: $('#roster-class').value,
-        realName: $('#roster-name').value.trim(),
+        keyword: $('#roster-name').value.trim(),
         status: $('#roster-status').value,
         teamId: $('#roster-team').value
       };
@@ -1398,17 +1516,43 @@
     async function showSession(id) {
       try {
         var d = await request('/api/attendance/session/' + id);
-        openModal('考勤名单：' + (d.title || id),
+        var members = d.members || [];
+        var body =
           '<div class="kv"><span class="k">签到码</span><span class="v"><strong>' + esc(d.code) + '</strong></span>' +
           '<span class="k">已签到</span><span class="v">' + esc(d.signed) + '</span>' +
           '<span class="k">开始 / 结束</span><span class="v">' + esc(fmt(d.startTime)) + ' ~ ' + esc(fmt(d.endTime)) + '</span></div>' +
-          pageTable(['姓名', '班级', '状态', '签到时间'], d.members || [], function (m) {
+          '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
+          '<div class="hint">成员可用手机客户端扫码或输入签到码 ' + esc(d.code) + ' 签到；管理员也可在此直接点名。</div></div>' +
+          pageTable(['姓名', '班级', '状态', '签到时间', '点名'], members, function (m) {
             var status = m.status === null || m.status === undefined
               ? '<span class="badge bad">未签到</span>' : badgeForStatus(m.status);
+            var acts = '<button class="small" data-mark="1" data-uid="' + m.userId + '">出勤</button>' +
+              '<button class="small" data-mark="2" data-uid="' + m.userId + '">迟到</button>' +
+              '<button class="small" data-mark="3" data-uid="' + m.userId + '">请假</button>';
             return '<tr><td>' + esc(m.nickName || '-') + '</td><td>' + esc(m.className || '-') + '</td><td>' + status +
-              '</td><td>' + esc(m.checkinTime || '-') + '</td></tr>';
-          }, '暂无成员'),
-          function () { return true; }, '关闭');
+              '</td><td>' + esc(m.checkinTime || '-') + '</td><td class="actions">' + acts + '</td></tr>';
+          }, '暂无成员');
+        openModal('考勤名单：' + (d.title || id), body, function () { return true; }, '关闭');
+        loadQrCode(id);
+
+        $$('#modal-root [data-mark]').forEach(function (btn) {
+          btn.onclick = async function () {
+            var uid = btn.getAttribute('data-uid');
+            var status = btn.getAttribute('data-mark');
+            btn.disabled = true;
+            try {
+              await request('/api/attendance/session/' + id + '/manual', {
+                method: 'POST',
+                body: { userId: Number(uid), status: Number(status) }
+              });
+              toast('已标记');
+              await showSession(id);
+            } catch (e) {
+              toast(e.message, 'err');
+              btn.disabled = false;
+            }
+          };
+        });
       } catch (e) { toast(e.message, 'err'); }
     }
 
@@ -1425,14 +1569,40 @@
         var data = await request('/api/attendance/session', { method: 'POST', body: payload });
         toast('考勤已发起');
         load();
-        openModal('签到码', '<div class="kv"><span class="k">签到码</span><span class="v"><strong>' + esc(data.code) +
-          '</strong></span><span class="k">有效期至</span><span class="v">' + esc(data.expireTime) + '</span></div>',
+        // 展示签到码 + 二维码：成员可用手机客户端扫码或输入签到码
+        openModal('签到码与二维码',
+          '<div class="kv"><span class="k">签到码</span><span class="v"><strong>' + esc(data.code) +
+          '</strong></span><span class="k">有效期至</span><span class="v">' + esc(data.expireTime) + '</span></div>' +
+          '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
+          '<div class="hint">成员用手机客户端「扫码签到」扫描此码即可签到；也可以直接输入签到码 ' + esc(data.code) + '</div></div>',
           function () { return true; }, '知道了');
+        loadQrCode(data.id);
       });
     };
 
     $('#attendance-search').onclick = load;
     load();
+  }
+
+  /**
+   * 加载考勤二维码（需带 token 头，所以走 fetch + blob 而不是 <img src>）
+   */
+  async function loadQrCode(sessionId) {
+    var box = $('#qr-image');
+    if (!box) return;
+    try {
+      var response = await fetch(buildUrl('/api/attendance/session/' + sessionId + '/qrcode', {}), {
+        headers: { token: state.token }
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      var blob = await response.blob();
+      var url = URL.createObjectURL(blob);
+      box.className = '';
+      box.innerHTML = '<img alt="考勤二维码" src="' + url + '">';
+    } catch (e) {
+      box.className = 'empty';
+      box.textContent = '二维码加载失败：' + (e.message || e);
+    }
   }
 
   /* ---------------- 申请审批 ---------------- */
@@ -1607,13 +1777,25 @@
           query: { from: $('#report-from').value, to: $('#report-to').value, teamId: $('#report-team').value }
         });
         var rows = data.teams || [];
+        var members = data.members || [];
+        var memberHtml = '';
+        if (members.length) {
+          memberHtml = '<h3 style="margin-top:16px">成员明细（精确到人）</h3>' +
+            pageTable(['社团', '班级', '姓名', '手机号', '应到', '实到', '迟到', '缺勤', '请假', '出勤率'],
+              members, function (m) {
+                return '<tr><td>' + esc(m.teamName || m.teamId) + '</td><td>' + esc(m.className || '-') + '</td><td>' +
+                  esc(m.nickName || '-') + '</td><td>' + esc(m.phone || '-') + '</td><td>' + esc(m.shouldAttend) +
+                  '</td><td>' + esc(m.attended) + '</td><td>' + esc(m.late) + '</td><td>' + esc(m.absent) +
+                  '</td><td>' + esc(m.leave) + '</td><td>' + esc(m.rate) + '%</td></tr>';
+              }, '暂无成员明细');
+        }
         box.innerHTML = '<div class="hint">统计区间：' + esc(fmt(data.from)) + ' ~ ' + esc(fmt(data.to)) +
           '，共 ' + rows.length + ' 个社团有场次</div>' +
-          pageTable(['社团ID', '场次', '成员数', '应到', '实到', '迟到', '缺勤', '请假', '出勤率'], rows, function (r) {
-            return '<tr><td>' + esc(r.teamId) + '</td><td>' + esc(r.sessions) + '</td><td>' + esc(r.members) +
+          pageTable(['社团', '社团ID', '场次', '成员数', '应到', '实到', '迟到', '缺勤', '请假', '出勤率'], rows, function (r) {
+            return '<tr><td>' + esc(r.teamName || '-') + '</td><td>' + esc(r.teamId) + '</td><td>' + esc(r.sessions) + '</td><td>' + esc(r.members) +
               '</td><td>' + esc(r.shouldAttend) + '</td><td>' + esc(r.attended) + '</td><td>' + esc(r.late) +
               '</td><td>' + esc(r.absent) + '</td><td>' + esc(r.leave) + '</td><td>' + esc(r.rate) + '%</td></tr>';
-          }, '该区间没有考勤场次，无法生成报表');
+          }, '该区间没有考勤场次，无法生成报表') + memberHtml;
       } catch (e) {
         box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
       }
@@ -1643,8 +1825,8 @@
         var data = await request('/api/report/list', { query: { currentPage: reportPage, pageSize: 15 } });
         var rows = data.records || [];
         $('#report-table').innerHTML = pageTable(
-          ['ID', '社团ID', '周期类型', '开始', '结束', '生成时间', '操作'], rows, function (r) {
-            return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.teamId) + '</td><td>' + esc(r.periodType) +
+          ['ID', '社团', '社团ID', '周期类型', '开始', '结束', '生成时间', '操作'], rows, function (r) {
+            return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.teamName || '-') + '</td><td>' + esc(r.teamId) + '</td><td>' + esc(r.periodType) +
               '</td><td>' + esc(fmt(r.periodStart)) + '</td><td>' + esc(fmt(r.periodEnd)) + '</td><td>' +
               esc(fmt(r.createTime)) + '</td><td class="actions">' +
               '<button class="small" data-act="detail" data-id="' + r.id + '">明细</button>' +
@@ -1711,7 +1893,7 @@
     main.innerHTML = head('教师管理', '教师账号（指导教师）与社团绑定',
       '<button class="primary" id="teacher-add">新增教师</button>') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>姓名</span><input id="teacher-name" placeholder="姓名关键字"></label>' +
+        '<label class="field"><span>关键字</span><input id="teacher-name" placeholder="姓名 / 账号 / 手机号"></label>' +
         '<button id="teacher-search">查询</button>' +
       '</div><div id="teacher-table"><div class="loading">加载中...</div></div></div>';
 
@@ -1722,7 +1904,7 @@
     async function load() {
       try {
         var data = await request('/api/teacher/list', {
-          query: { currentPage: page, pageSize: 20, nickName: $('#teacher-name').value.trim() }
+          query: { currentPage: page, pageSize: 20, keyword: $('#teacher-name').value.trim() }
         });
         var rows = data.records || [];
         $('#teacher-table').innerHTML = pageTable(
@@ -2120,6 +2302,131 @@
 
     $('#admin-add').onclick = function () { openAdminForm(null, load, permissionItems); };
     load();
+  }
+
+  /* ---------------- 数据管理（导出 / 导入 / 重置） ---------------- */
+
+  async function pageData(main) {
+    // 数据重置与导入仅超管可执行；导出与概览普通管理员（有软件配置权限）也能用
+    var canDanger = isSuper();
+    main.innerHTML = head('数据管理', '导出备份、导入恢复、重置业务数据；重置为高危操作，需多层确认',
+      '<button id="data-export">导出备份</button>') +
+      '<div class="card"><h3>当前数据概览</h3>' +
+        '<div id="data-overview"><div class="loading">加载中...</div></div>' +
+        '<div class="hint">重置与导入会<b>清空并覆盖业务数据</b>（社团 / 成员 / 考勤 / 请假 / 报表 / 新闻 / 申请）。' +
+        '账号、权限与系统配置始终保留，不受影响。</div>' +
+      '</div>' +
+      (canDanger
+        ? '<div class="grid cols-2">' +
+            '<div class="card"><h3>导入备份</h3>' +
+              '<div class="hint">选择此前导出的 JSON 备份文件，将覆盖当前业务数据。</div>' +
+              '<label class="field"><span>备份文件</span><input id="data-file" type="file" accept=".json"></label>' +
+              '<button id="data-import" class="danger">导入并覆盖</button>' +
+            '</div>' +
+            '<div class="card"><h3>重置业务数据</h3>' +
+              '<div class="danger-box">重置会清空全部业务数据，操作不可撤销。<br>' +
+              '如需保留现状，请先「导出备份」。</div>' +
+              '<button id="data-reset" class="danger">重置为初始状态</button>' +
+            '</div>' +
+          '</div>'
+        : '<div class="card"><div class="hint">导入与重置为高危操作，仅超级管理员可执行。' +
+          '如需重置，请联系超管。</div></div>');
+
+    async function loadOverview() {
+      try {
+        var data = await request('/api/webui/data-overview');
+        var items = [
+          ['社团', data.teams], ['成员', data.members], ['新闻活动', data.news],
+          ['考勤场次', data.sessions], ['签到记录', data.records], ['请假', data.leaves],
+          ['报��快照', data.reports], ['花名册', data.roster], ['已删除社团归档', data.archives]
+        ];
+        $('#data-overview').innerHTML = '<div class="grid cols-3">' + items.map(function (it) {
+          return '<div class="stat"><div class="label">' + esc(it[0]) + '</div><div class="value">' +
+            num(it[1]) + '</div></div>';
+        }).join('') + '</div>' +
+          '<div class="hint">另有 <b>' + num(data.accountsKept) + '</b> 个账号将被保留（不受重置影响）。</div>';
+      } catch (e) {
+        $('#data-overview').innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    }
+
+    $('#data-export').onclick = async function () {
+      try {
+        var data = await request('/api/webui/data-export');
+        var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = '社团数据备份-' + ymd(new Date(), false) + '.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        toast('已导出备份文件');
+      } catch (e) { toast(e.message, 'err'); }
+    };
+
+    var importBtn = $('#data-import');
+    if (importBtn) importBtn.onclick = function () {
+      var input = $('#data-file');
+      if (!input || !input.files || !input.files.length) {
+        toast('请先选择备份文件', 'err');
+        return;
+      }
+      var file = input.files[0];
+      var reader = new FileReader();
+      reader.onload = async function () {
+        var payload;
+        try {
+          payload = JSON.parse(reader.result);
+        } catch (e) {
+          toast('备份文件格式不正确', 'err');
+          return;
+        }
+        // 多层确认：密码 → 确认口令 → 一次性令牌 → 执行
+        confirmDanger({
+          title: '导入数据并覆盖',
+          message: '导入会先清空当前业务数据，再按备份文件重建。此操作不可撤销，请先确认已导出当前数据。',
+          requireText: '导入数据',
+          confirmText: '校验密码并继续',
+          action: async function () {
+            var danger = await request('/api/webui/danger-token', {
+              method: 'POST',
+              body: { action: 'import-data', phrase: '重置数据' }
+            });
+            var result = await request('/api/webui/data-import', {
+              method: 'POST',
+              body: { token: danger.token, data: payload }
+            });
+            toast('导入完成：社团 ' + num(result.teams) + ' 个，成员 ' + num(result.members) + ' 名');
+            loadOverview();
+          }
+        });
+      };
+      reader.readAsText(file);
+    };
+
+    var resetBtn = $('#data-reset');
+    if (resetBtn) resetBtn.onclick = function () {
+      confirmDanger({
+        title: '重置业务数据',
+        message: '这会清空全部社团、成员、考勤、请假、报表、新闻与申请记录，回到部署初始状态。' +
+          '账号、权限与系统配置会保留。此操作不可撤销。',
+        requireText: '重置数据',
+        confirmText: '校验密码并继续',
+        action: async function () {
+          var danger = await request('/api/webui/danger-token', {
+            method: 'POST',
+            body: { action: 'reset-data', phrase: '重置数据' }
+          });
+          var result = await request('/api/webui/data-reset', {
+            method: 'POST',
+            body: { token: danger.token }
+          });
+          toast('业务数据已重置，账号与配置已保留');
+          loadOverview();
+        }
+      });
+    };
+
+    loadOverview();
   }
 
   /* ---------------- 连接设置（只读地址 + 在线配置） ---------------- */

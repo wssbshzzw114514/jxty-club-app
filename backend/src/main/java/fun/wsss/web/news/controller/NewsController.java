@@ -158,6 +158,12 @@ public class NewsController {
                 .eq(StringUtils.isNotEmpty(parm.getType()), News::getType, parm.getType())
                 .like(StringUtils.isNotEmpty(parm.getTitle()), News::getTitle, parm.getTitle())
                 .orderByDesc(News::getCreateTime);
+        // 统一关键字模糊搜索（v1.8）：标题 / 正文 任一命中
+        if (StringUtils.isNotEmpty(parm.getKeyword())) {
+            String kw = parm.getKeyword().trim();
+            query.lambda().and(w -> w.like(News::getTitle, kw)
+                    .or().like(News::getDetails, kw));
+        }
         if (isAdmin(isAdmin)) {
             query.lambda().eq(parm.getStatus() != null, News::getStatus, parm.getStatus());
         } else {
