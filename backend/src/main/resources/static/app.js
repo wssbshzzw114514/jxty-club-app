@@ -17,24 +17,75 @@
     newsEditor: null
   };
 
+  /**
+   * 侧边栏菜单（v1.11 重新编排）
+   *
+   * <p>v1.11 之前是「工作台 / 管理 / 系统」三组大杂烩，15 个菜单全平铺，
+   * 分组语义重复（社团、新闻、考勤都在「工作台」，花名册却在「管理」），
+   * 管理员每天要用的一级菜单找不到。
+   *
+   * <p>现在按<b>管理员的一天</b>编排：
+   * <ul>
+   *   <li>概览 —— 我只想知道现在什么情况</li>
+   *   <li>社团运营 —— 社团、内容、申请，日常运营三件事</li>
+   *   <li>学生与考勤 —— 人从哪来（花名册）、怎么签到（考勤）、怎么交差（报表）</li>
+   *   <li>人员与权限 —— 教师、社长、管理员</li>
+   *   <li>系统 —— 配置、数据、日志、连接</li>
+   * </ul>
+   * 分组可折叠（记忆在 localStorage），当前页所在分组恒展开。
+   */
   var NAV = [
-    { id: 'dashboard', label: '概览', icon: 'O', group: '工作台' },
-    { id: 'teams', label: '社团管理', icon: 'T', group: '工作台' },
-    { id: 'news', label: '新闻活动', icon: 'N', group: '工作台' },
-    { id: 'news-editor', label: '编辑内容', icon: 'N', group: '工作台', hidden: true, admin: true },
-    { id: 'attendance', label: '考勤管理', icon: 'A', group: '工作台' },
-    { id: 'notifications', label: '我的通知', icon: 'M', group: '工作台' },
-    { id: 'roster', label: '学生花名册', icon: 'R', group: '管理', admin: true },
-    { id: 'applications', label: '申请审批', icon: 'P', group: '管理', admin: true },
-    { id: 'reports', label: '考勤报表', icon: 'B', group: '管理', admin: true },
-    { id: 'teachers', label: '教师管理', icon: 'E', group: '管理', admin: true },
-    { id: 'presidents', label: '社长管理', icon: 'U', group: '管理', admin: true },
-    { id: 'config', label: '系统配置', icon: 'C', group: '管理', admin: true },
-    { id: 'audit', label: '操作日志', icon: 'L', group: '管理', admin: true },
-    { id: 'admins', label: '管理员账号', icon: 'S', group: '管理', superOnly: true },
-    { id: 'data', label: '数据管理', icon: 'D', group: '系统', admin: true },
-    { id: 'access', label: '连接设置', icon: 'I', group: '系统' }
+    { id: 'dashboard', label: '概览', icon: 'grid', group: '概览' },
+    { id: 'notifications', label: '我的通知', icon: 'bell', group: '概览' },
+
+    { id: 'teams', label: '社团管理', icon: 'flag', group: '社团运营' },
+    { id: 'news', label: '新闻活动', icon: 'news', group: '社团运营' },
+    { id: 'news-editor', label: '编辑内容', icon: 'news', group: '社团运营', hidden: true, admin: true },
+    { id: 'applications', label: '申请审批', icon: 'inbox', group: '社团运营', admin: true },
+
+    { id: 'roster', label: '学生花名册', icon: 'users', group: '学生与考勤', admin: true },
+    { id: 'attendance', label: '考勤管理', icon: 'check', group: '学生与考勤' },
+    { id: 'reports', label: '考勤报表', icon: 'chart', group: '学生与考勤', admin: true },
+
+    { id: 'teachers', label: '教师管理', icon: 'teacher', group: '人员与权限', admin: true },
+    { id: 'presidents', label: '社长管理', icon: 'star', group: '人员与权限', admin: true },
+    { id: 'admins', label: '管理员账号', icon: 'shield', group: '人员与权限', superOnly: true },
+
+    { id: 'config', label: '系统配置', icon: 'sliders', group: '系统', admin: true },
+    { id: 'data', label: '数据管理', icon: 'database', group: '系统', admin: true },
+    { id: 'audit', label: '操作日志', icon: 'clock', group: '系统', admin: true },
+    { id: 'access', label: '连接设置', icon: 'plug', group: '系统' }
   ];
+
+  /** 侧边栏图标（16x16 线性 SVG，跟随文字颜色，不依赖图标字体/CDN） */
+  var NAV_ICONS = {
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/>' +
+      '<rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
+    bell: '<path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    flag: '<path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/>',
+    news: '<path d="M4 5h11a2 2 0 0 1 2 2v12H6a2 2 0 0 1-2-2z"/>' +
+      '<path d="M17 8h2a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2"/><path d="M7 9.5h6M7 13h6"/>',
+    inbox: '<path d="M3 12h5l2 3h4l2-3h5"/><path d="M5 5h14l2 7v7H3v-7z"/>',
+    users: '<path d="M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="3.5"/>' +
+      '<path d="M17 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M21 20v-2a4 4 0 0 0-3-3.8"/>',
+    check: '<path d="M9 11.5l3 3 8-8"/><path d="M20 12.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8"/>',
+    chart: '<path d="M4 20V11M10 20V4M16 20v-6"/><path d="M22 20H2"/>',
+    teacher: '<path d="M3 7.5L12 3l9 4.5-9 4.5z"/><path d="M7 10v5.5c0 1.7 2.2 3 5 3s5-1.3 5-3V10"/>',
+    star: '<path d="M12 3.5l2.6 5.4 5.9.9-4.3 4.2 1 5.9L12 17.1l-5.2 2.8 1-5.9-4.3-4.2 5.9-.9z"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    sliders: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h9M17 17h3"/>' +
+      '<circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="17" r="2"/>',
+    database: '<ellipse cx="12" cy="6" rx="8" ry="3"/>' +
+      '<path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.3l3.3 2"/>',
+    plug: '<path d="M9 3v6M15 3v6"/><path d="M6 9h12v3.5a6 6 0 0 1-12 0z"/><path d="M12 18.5V22"/>'
+  };
+
+  function navIcon(name) {
+    var path = NAV_ICONS[name] || NAV_ICONS.grid;
+    return '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
+  }
 
   // v1.10.1：role=1（旧「社团管理员」）已废除，平台管理员不参与社团活动，
   // 不再展示「管理员」这个角色，避免成员列表里出现看不懂的脏角色。
@@ -72,6 +123,39 @@
   }
 
   function num(value) { return value === null || value === undefined ? 0 : Number(value) || 0; }
+
+  /**
+   * 把 Blob 存成本地文件（浏览器下载）
+   *
+   * @param {Blob} blob 文件内容
+   * @param {string} filename 文件名
+   */
+  function saveBlob(blob, filename) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename || 'download';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }
+
+  /**
+   * 把二维数组存成 CSV（带 BOM，Excel 直接双击不乱码）
+   *
+   * @param {Array<Array>} rows 首行为表头
+   * @param {string} filename 文件名（自动补 .csv）
+   */
+  function saveCsv(rows, filename) {
+    var lines = rows.map(function (row) {
+      return row.map(function (cell) {
+        var text = cell === null || cell === undefined ? '' : String(cell);
+        return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+      }).join(',');
+    });
+    var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    saveBlob(blob, (filename || '导出') + '.csv');
+  }
 
   function isAdmin() { return !!state.user && Number(state.user.isAdmin) === 1; }
   function isSuper() { return !!state.user && Number(state.user.isSuper) === 1; }
@@ -446,6 +530,12 @@
       state.access = { localUrl: location.origin + '/', lanUrls: [], clientEndpoints: [], hint: e.message };
     }
     renderAccessStrip();
+    var navVersion = $('#nav-version');
+    if (navVersion) {
+      navVersion.textContent = state.access && state.access.version
+        ? '服务端 v' + state.access.version
+        : '版本未知';
+    }
     var full = $('#access-full');
     if (full) full.innerHTML = accessCard(state.access, true);
     var loginAccess = $('#login-access');
@@ -550,18 +640,97 @@
     return true;
   }
 
+  /**
+   * 侧边栏折叠状态：按分组名记忆在 localStorage
+   *
+   * <p>只记「折叠了谁」，默认全部展开——新管理员第一次进来一眼能看到全部功能，
+   * 用熟了再自己收起来。
+   */
+  var NAV_COLLAPSE_KEY = 'club_webui_nav_collapsed';
+
+  function readCollapsedGroups() {
+    var value = readJson(localStorage.getItem(NAV_COLLAPSE_KEY), []);
+    return Array.isArray(value) ? value : [];
+  }
+
   function navHtml(route) {
-    var html = '';
-    var lastGroup = '';
-    NAV.filter(canVisit).filter(function (item) { return !item.hidden; }).forEach(function (item) {
-      if (item.group !== lastGroup) {
-        html += '<div class="nav-group-title">' + esc(item.group) + '</div>';
-        lastGroup = item.group;
-      }
-      html += '<a class="nav-item' + (item.id === route ? ' active' : '') + '" href="#/' + item.id + '">' +
-        '<span class="nav-icon">' + esc(item.icon) + '</span><span>' + esc(item.label) + '</span></a>';
+    var collapsed = readCollapsedGroups();
+    var items = NAV.filter(canVisit).filter(function (item) { return !item.hidden; });
+
+    // 按 NAV 里出现的顺序生成分组，避免分组顺序随数据变化乱跳
+    var groups = [];
+    items.forEach(function (item) {
+      if (groups.indexOf(item.group) < 0) groups.push(item.group);
     });
+
+    var html = '<div class="nav-scroll">';
+    groups.forEach(function (group) {
+      var groupItems = items.filter(function (item) { return item.group === group; });
+      // 当前页所在分组强制展开，避免「点了菜单却看不见自己选中的项」
+      var hasActive = groupItems.some(function (item) { return item.id === route; });
+      var isCollapsed = collapsed.indexOf(group) >= 0 && !hasActive;
+      html += '<section class="nav-group' + (isCollapsed ? ' is-collapsed' : '') + '" data-group="' + esc(group) + '">' +
+        '<button type="button" class="nav-group-title">' +
+          '<span class="nav-group-caret" aria-hidden="true">' +
+            '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+            'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
+          '</span>' +
+          '<span class="nav-group-name">' + esc(group) + '</span>' +
+          '<span class="nav-group-count">' + groupItems.length + '</span>' +
+        '</button>' +
+        '<div class="nav-group-body">' +
+          groupItems.map(function (item) {
+            return '<a class="nav-item' + (item.id === route ? ' active' : '') + '" href="#/' + item.id + '"' +
+              ' title="' + esc(item.label) + '">' +
+              '<span class="nav-icon">' + navIcon(item.icon) + '</span>' +
+              '<span class="nav-label">' + esc(item.label) + '</span></a>';
+          }).join('') +
+        '</div>' +
+      '</section>';
+    });
+    html += '</div>' +
+      '<div class="nav-foot">' +
+        '<span class="nav-foot-version" id="nav-version">v-</span>' +
+      '</div>';
     return html;
+  }
+
+  /** 绑定侧边栏交互：折叠展开、移动端抽屉收起 */
+  function bindSidebar() {
+    $$('#sidebar .nav-group-title').forEach(function (btn) {
+      btn.onclick = function () {
+        var group = btn.parentNode;
+        var name = group.getAttribute('data-group');
+        var collapsed = readCollapsedGroups();
+        var index = collapsed.indexOf(name);
+        if (index >= 0) {
+          collapsed.splice(index, 1);
+        } else {
+          collapsed.push(name);
+        }
+        localStorage.setItem(NAV_COLLAPSE_KEY, JSON.stringify(collapsed));
+        group.classList.toggle('is-collapsed');
+      };
+    });
+
+    // 移动端：点完菜单自动收起抽屉，不用再点一次「菜单」按钮
+    $$('#sidebar .nav-item').forEach(function (a) {
+      a.addEventListener('click', function () {
+        var sidebar = $('#sidebar');
+        if (sidebar) sidebar.classList.remove('open');
+        closeSidebarMask();
+      });
+    });
+
+    var versionBox = $('#nav-version');
+    if (versionBox && state.access && state.access.version) {
+      versionBox.textContent = '服务端 v' + state.access.version;
+    }
+  }
+
+  function closeSidebarMask() {
+    var mask = $('#sidebar-mask');
+    if (mask) mask.remove();
   }
 
   function renderApp() {
@@ -574,8 +743,11 @@
     var name = state.user.nickname || state.user.username || '用户';
     $('#app').innerHTML =
       '<header class="topbar">' +
-        '<button class="small ghost" id="menu-toggle">菜单</button>' +
-        '<div class="brand"><span class="brand-mark">C</span><span>社团管理 WebUI</span></div>' +
+        '<button class="small ghost menu-toggle" id="menu-toggle" aria-label="展开菜单">' +
+          '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" ' +
+          'stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>' +
+        '</button>' +
+        '<div class="brand"><span class="brand-mark">C</span><span class="brand-text">社团管理 WebUI</span></div>' +
         '<div class="conn-strip" id="conn-strip"><span class="loading">读取连接地址...</span></div>' +
         '<div class="user-area"><span class="avatar">' + esc(String(name).slice(0, 1)) + '</span>' +
         '<span class="name">' + esc(name) + (isSuper() ? '<em class="tag-super">超管</em>' : '') + '</span>' +
@@ -583,13 +755,31 @@
       '</header>' +
       '<div class="layout">' +
         '<aside class="sidebar" id="sidebar">' + navHtml(route) + '</aside>' +
+        '<div class="sidebar-mask" id="sidebar-mask" hidden></div>' +
         '<main class="main" id="main"><div class="loading">正在加载...</div></main>' +
       '</div>';
 
     $('#logout-btn').onclick = function () { logout(false); };
-    $('#menu-toggle').onclick = function () { $('#sidebar').classList.toggle('open'); };
+    $('#menu-toggle').onclick = function () { toggleSidebar(); };
+    var mask = $('#sidebar-mask');
+    if (mask) mask.onclick = function () { toggleSidebar(false); };
+    bindSidebar();
     loadAccessInfo();
     renderMain(route);
+  }
+
+  /**
+   * 移动端抽屉开关
+   *
+   * @param {boolean} [force] 强制展开/收起；不传为切换
+   */
+  function toggleSidebar(force) {
+    var sidebar = $('#sidebar');
+    var mask = $('#sidebar-mask');
+    if (!sidebar) return;
+    var open = typeof force === 'boolean' ? force : !sidebar.classList.contains('open');
+    sidebar.classList.toggle('open', open);
+    if (mask) mask.hidden = !open;
   }
 
   function renderMain(route) {
@@ -970,8 +1160,7 @@
                 '</div>' +
                 '<label class="field"><span>角色</span><select id="member-role">' +
                   '<option value="0">普通成员</option>' +
-                  '<option value="2">社长</option>' +
-                  '<option value="3">指导教师</option></select></label>' +
+                  '<option value="2">社长</option></select></label>' +
               '</div>',
               async function () {
                 var checked = document.querySelectorAll('#add-candidates input[type=checkbox]:checked:not([disabled])');
@@ -1689,8 +1878,7 @@
             openFormModal('调整社团角色', [
               { name: 'role', label: '角色', type: 'select-number', options: [
                 { value: '0', label: '普通成员' },
-                { value: '2', label: '社长' },
-                { value: '3', label: '指导教师' }
+                { value: '2', label: '社长' }
               ] }
             ], { role: String(roleById[memberId] || 0) }, async function (payload) {
               await request('/api/roster/' + rosterId + '/teams/' + memberId, { method: 'PUT', body: payload });
@@ -1738,8 +1926,7 @@
               }) },
               { name: 'role', label: '角色', type: 'select-number', options: [
                 { value: '0', label: '普通成员' },
-                { value: '2', label: '社长' },
-                { value: '3', label: '指导教师' }
+                { value: '2', label: '社长' }
               ] }
             ], { role: 0 }, async function (payload) {
               await request('/api/roster/' + r.id + '/teams', { method: 'POST', body: payload });
@@ -1952,7 +2139,8 @@
         '</div>' +
         '<div id="cl-table"><div class="loading">加载中...</div></div>' +
         '<div class="hint">班级由学校统一维护：补录学生时只能在名单里选，不能手输。'
-          + '导入的表格只要有一列写班级全称即可，年级自动按班级名前两位识别（如 23化工工艺2班 → 23级）。</div>',
+          + '导入的表格只要有一列写班级全称即可，年级自动按班级名前两位识别（如 23化工工艺2班 → 23级）。'
+          + '勾选多个班级可批量删除；班级里还有学生时默认拒绝，需要连学生一起清掉请用「连学生一起删除」。</div>',
         function () { return true; }, '关闭');
 
       async function load() {
@@ -1963,13 +2151,90 @@
         try {
           var data = await request('/api/roster/class-list', { query: { grade: grade } });
           var rows = (data && data.classes) || [];
-          box.innerHTML = pageTable(['ID', '年级', '班级', '在册人数', '操作'], rows, function (c) {
-            return '<tr><td>' + esc(c.id) + '</td><td>' + esc(c.grade) + '</td><td>' + esc(c.name) +
-              '</td><td>' + esc(c.studentCount || 0) + '</td><td class="actions">' +
-              '<button class="small" data-cact="rename" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">改名</button>' +
-              '<button class="small danger" data-cact="delete" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">删除</button>' +
-              '</td></tr>';
-          }, '这个年级还没有班级名单，请在右上角导入或新增班级');
+          var selected = {};
+          var totalStudents = rows.reduce(function (sum, c) { return sum + Number(c.studentCount || 0); }, 0);
+          box.innerHTML =
+            '<div class="batch-bar">' +
+              '<label class="check-inline"><input type="checkbox" id="cl-check-all"> 全选本页（' + rows.length + ' 班 / ' + totalStudents + ' 人）</label>' +
+              '<span class="hint inline" id="cl-selected-count">已选 0 个班级</span>' +
+              '<span class="spacer"></span>' +
+              '<button class="small danger" id="cl-batch-delete" disabled>批量删除</button>' +
+              '<button class="small danger" id="cl-batch-delete-students" disabled>连学生一起删除</button>' +
+            '</div>' +
+            pageTable(['<input type="checkbox" id="cl-check-all-head">', 'ID', '年级', '班级', '在册人数', '操作'], rows, function (c) {
+              return '<tr><td><input type="checkbox" class="cl-check" data-cid="' + c.id + '"></td>' +
+                '<td>' + esc(c.id) + '</td><td>' + esc(c.grade) + '</td><td>' + esc(c.name) +
+                '</td><td>' + esc(c.studentCount || 0) + '</td><td class="actions">' +
+                '<button class="small" data-cact="rename" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">改名</button>' +
+                '<button class="small danger" data-cact="delete" data-cid="' + c.id + '" data-name="' + esc(c.name) + '">删除</button>' +
+                '</td></tr>';
+            }, '这个年级还没有班级名单，请在右上角导入或新增班级');
+
+          function syncSelected() {
+            var boxes = $$('#cl-table .cl-check');
+            var checked = boxes.filter(function (b) { return b.checked; });
+            selected = {};
+            checked.forEach(function (b) { selected[b.getAttribute('data-cid')] = true; });
+            var count = checked.length;
+            var label = $('#cl-selected-count');
+            if (label) label.textContent = '已选 ' + count + ' 个班级';
+            ['#cl-batch-delete', '#cl-batch-delete-students'].forEach(function (sel) {
+              var btn = $(sel);
+              if (btn) btn.disabled = count === 0;
+            });
+            var all = $('#cl-check-all');
+            if (all) all.checked = count > 0 && count === boxes.length;
+            var allHead = $('#cl-check-all-head');
+            if (allHead) allHead.checked = all ? all.checked : false;
+          }
+
+          function toggleAll(checked) {
+            $$('#cl-table .cl-check').forEach(function (b) { b.checked = checked; });
+            syncSelected();
+          }
+
+          var checkAll = $('#cl-check-all');
+          if (checkAll) checkAll.onchange = function () { toggleAll(this.checked); };
+          var checkAllHead = $('#cl-check-all-head');
+          if (checkAllHead) checkAllHead.onchange = function () { toggleAll(this.checked); };
+          $$('#cl-table .cl-check').forEach(function (b) { b.onchange = syncSelected; });
+
+          /**
+           * 批量删除班级
+           *
+           * @param {boolean} withStudents true 时连同该班学生（含学生账号与社团记录）一起清掉
+           */
+          async function batchDelete(withStudents) {
+            var ids = Object.keys(selected).map(Number);
+            if (!ids.length) return;
+            var tip = withStudents
+              ? '确认删除选中的 ' + ids.length + ' 个班级，并连班里所有学生（花名册、学生账号、社团成员、考勤记录）一起清掉？此操作不可恢复。'
+              : '确认删除选中的 ' + ids.length + ' 个班级？班里还有学生时会跳过并提示。';
+            confirmAction(tip, async function () {
+              var result = await request('/api/roster/class-list/batch-delete', {
+                method: 'POST', body: { ids: ids, withStudents: withStudents }
+              });
+              var skipped = result.skipped || [];
+              var msg = '已删除 ' + (result.deleted || 0) + ' 个班级';
+              if (withStudents) msg += '，清掉 ' + (result.students || 0) + ' 名学生';
+              toast(msg);
+              if (skipped.length) {
+                openModal('部分班级未删除',
+                  '<div class="hint">以下班级被跳过：<br>' +
+                  skipped.slice(0, 30).map(function (s) {
+                    return esc(s.name || s.id) + '：' + esc(s.reason || '未知原因');
+                  }).join('<br>') + '</div>', function () { return true; }, '知道了');
+              }
+              load();
+              loadSemesters();
+            });
+          }
+
+          var batchBtn = $('#cl-batch-delete');
+          if (batchBtn) batchBtn.onclick = function () { batchDelete(false); };
+          var batchStudentsBtn = $('#cl-batch-delete-students');
+          if (batchStudentsBtn) batchStudentsBtn.onclick = function () { batchDelete(true); };
+
           $$('#cl-table [data-cact]').forEach(function (btn) {
             btn.onclick = function () {
               var id = btn.getAttribute('data-cid');
@@ -2530,12 +2795,41 @@
         '</div>' +
         '<div id="report-preview-box" class="hint inline">先“调取数据”核对统计，再“生成报表”写库。</div>' +
       '</div>' +
-      '<div class="card"><h3>报表记录</h3><div id="report-table"><div class="loading">加载中...</div></div></div>';
+      '<div class="card"><h3>报表记录</h3><div id="report-table"><div class="loading">加载中...</div></div></div>' +
+      '<div class="card"><h3>个人考勤档案</h3>' +
+        '<div class="toolbar toolbar-wrap">' +
+          '<label class="field" style="min-width:220px"><span>姓名 / 手机号 / 班级</span>' +
+            '<input id="profile-keyword" placeholder="如 张三 / 13800000000 / 24计算机1班"></label>' +
+          '<label class="field"><span>开始日期</span><input id="profile-from" type="date"></label>' +
+          '<label class="field"><span>结束日期</span><input id="profile-to" type="date"></label>' +
+          '<button id="profile-search">查询档案</button>' +
+          '<button class="small" id="profile-export" disabled>导出档案（CSV）</button>' +
+        '</div>' +
+        '<div id="profile-box" class="hint inline">查一个人在某段时间内每一场考勤的出勤情况，用于评优、请假核对、家长问询。</div>' +
+      '</div>' +
+      '<div class="card"><h3>连续缺勤预警</h3>' +
+        '<div class="toolbar toolbar-wrap">' +
+          '<label class="field"><span>社团</span><select id="warn-team">' +
+            teamOptions(teams, false).map(function (o) {
+              return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
+            }).join('') + '</select></label>' +
+          '<label class="field"><span>开始日期</span><input id="warn-from" type="date"></label>' +
+          '<label class="field"><span>结束日期</span><input id="warn-to" type="date"></label>' +
+          '<label class="field"><span>连续缺勤≥</span><input id="warn-streak" type="number" min="1" max="20" value="3" style="width:70px"></label>' +
+          '<button id="warn-search">生成预警名单</button>' +
+          '<button class="small" id="warn-export" disabled>导出名单（CSV）</button>' +
+        '</div>' +
+        '<div id="warn-box" class="hint inline">按最近场次倒序数连续缺勤场次，超过阈值的人自动进榜，方便社长/指导教师逐个跟进。</div>' +
+      '</div>';
 
     var today = new Date();
     var lastWeek = new Date(today.getTime() - 7 * 24 * 3600 * 1000);
     $('#report-from').value = ymd(lastWeek, false);
     $('#report-to').value = ymd(today, false);
+    // v1.11 个人档案 / 缺勤预警默认近 30 天
+    var monthAgo = new Date(today.getTime() - 30 * 24 * 3600 * 1000);
+    ['#profile-from', '#warn-from'].forEach(function (sel) { $(sel).value = ymd(monthAgo, false); });
+    ['#profile-to', '#warn-to'].forEach(function (sel) { $(sel).value = ymd(today, false); });
 
     function applyPeriod(value) {
       var now = new Date();
@@ -2613,40 +2907,91 @@
     };
 
     var reportPage = 1;
+    var selectedReports = {};
+
     async function loadReports() {
       try {
         var data = await request('/api/report/list', { query: { currentPage: reportPage, pageSize: 15 } });
         var rows = data.records || [];
-        $('#report-table').innerHTML = pageTable(
-          ['ID', '社团', '社团ID', '周期类型', '开始', '结束', '生成时间', '操作'], rows, function (r) {
-            return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.teamName || '-') + '</td><td>' + esc(r.teamId) + '</td><td>' + esc(r.periodType) +
-              '</td><td>' + esc(fmt(r.periodStart)) + '</td><td>' + esc(fmt(r.periodEnd)) + '</td><td>' +
-              esc(fmt(r.createTime)) + '</td><td class="actions">' +
-              '<button class="small" data-act="detail" data-id="' + r.id + '">明细</button>' +
-              '<button class="small" data-act="export" data-id="' + r.id + '">导出</button>' +
-              (isAdmin() ? '<button class="small danger" data-act="delete" data-id="' + r.id + '">删除</button>' : '') +
-              '</td></tr>';
-          }, '暂无报表，先在上方手动生成') + pager(data, function (page) { reportPage = page; loadReports(); });
+        selectedReports = {};
+        $('#report-table').innerHTML =
+          '<div class="batch-bar" id="report-batch-bar">' +
+            '<label class="check-inline"><input type="checkbox" id="report-check-all"> 全选本页</label>' +
+            '<span class="hint inline" id="report-selected-count">已选 0 份</span>' +
+            '<span class="spacer"></span>' +
+            '<button class="small" id="report-batch-export" disabled>批量导出（xlsx）</button>' +
+            (isAdmin() ? '<button class="small danger" id="report-batch-delete" disabled>批量删除</button>' : '') +
+          '</div>' +
+          pageTable(
+            ['<input type="checkbox" id="report-check-all-head">', 'ID', '社团', '周期类型', '开始', '结束', '生成时间', '操作'],
+            rows, function (r) {
+              return '<tr><td><input type="checkbox" class="report-check" data-id="' + r.id + '"></td>' +
+                '<td>' + esc(r.id) + '</td><td>' + esc(r.teamName || '-') + '</td><td>' + esc(r.periodType) +
+                '</td><td>' + esc(fmt(r.periodStart)) + '</td><td>' + esc(fmt(r.periodEnd)) + '</td><td>' +
+                esc(fmt(r.createTime)) + '</td><td class="actions">' +
+                '<button class="small" data-act="detail" data-id="' + r.id + '">明细</button>' +
+                '<button class="small primary" data-act="export" data-id="' + r.id + '">导出</button>' +
+                (isAdmin() ? '<button class="small danger" data-act="delete" data-id="' + r.id + '">删除</button>' : '') +
+                '</td></tr>';
+            }, '暂无报表，先在上方手动生成') + pager(data, function (page) { reportPage = page; loadReports(); });
+
+        function syncSelected() {
+          var boxes = $$('#report-table .report-check');
+          var checked = boxes.filter(function (b) { return b.checked; });
+          selectedReports = {};
+          checked.forEach(function (b) { selectedReports[b.getAttribute('data-id')] = true; });
+          var count = checked.length;
+          var label = $('#report-selected-count');
+          if (label) label.textContent = '已选 ' + count + ' 份';
+          var exportBtn = $('#report-batch-export');
+          if (exportBtn) exportBtn.disabled = count === 0;
+          var delBtn = $('#report-batch-delete');
+          if (delBtn) delBtn.disabled = count === 0;
+          var all = $('#report-check-all');
+          if (all) all.checked = count > 0 && count === boxes.length;
+          var allHead = $('#report-check-all-head');
+          if (allHead) allHead.checked = all ? all.checked : false;
+        }
+
+        function toggleAll(checked) {
+          $$('#report-table .report-check').forEach(function (b) { b.checked = checked; });
+          syncSelected();
+        }
+
+        var checkAll = $('#report-check-all');
+        if (checkAll) checkAll.onchange = function () { toggleAll(this.checked); };
+        var checkAllHead = $('#report-check-all-head');
+        if (checkAllHead) checkAllHead.onchange = function () { toggleAll(this.checked); };
+        $$('#report-table .report-check').forEach(function (b) { b.onchange = syncSelected; });
+
+        var exportBtn = $('#report-batch-export');
+        if (exportBtn) {
+          exportBtn.onclick = function () {
+            var ids = Object.keys(selectedReports).map(Number);
+            if (!ids.length) return;
+            exportReports(ids);
+          };
+        }
+
+        var delBtn = $('#report-batch-delete');
+        if (delBtn) {
+          delBtn.onclick = function () {
+            var ids = Object.keys(selectedReports).map(Number);
+            if (!ids.length) return;
+            confirmAction('确认删除选中的 ' + ids.length + ' 份报表快照？删除后不可恢复（可重新生成）。', async function () {
+              var result = await request('/api/report/batch-delete', { method: 'POST', body: { ids: ids } });
+              toast('已删除 ' + (result.deleted || 0) + ' 份报表');
+              loadReports();
+            });
+          };
+        }
 
         $$('#report-table [data-act]').forEach(function (btn) {
           btn.onclick = async function () {
             var id = btn.getAttribute('data-id');
             var act = btn.getAttribute('data-act');
             if (act === 'export') {
-              var url = buildUrl('/api/report/' + id + '/export', {});
-              fetch(url, { headers: { token: state.token } })
-                .then(function (r) {
-                  if (!r.ok) throw new Error('导出失败（HTTP ' + r.status + '）');
-                  return r.blob();
-                })
-                .then(function (blob) {
-                  var a = document.createElement('a');
-                  a.href = URL.createObjectURL(blob);
-                  a.download = '考勤报表-' + id + '.csv';
-                  a.click();
-                  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-                })
-                .catch(function (e) { toast(e.message, 'err'); });
+              exportReports([Number(id)]);
               return;
             }
             if (act === 'delete') {
@@ -2657,25 +3002,216 @@
               });
             }
             try {
-              var detail = await request('/api/report/detail/' + id);
-              var report = detail.report || {};
-              var items = detail.items || [];
-              openModal('报表明细 #' + id,
-                '<div class="kv"><span class="k">社团</span><span class="v">' + esc(report.teamId) + '</span>' +
-                '<span class="k">周期</span><span class="v">' + esc(fmt(report.periodStart)) + ' ~ ' + esc(fmt(report.periodEnd)) + '</span>' +
-                '<span class="k">快照摘要</span><span class="v">' + esc(report.summaryJson || '-') + '</span></div>' +
-                pageTable(['班级', '姓名', '手机号', '应到', '实到', '缺勤', '迟到', '请假', '出勤率'], items, function (m) {
-                  return '<tr><td>' + esc(m.className || '-') + '</td><td>' + esc(m.nickName || '-') + '</td><td>' +
-                    esc(m.phone || '-') + '</td><td>' + esc(m.shouldAttend) + '</td><td>' + esc(m.attended) +
-                    '</td><td>' + esc(m.absent) + '</td><td>' + esc(m.late) + '</td><td>' + esc(m.leave) +
-                    '</td><td>' + esc(m.rate) + '%</td></tr>';
-                }, '暂无明细'),
-                function () { return true; }, '关闭');
+              await showReportDetail(id);
             } catch (e) { toast(e.message, 'err'); }
           };
         });
       } catch (e) { $('#report-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
     }
+
+    /**
+     * 导出报表（v1.11：xlsx 三层 sheet）
+     *
+     * @param {number[]} ids 报表ID列表；1 份走单份导出，多份走批量导出
+     */
+    function exportReports(ids) {
+      if (!ids || !ids.length) return;
+      var single = ids.length === 1;
+      var url = single ? buildUrl('/api/report/' + ids[0] + '/export', {})
+        : buildUrl('/api/report/batch-export', {});
+      var options = single
+        ? { headers: { token: state.token } }
+        : {
+          method: 'POST',
+          headers: { token: state.token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: ids })
+        };
+      toast('正在生成 Excel…');
+      fetch(url, options)
+        .then(function (r) {
+          if (!r.ok) throw new Error('导出失败（HTTP ' + r.status + '）');
+          var disposition = r.headers.get('Content-Disposition') || '';
+          var name = '考勤报表.xlsx';
+          var star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+          var plain = /filename="([^"]+)"/i.exec(disposition);
+          if (star) name = decodeURIComponent(star[1]);
+          else if (plain) name = decodeURIComponent(plain[1]);
+          return r.blob().then(function (blob) { return { blob: blob, name: name }; });
+        })
+        .then(function (result) {
+          saveBlob(result.blob, result.name);
+          toast('已导出 ' + (single ? '1 份' : ids.length + ' 份') + '报表');
+        })
+        .catch(function (e) { toast(e.message, 'err'); });
+    }
+
+    /**
+     * 报表明细（v1.11：成员汇总 + 场次逐人明细两层）
+     */
+    async function showReportDetail(id) {
+      var detail = await request('/api/report/detail/' + id);
+      var report = detail.report || {};
+      var items = detail.items || [];
+      var sessionRows = [];
+      try {
+        sessionRows = await request('/api/report/session-details', {
+          query: { teamId: report.teamId, from: ymd(new Date(report.periodStart), true),
+            to: ymd(new Date(report.periodEnd), true) }
+        }) || [];
+      } catch (e) { /* 场次明细失败不影响成员汇总展示 */ }
+
+      var sessionHtml = sessionRows.length
+        ? '<h3 style="margin-top:16px">场次逐人明细（' + sessionRows.length + ' 行）</h3>' +
+          '<div class="table-wrap table-scroll"><table><thead><tr>' +
+            ['场次时间', '场次名称', '班级', '姓名', '手机号', '角色', '出勤状态', '签到时间', '签到方式']
+              .map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') +
+          '</tr></thead><tbody>' +
+          sessionRows.map(function (m) {
+            var cls = Number(m.status) === 3 ? ' class="row-bad"' : (Number(m.status) === 2 ? ' class="row-warn"' : '');
+            return '<tr' + cls + '><td>' + esc(m.startTime || '-') + '</td><td>' + esc(m.sessionTitle || '-') +
+              '</td><td>' + esc(m.className || '-') + '</td><td>' + esc(m.nickName || '-') + '</td><td>' +
+              esc(m.phone || '-') + '</td><td>' + esc(roleLabel(m.role)) + '</td><td>' + esc(m.statusText || '-') +
+              '</td><td>' + esc(m.checkinTime || '-') + '</td><td>' + esc(m.methodText || '-') + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<div class="hint" style="margin-top:16px">该周期内没有可展开的场次明细（可能场次已被清理）</div>';
+
+      openModal('报表明细 #' + id,
+        '<div class="kv"><span class="k">社团</span><span class="v">' + esc(report.teamId) + '</span>' +
+        '<span class="k">周期</span><span class="v">' + esc(fmt(report.periodStart)) + ' ~ ' + esc(fmt(report.periodEnd)) + '</span>' +
+        '<span class="k">快照摘要</span><span class="v">' + esc(report.summaryJson || '-') + '</span></div>' +
+        '<h3 style="margin-top:16px">成员汇总</h3>' +
+        pageTable(['班级', '姓名', '手机号', '应到', '实到', '缺勤', '迟到', '请假', '出勤率'], items, function (m) {
+          return '<tr><td>' + esc(m.className || '-') + '</td><td>' + esc(m.nickName || '-') + '</td><td>' +
+            esc(m.phone || '-') + '</td><td>' + esc(m.shouldAttend) + '</td><td>' + esc(m.attended) +
+            '</td><td>' + esc(m.absent) + '</td><td>' + esc(m.late) + '</td><td>' + esc(m.leave) +
+            '</td><td>' + esc(m.rate) + '%</td></tr>';
+        }, '暂无明细') + sessionHtml,
+        function () { return true; }, '关闭');
+    }
+
+    function roleLabel(role) {
+      var code = Number(role);
+      if (code === 2) return '社长';
+      if (code === 3) return '指导教师';
+      return '普通成员';
+    }
+
+    /* ---------------- v1.11 报表落地增强 ---------------- */
+
+    // 最近一次查询结果，导出时直接复用，避免重复请求
+    var profileCache = null;
+    var warnCache = null;
+
+    $('#profile-search').onclick = async function () {
+      var box = $('#profile-box');
+      var keyword = $('#profile-keyword').value.trim();
+      if (!keyword) { toast('请输入姓名 / 手机号 / 班级', 'err'); return; }
+      $('#profile-export').disabled = true;
+      box.innerHTML = '<div class="loading">正在查询...</div>';
+      try {
+        var data = await request('/api/report/person-profile', {
+          query: {
+            keyword: keyword,
+            from: $('#profile-from').value,
+            to: $('#profile-to').value
+          }
+        });
+        var persons = data.persons || [];
+        var records = data.records || [];
+        var summary = data.summary || {};
+        if (!persons.length) {
+          profileCache = null;
+          box.innerHTML = '<div class="empty">没有匹配到「' + esc(keyword) + '」的人员</div>';
+          return;
+        }
+        profileCache = { keyword: keyword, persons: persons, records: records, summary: summary };
+        var personHtml = '<div class="hint">匹配到 ' + persons.length + ' 人：' +
+          persons.slice(0, 20).map(function (p) {
+            return esc(p.nickName || '-') + '（' + esc(p.className || '-') + '）';
+          }).join('、') + (persons.length > 20 ? ' 等' : '') + '</div>';
+        var summaryHtml = records.length
+          ? '<div class="hint">区间统计：应到 ' + esc(summary.shouldAttend) + ' · 实到 ' + esc(summary.attended) +
+            ' · 迟到 ' + esc(summary.late) + ' · 缺勤 ' + esc(summary.absent) + ' · 请假 ' + esc(summary.leave) +
+            ' · 出勤率 ' + esc(summary.rate) + '%</div>'
+          : '';
+        box.innerHTML = personHtml + summaryHtml +
+          pageTable(['场次时间', '社团', '场次名称', '班级', '姓名', '出勤状态', '签到时间', '签到方式'],
+            records, function (r) {
+              var cls = Number(r.status) === 3 ? ' class="row-bad"' :
+                (Number(r.status) === 4 ? ' class="row-warn"' : '');
+              return '<tr' + cls + '><td>' + esc(r.startTime || '-') + '</td><td>' + esc(r.teamName || '-') +
+                '</td><td>' + esc(r.sessionTitle || '-') + '</td><td>' + esc(r.className || '-') + '</td><td>' +
+                esc(r.nickName || '-') + '</td><td>' + esc(r.statusText || '-') + '</td><td>' +
+                esc(r.checkinTime || '-') + '</td><td>' + esc(r.methodText || '-') + '</td></tr>';
+            }, '该区间内此人没有考勤场次');
+        $('#profile-export').disabled = records.length === 0;
+      } catch (e) {
+        box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    };
+
+    $('#profile-keyword').onkeydown = function (e) {
+      if (e.key === 'Enter') $('#profile-search').click();
+    };
+
+    $('#profile-export').onclick = function () {
+      if (!profileCache || !profileCache.records.length) return;
+      var head = ['场次时间', '社团', '场次名称', '班级', '姓名', '手机号', '出勤状态', '签到时间', '签到方式'];
+      var rows = [head].concat(profileCache.records.map(function (r) {
+        return [r.startTime, r.teamName, r.sessionTitle, r.className, r.nickName, r.phone,
+          r.statusText, r.checkinTime, r.methodText];
+      }));
+      saveCsv(rows, '个人考勤档案-' + profileCache.keyword + '-' + ymd(new Date(), false));
+      toast('已导出 ' + profileCache.records.length + ' 条记录');
+    };
+
+    $('#warn-search').onclick = async function () {
+      var box = $('#warn-box');
+      var teamId = $('#warn-team').value;
+      if (!teamId) { toast('请先选择社团', 'err'); return; }
+      $('#warn-export').disabled = true;
+      box.innerHTML = '<div class="loading">正在统计...</div>';
+      try {
+        var rows = await request('/api/report/absence-warning', {
+          query: {
+            teamId: teamId,
+            from: $('#warn-from').value,
+            to: $('#warn-to').value,
+            minStreak: $('#warn-streak').value || 3
+          }
+        }) || [];
+        var teamName = $('#warn-team').selectedOptions[0]
+          ? $('#warn-team').selectedOptions[0].textContent : teamId;
+        warnCache = { teamName: teamName, rows: rows };
+        if (!rows.length) {
+          box.innerHTML = '<div class="hint">该区间内没有成员连续缺勤达到阈值，状态良好</div>';
+          return;
+        }
+        box.innerHTML = '<div class="hint">「' + esc(teamName) + '」共 ' + rows.length +
+          ' 人达到连续缺勤阈值，建议优先联系名单靠前的人</div>' +
+          pageTable(['班级', '姓名', '手机号', '角色', '连续缺勤场次', '最近一次出勤', '区间总场次'],
+            rows, function (r) {
+              return '<tr class="row-bad"><td>' + esc(r.className || '-') + '</td><td>' +
+                esc(r.nickName || '-') + '</td><td>' + esc(r.phone || '-') + '</td><td>' +
+                esc(roleLabel(r.role)) + '</td><td>' + esc(r.streak) + '</td><td>' +
+                esc(r.lastAttend || '从未出勤') + '</td><td>' + esc(r.totalSessions) + '</td></tr>';
+            }, '暂无预警');
+        $('#warn-export').disabled = false;
+      } catch (e) {
+        box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    };
+
+    $('#warn-export').onclick = function () {
+      if (!warnCache || !warnCache.rows.length) return;
+      var head = ['社团', '班级', '姓名', '手机号', '角色', '连续缺勤场次', '最近一次出勤', '区间总场次'];
+      var rows = [head].concat(warnCache.rows.map(function (r) {
+        return [warnCache.teamName, r.className, r.nickName, r.phone, roleLabel(r.role),
+          r.streak, r.lastAttend || '从未出勤', r.totalSessions];
+      }));
+      saveCsv(rows, '缺勤预警-' + warnCache.teamName + '-' + ymd(new Date(), false));
+      toast('已导出 ' + warnCache.rows.length + ' 条预警');
+    };
 
     loadReports();
   }
@@ -3497,6 +4033,17 @@
     main.innerHTML = head('数据管理', '按模块导出、导入、重置；超管账号在任何操作下都会保留',
       '<button id="data-export">导出所选</button>') +
       '<div class="card"><h3>当前数据概览</h3><div id="data-overview"><div class="loading">加载中...</div></div></div>' +
+      (canDanger
+        ? '<div class="card"><h3>孤儿数据体检</h3>' +
+            '<div class="hint">花名册里已经没有这个人，但学生账号、社团成员、签到记录还留着——这就是「重置完发现人还在」的原因。' +
+            '下面自动比对，可以一键清掉，也可只体检不动数据。</div>' +
+            '<div id="orphan-box"><div class="loading">正在体检...</div></div>' +
+            '<div class="toolbar" style="margin-top:10px">' +
+              '<button class="small" id="orphan-check">重新体检</button>' +
+              '<button class="small danger" id="orphan-purge" disabled>一键清理孤儿数据</button>' +
+            '</div>' +
+          '</div>'
+        : '') +
       '<div class="card"><h3>选择数据模块</h3>' +
         '<div id="data-modules"><div class="loading">加载中...</div></div>' +
         '<div class="row-inline" style="margin-top:10px">' +
@@ -3609,6 +4156,63 @@
       $$('#data-modules input[data-mod]').forEach(function (b) { b.checked = false; });
       syncHint();
     };
+
+    /* v1.11 孤儿数据体检：花名册已删但学生账号/成员/签到还留着 */
+    var orphanState = null;
+
+    async function checkOrphans() {
+      var box = $('#orphan-box');
+      if (!box) return;
+      box.innerHTML = '<div class="loading">正在体检...</div>';
+      try {
+        var data = await request('/api/roster/orphan-check');
+        orphanState = data || {};
+        var items = [
+          ['学生账号', data.orphanAccounts, '花名册已不存在，账号仍能登录'],
+          ['社团成员', data.orphanMembers, '人已不在花名册，仍挂在社团里'],
+          ['签到记录', data.orphanRecords, '人已不在花名册，考勤还在统计'],
+          ['空班级', data.orphanClasses, '班级名单里没人且没有花名册']
+        ];
+        box.innerHTML = '<div class="grid cols-4">' + items.map(function (it) {
+          var value = num(it[1]);
+          return '<div class="stat"><div class="label">' + esc(it[0]) + '</div>' +
+            '<div class="value"' + (value > 0 ? ' style="color:#e04a4a"' : '') + '>' + value + '</div>' +
+            '<div class="hint" style="margin:4px 0 0;font-size:12px">' + esc(it[2]) + '</div></div>';
+        }).join('') + '</div>' +
+          '<div class="hint">' + (data.hasOrphan
+            ? '检测到孤儿数据，建议点下方「一键清理」——不会动任何在册学生的数据。'
+            : '没有孤儿数据，花名册、学生账号、社团成员、签到记录是一致的。') + '</div>';
+        var purgeBtn = $('#orphan-purge');
+        if (purgeBtn) purgeBtn.disabled = !data.hasOrphan;
+      } catch (e) {
+        box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+      }
+    }
+
+    var orphanRecheck = $('#orphan-check');
+    if (orphanRecheck) orphanRecheck.onclick = checkOrphans;
+    var orphanPurge = $('#orphan-purge');
+    if (orphanPurge) orphanPurge.onclick = function () {
+      if (!orphanState || !orphanState.hasOrphan) return;
+      confirmDanger({
+        title: '清理孤儿数据',
+        message: '将删除：学生账号 ' + num(orphanState.orphanAccounts) + ' 个、社团成员 ' +
+          num(orphanState.orphanMembers) + ' 条、签到记录 ' + num(orphanState.orphanRecords) +
+          ' 条、空班级 ' + num(orphanState.orphanClasses) + ' 个。\n' +
+          '只清「花名册里已不存在」的人，在册学生的数据不受影响。此操作不可撤销。',
+        requireText: '清理数据',
+        confirmText: '校验密码并继续',
+        action: async function () {
+          var result = await request('/api/roster/orphan-purge', { method: 'POST', body: {} });
+          toast('已清理：账号 ' + num(result.accounts) + ' · 成员 ' + num(result.members) +
+            ' · 签到 ' + num(result.records) + ' · 空班级 ' + num(result.classes));
+          await checkOrphans();
+          await loadOverview();
+          await loadModules();
+        }
+      });
+    };
+    if ($('#orphan-box')) checkOrphans();
 
     var importBtn = $('#data-import');
     if (importBtn) importBtn.onclick = function () {

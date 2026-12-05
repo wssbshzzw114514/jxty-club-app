@@ -40,11 +40,14 @@ public class SchoolClassService {
 
     private final SchoolClassMapper schoolClassMapper;
     private final StudentRosterMapper studentRosterMapper;
+    private final RosterCascadeService rosterCascadeService;
 
     public SchoolClassService(SchoolClassMapper schoolClassMapper,
-                              StudentRosterMapper studentRosterMapper) {
+                              StudentRosterMapper studentRosterMapper,
+                              RosterCascadeService rosterCascadeService) {
         this.schoolClassMapper = schoolClassMapper;
         this.studentRosterMapper = studentRosterMapper;
+        this.rosterCascadeService = rosterCascadeService;
     }
 
     /**
@@ -229,6 +232,85 @@ public class SchoolClassService {
             throw new IllegalArgumentException("该班还有 " + students + " 名学生，请先把学生转到其他班级或删除学生");
         }
         schoolClassMapper.deleteById(id);
+    }
+
+    /**
+     * 批量删除班级（v1.11，班级名单弹窗多选删除）
+     *
+     * <p>与单条删除的区别：批量删除不会因为「某个班还有学生」就整批失败，
+     * 而是把能删的都删掉，把删不了的连同原因一起回给前端提示。
+     *
+     * @param ids          班级ID列表
+     * @param withStudents true 表示连该班学生一起删（含学生账号、社团关系、签到记录）；
+     *                     false 表示跳过还有学生的班级
+     * @return {requested, deleted, skipped:[{id,name,reason}], students}
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> batchDelete(List<Long> ids, boolean withStudents) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> skipped = new ArrayList<>();
+        int deleted = 0;
+        int students = 0;
+        if (ids == null || ids.isEmpty()) {
+            result.put("requested", 0);
+            result.put("deleted", 0);
+            result.put("skipped", skipped);
+            result.put("students", 0);
+            return result;
+        }
+        List<Long> unique = new ArrayList<>(new LinkedHashSet<>(ids));
+        for (Long id : unique) {
+            SchoolClass entity = id == null ? null : schoolClassMapper.selectById(id);
+            if (entity == null) {
+                skipped.add(skipItem(id, "", "班级不存在或已被删除"));
+                continue;
+            }
+            long count = countStudents(entity.getGrade(), entity.getName());
+            if (count > 0 && !withStudents) {
+                skipped.add(skipItem(id, entity.getName(), "该班还有 " + count + " 名学生"));
+                continue;
+            }
+            if (count > 0) {
+                students += deleteStudentsOf(entity.getGrade(), entity.getName());
+            }
+            schoolClassMapper.deleteById(id);
+            deleted++;
+        }
+        result.put("requested", unique.size());
+        result.put("deleted", deleted);
+        result.put("skipped", skipped);
+        result.put("students", students);
+        return result;
+    }
+
+    /**
+     * 删除某班的全部学生（含账号、社团关系、签到记录）
+     *
+     * @return 删除的学生数
+     */
+    private int deleteStudentsOf(String grade, String className) {
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda()
+                .eq(StudentRoster::getSemester, grade)
+                .eq(StudentRoster::getClassName, className);
+        List<Long> rosterIds = new ArrayList<>();
+        for (StudentRoster roster : studentRosterMapper.selectList(query)) {
+            rosterIds.add(roster.getId());
+        }
+        if (rosterIds.isEmpty()) {
+            return 0;
+        }
+        Map<String, Object> stats = rosterCascadeService.deleteStudents(rosterIds);
+        Object removed = stats.get("roster");
+        return removed instanceof Number number ? number.intValue() : 0;
+    }
+
+    private Map<String, Object> skipItem(Long id, String name, String reason) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", id);
+        item.put("name", name);
+        item.put("reason", reason);
+        return item;
     }
 
     /**

@@ -12,7 +12,7 @@ spring:
       mode: always
       # 必须显式声明 UTF-8，否则 Windows 默认 GBK 读脚本会把中文写成乱码
       encoding: UTF-8
-      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql, file:./db/migration-v5.sql, file:./db/migration-v6.sql, file:./db/migration-v7.sql, file:./db/migration-v8.sql, file:./db/migration-v9.sql, file:./db/migration-v10.sql
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql, file:./db/migration-v5.sql, file:./db/migration-v6.sql, file:./db/migration-v7.sql, file:./db/migration-v8.sql, file:./db/migration-v9.sql, file:./db/migration-v10.sql, file:./db/migration-v11.sql
       continue-on-error: true
 
 mybatis-plus:

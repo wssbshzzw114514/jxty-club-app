@@ -16,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -160,6 +161,48 @@ public class SchoolClassController {
         } catch (IllegalArgumentException e) {
             return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         }
+    }
+
+    /**
+     * 批量删除班级（v1.11）
+     *
+     * <p>班级名单弹窗支持多选删除。默认只删「空班级」；班里还有学生时，
+     * 把删不了的班级与原因回给前端提示（不会整批失败）。
+     * 传 {@code withStudents=true} 时连该班学生一起删（含学生账号、社团关系、签到记录）。
+     *
+     * @param body    {ids:[1,2,3], withStudents?:bool}
+     * @param isAdmin 是否管理员
+     * @return {requested, deleted, students, skipped:[{id,name,reason}]}
+     */
+    @PostMapping("/class-list/batch-delete")
+    public ResultVo batchDelete(@RequestBody Map<String, Object> body,
+                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        List<Long> ids = new ArrayList<>();
+        Object raw = body == null ? null : body.get("ids");
+        if (raw instanceof List<?> items) {
+            for (Object item : items) {
+                if (item instanceof Number number) {
+                    ids.add(number.longValue());
+                } else if (item != null) {
+                    try {
+                        ids.add(Long.parseLong(String.valueOf(item).trim()));
+                    } catch (NumberFormatException ignored) {
+                        // 非数字项直接跳过
+                    }
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            return ResultUtils.error("请选择要删除的班级", StatusCode.BAD_REQUEST);
+        }
+        boolean withStudents = body != null && Boolean.parseBoolean(String.valueOf(body.get("withStudents")));
+        Map<String, Object> data = schoolClassService.batchDelete(ids, withStudents);
+        int deleted = ((Number) data.getOrDefault("deleted", 0)).intValue();
+        return ResultUtils.success("已删除 " + deleted + " 个班级", data);
     }
 
     /**

@@ -14,6 +14,7 @@ import fun.wsss.web.report.entity.AttendanceReport;
 import fun.wsss.web.report.entity.AttendanceReportItem;
 import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
 import fun.wsss.web.report.mapper.AttendanceReportMapper;
+import fun.wsss.web.report.service.ReportExportService;
 import fun.wsss.web.report.service.ReportService;
 import fun.wsss.web.report.task.ReportScheduleConfig;
 import org.springframework.web.bind.annotation.*;
@@ -42,6 +43,7 @@ public class ReportController {
     private static final ZoneId ZONE = ZoneId.of("GMT+8");
 
     private final ReportService reportService;
+    private final ReportExportService reportExportService;
     private final AttendanceReportMapper reportMapper;
     private final AttendanceReportItemMapper reportItemMapper;
     private final PermissionService permissionService;
@@ -49,12 +51,14 @@ public class ReportController {
     private final fun.wsss.web.team.service.TeamService teamService;
 
     public ReportController(ReportService reportService,
+                            ReportExportService reportExportService,
                             AttendanceReportMapper reportMapper,
                             AttendanceReportItemMapper reportItemMapper,
                             PermissionService permissionService,
                             MemberMapper memberMapper,
                             fun.wsss.web.team.service.TeamService teamService) {
         this.reportService = reportService;
+        this.reportExportService = reportExportService;
         this.reportMapper = reportMapper;
         this.reportItemMapper = reportItemMapper;
         this.permissionService = permissionService;
@@ -250,6 +254,127 @@ public class ReportController {
     }
 
     /**
+     * 场次逐人明细（v1.11）：某年某月某天某时某场考勤、某个人的出勤情况
+     *
+     * <p>报表详情弹窗用它展开「场次明细」页签；导出的第三张 sheet 也是同一份数据。
+     *
+     * @param teamId 社团ID（必填）
+     * @param from   开始时间
+     * @param to     结束时间
+     * @param userId 当前用户
+     * @param isAdmin 是否管理员
+     * @return [{sessionId, sessionTitle, startTime, className, nickName, phone, role, status, statusText, checkinTime, methodText}]
+     */
+    @GetMapping("/session-details")
+    public ResultVo sessionDetails(@RequestParam Long teamId,
+                                   @RequestParam(required = false) String from,
+                                   @RequestParam(required = false) String to,
+                                   @RequestAttribute(value = "userId", required = false) Long userId,
+                                   @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (!admin && !permissionService.isAttendanceManager(userId, teamId)) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        Date fromDate = parseDate(from, false);
+        Date toDate = parseDate(to, true);
+        if (fromDate == null || toDate == null) {
+            return ResultUtils.error("时间范围不正确");
+        }
+        return ResultUtils.success("查询成功", reportService.sessionDetails(teamId, fromDate, toDate));
+    }
+
+    /**
+     * 个人考勤档案（v1.11）：按姓名 / 手机号 / 班级查某人的全部签到记录
+     *
+     * <p>学生申诉「我明明来了」时，不用一场一场点开找，输个名字就能拿到
+     * 「哪一场、几点签的、怎么签的」。
+     *
+     * @param keyword 姓名 / 手机号 / 班级
+     * @param from    开始时间
+     * @param to      结束时间
+     * @param userId  当前用户
+     * @param isAdmin 是否管理员
+     * @return {persons:[...], records:[...]}
+     */
+    @GetMapping("/person-profile")
+    public ResultVo personProfile(@RequestParam String keyword,
+                                  @RequestParam(required = false) String from,
+                                  @RequestParam(required = false) String to,
+                                  @RequestAttribute(value = "userId", required = false) Long userId,
+                                  @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (!admin && managedTeamIds(userId).isEmpty()) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        if (StringUtils.isEmpty(keyword) || keyword.trim().length() < 1) {
+            return ResultUtils.error("请输入姓名、手机号或班级", StatusCode.BAD_REQUEST);
+        }
+        Date fromDate;
+        Date toDate;
+        if (StringUtils.isEmpty(from) || StringUtils.isEmpty(to)) {
+            Map<String, Date> period = ReportScheduleConfig.lastPeriod("monthly");
+            fromDate = period.get("from");
+            toDate = period.get("to");
+        } else {
+            fromDate = parseDate(from, false);
+            toDate = parseDate(to, true);
+        }
+        if (fromDate == null || toDate == null) {
+            return ResultUtils.error("时间范围不正确");
+        }
+        return ResultUtils.success("查询成功",
+                reportService.personProfile(keyword, fromDate, toDate, 500));
+    }
+
+    /**
+     * 连续缺勤预警（v1.11）：最近连续 N 场没来的成员
+     *
+     * @param teamId    社团ID
+     * @param from      开始时间
+     * @param to        结束时间
+     * @param minStreak 连续缺勤阈值（默认 3）
+     * @param userId    当前用户
+     * @param isAdmin   是否管理员
+     * @return 预警名单
+     */
+    @GetMapping("/absence-warning")
+    public ResultVo absenceWarning(@RequestParam Long teamId,
+                                   @RequestParam(required = false) String from,
+                                   @RequestParam(required = false) String to,
+                                   @RequestParam(required = false, defaultValue = "3") Integer minStreak,
+                                   @RequestAttribute(value = "userId", required = false) Long userId,
+                                   @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (!admin && !permissionService.isAttendanceManager(userId, teamId)) {
+            return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
+        }
+        Date fromDate;
+        Date toDate;
+        if (StringUtils.isEmpty(from) || StringUtils.isEmpty(to)) {
+            Map<String, Date> period = ReportScheduleConfig.lastPeriod("monthly");
+            fromDate = period.get("from");
+            toDate = period.get("to");
+        } else {
+            fromDate = parseDate(from, false);
+            toDate = parseDate(to, true);
+        }
+        if (fromDate == null || toDate == null) {
+            return ResultUtils.error("时间范围不正确");
+        }
+        return ResultUtils.success("查询成功",
+                reportService.absenceWarning(teamId, fromDate, toDate, minStreak == null ? 3 : minStreak));
+    }
+
+    /**
      * 删除报表快照（仅平台管理员）
      *
      * @param id      快照ID
@@ -383,18 +508,25 @@ public class ReportController {
     }
 
     /**
-     * 导出考勤报表（仅平台管理员）
+     * 导出考勤报表（v1.11 升级：xlsx 三层 sheet）
      *
-     * <p>CSV 格式（UTF-8 带 BOM，Excel 可直接打开），列：
-     * 班级,姓名,手机号,应到,实到,缺勤,迟到,请假,出勤率。
+     * <p>导出内容分三张表：
+     * <ol>
+     *   <li>社团汇总：整体出勤率</li>
+     *   <li>成员汇总：每个人应到/实到/缺勤</li>
+     *   <li>场次明细：某年某月某天某时某场考勤、某个人的出勤情况（几点签、怎么签）</li>
+     * </ol>
+     * 传 {@code format=csv} 仍可拿到旧的单表 CSV，方便老用户延续习惯。
      *
      * @param id      快照ID
+     * @param format  xlsx（默认）/ csv
      * @param isAdmin 是否管理员（来自 token）
-     * @return CSV 文件
+     * @return 文件
      */
     @GetMapping("/{id}/export")
     public org.springframework.http.ResponseEntity<byte[]> export(
             @PathVariable("id") Long id,
+            @RequestParam(required = false, defaultValue = "xlsx") String format,
             @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         if (!isAdmin(isAdmin)) {
             return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
@@ -405,8 +537,111 @@ public class ReportController {
             return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
                     .body("报表不存在".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
+        if ("csv".equalsIgnoreCase(format)) {
+            return exportCsv(report);
+        }
+        try {
+            byte[] bytes = reportExportService.exportOne(id);
+            if (bytes == null) {
+                return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
+                        .body("报表不存在".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return fileResponse(bytes, reportFileName(List.of(report)));
+        } catch (java.io.IOException e) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body("导出失败，请稍后重试".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * 批量导出考勤报表（v1.11）
+     *
+     * <p>把选中的多份报表合并进同一个 xlsx（社团汇总 / 成员汇总 / 场次明细 三张表），
+     * 避免「导出 20 个文件再自己拼」。
+     *
+     * @param body    {ids:[1,2,3]}
+     * @param isAdmin 是否管理员
+     * @return xlsx 文件
+     */
+    @PostMapping("/batch-export")
+    public org.springframework.http.ResponseEntity<byte[]> batchExport(
+            @RequestBody(required = false) Map<String, Object> body,
+            @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (!isAdmin(isAdmin)) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                    .body("没有权限执行该操作".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        List<Long> ids = parseIdList(body == null ? null : body.get("ids"));
+        if (ids.isEmpty()) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.BAD_REQUEST)
+                    .body("请先选择要导出的报表".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        List<AttendanceReport> reports = new ArrayList<>();
+        for (Long id : ids) {
+            AttendanceReport report = reportMapper.selectById(id);
+            if (report != null) {
+                reports.add(report);
+            }
+        }
+        if (reports.isEmpty()) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
+                    .body("选中的报表都不存在".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        try {
+            byte[] bytes = reportExportService.exportBatch(ids);
+            if (bytes == null) {
+                return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND)
+                        .body("选中的报表都不存在".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return fileResponse(bytes, reportFileName(reports));
+        } catch (java.io.IOException e) {
+            return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body("导出失败，请稍后重试".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * 批量删除报表快照（v1.11）
+     *
+     * @param body    {ids:[1,2,3]}
+     * @param isAdmin 是否管理员
+     * @return 删除结果
+     */
+    @PostMapping("/batch-delete")
+    public ResultVo batchDelete(@RequestBody(required = false) Map<String, Object> body,
+                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (!isAdmin(isAdmin)) {
+            return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        List<Long> ids = parseIdList(body == null ? null : body.get("ids"));
+        if (ids.isEmpty()) {
+            return ResultUtils.error("请先选择要删除的报表", StatusCode.BAD_REQUEST);
+        }
+        int deleted = 0;
+        for (Long id : ids) {
+            if (reportMapper.selectById(id) == null) {
+                continue;
+            }
+            QueryWrapper<AttendanceReportItem> itemDelete = new QueryWrapper<>();
+            itemDelete.lambda().eq(AttendanceReportItem::getReportId, id);
+            reportItemMapper.delete(itemDelete);
+            deleted += reportMapper.deleteById(id);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("requested", ids.size());
+        data.put("deleted", deleted);
+        return ResultUtils.success("已删除 " + deleted + " 份报表", data);
+    }
+
+    /**
+     * 旧版 CSV 导出（保留兼容）
+     *
+     * <p>列：班级,姓名,手机号,应到,实到,缺勤,迟到,请假,出勤率。
+     */
+    private org.springframework.http.ResponseEntity<byte[]> exportCsv(AttendanceReport report) {
         QueryWrapper<AttendanceReportItem> query = new QueryWrapper<>();
-        query.lambda().eq(AttendanceReportItem::getReportId, id).orderByAsc(AttendanceReportItem::getId);
+        query.lambda().eq(AttendanceReportItem::getReportId, report.getId())
+                .orderByAsc(AttendanceReportItem::getId);
         List<AttendanceReportItem> items = reportItemMapper.selectList(query);
 
         StringBuilder csv = new StringBuilder();
@@ -424,14 +659,90 @@ public class ReportController {
                     .append(item.getRate() == null ? "0.0%" : formatRate(item.getRate()))
                     .append("\r\n");
         }
-
         byte[] bytes = csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         return org.springframework.http.ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
-                        "attachment; filename=attendance-report-" + id + ".csv")
+                        "attachment; filename=attendance-report-" + report.getId() + ".csv")
                 .contentType(new org.springframework.http.MediaType("text", "csv",
                         java.nio.charset.StandardCharsets.UTF_8))
                 .body(bytes);
+    }
+
+    /** 统一文件响应头（文件名走 RFC 5987，中文名也能正常落盘） */
+    private org.springframework.http.ResponseEntity<byte[]> fileResponse(byte[] bytes, String fileName) {
+        String encoded = java.net.URLEncoder.encode(fileName,
+                java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + encoded + "\"; filename*=UTF-8''" + encoded)
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
+    /**
+     * 导出文件名：考勤报表-2026-11-01_2026-11-30-吉他社.xlsx（批量时带上份数）
+     */
+    private String reportFileName(List<AttendanceReport> reports) {
+        if (reports.size() == 1) {
+            AttendanceReport report = reports.get(0);
+            return "考勤报表-" + ymd(report.getPeriodStart()) + "_" + ymd(report.getPeriodEnd())
+                    + "-" + safeName(teamNameOf(report.getTeamId())) + ".xlsx";
+        }
+        Date min = null;
+        Date max = null;
+        for (AttendanceReport report : reports) {
+            if (report.getPeriodStart() != null && (min == null || report.getPeriodStart().before(min))) {
+                min = report.getPeriodStart();
+            }
+            if (report.getPeriodEnd() != null && (max == null || report.getPeriodEnd().after(max))) {
+                max = report.getPeriodEnd();
+            }
+        }
+        return "考勤报表-" + ymd(min) + "_" + ymd(max) + "-共" + reports.size() + "份.xlsx";
+    }
+
+    private String ymd(Date date) {
+        if (date == null) {
+            return "未知";
+        }
+        return java.time.LocalDateTime.ofInstant(date.toInstant(), ZONE)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"));
+    }
+
+    private String teamNameOf(Long teamId) {
+        if (teamId == null) {
+            return "未知社团";
+        }
+        fun.wsss.web.team.entity.Team team = teamService.getById(teamId);
+        return team == null ? ("社团" + teamId) : team.getName();
+    }
+
+    private String safeName(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replaceAll("[\\\\/:*?\"<>|]", "_");
+    }
+
+    /** 解析 {ids:[...]}，兼容数字与字符串 */
+    private List<Long> parseIdList(Object raw) {
+        List<Long> ids = new ArrayList<>();
+        if (!(raw instanceof List<?> items)) {
+            return ids;
+        }
+        for (Object item : items) {
+            if (item instanceof Number number) {
+                ids.add(number.longValue());
+            } else if (item != null) {
+                try {
+                    ids.add(Long.parseLong(String.valueOf(item).trim()));
+                } catch (NumberFormatException ignored) {
+                    // 非法项直接跳过
+                }
+            }
+        }
+        return ids;
     }
 
     /**

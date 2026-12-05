@@ -45,13 +45,13 @@ class RosterTeamLinkTest extends AbstractIntegrationTest {
 
         String body = "{\"teamId\":" + team.getId() + ",\"role\":\"2\"}";
         mockMvc.perform(post("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken())
+                        .header("token", token(880001L, 1))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(get("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken()))
+                        .header("token", token(880001L, 1)))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].teamId").value(team.getId()))
@@ -62,7 +62,7 @@ class RosterTeamLinkTest extends AbstractIntegrationTest {
         // 按社团筛花名册：应能查到这名学生，并带出所属社团展示串
         mockMvc.perform(get("/api/roster/list")
                         .param("teamId", String.valueOf(team.getId()))
-                        .header("token", adminToken()))
+                        .header("token", token(880001L, 1)))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.records[0].teamNames").value("归属测试社(社长)"));
@@ -75,33 +75,62 @@ class RosterTeamLinkTest extends AbstractIntegrationTest {
         Team team = newTeam("角色测试社");
 
         mockMvc.perform(post("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken())
+                        .header("token", token(880001L, 1))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"teamId\":" + team.getId() + ",\"role\":\"0\"}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         String listJson = mockMvc.perform(get("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken()))
+                        .header("token", token(880001L, 1)))
                 .andReturn().getResponse().getContentAsString();
         long memberId = com.jayway.jsonpath.JsonPath.parse(listJson).read("$.data[0].memberId", Long.class);
 
+        // v1.11：花名册是学生名单，学生不能被设成「指导教师」（role=3），必须被拒绝
         mockMvc.perform(put("/api/roster/" + roster.getId() + "/teams/" + memberId)
-                        .header("token", adminToken())
+                        .header("token", token(880001L, 1))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"role\":\"3\"}"))
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value(
+                        "学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团"));
+
+        // 学生只能升为社长
+        mockMvc.perform(put("/api/roster/" + roster.getId() + "/teams/" + memberId)
+                        .header("token", token(880001L, 1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"2\"}"))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(get("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken()))
-                .andExpect(jsonPath("$.data[0].role").value(3));
+                        .header("token", token(880001L, 1)))
+                .andExpect(jsonPath("$.data[0].role").value(2));
 
         mockMvc.perform(delete("/api/roster/" + roster.getId() + "/teams/" + memberId)
-                        .header("token", adminToken()))
+                        .header("token", token(880001L, 1)))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(get("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken()))
+                        .header("token", token(880001L, 1)))
                 .andExpect(jsonPath("$.data[0].status").value(0));
+    }
+
+    @Test
+    @DisplayName("把学生加入社团时也不能指定为指导教师")
+    void studentCannotBeTeacherOnAdd() throws Exception {
+        StudentRoster roster = newRoster("25计算机5班", "加社团角色测试生");
+        Team team = newTeam("角色拒绝测试社");
+
+        mockMvc.perform(post("/api/roster/" + roster.getId() + "/teams")
+                        .header("token", token(880001L, 1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"teamId\":" + team.getId() + ",\"role\":\"3\"}"))
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value(
+                        "学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团"));
+
+        mockMvc.perform(get("/api/roster/" + roster.getId() + "/teams")
+                        .header("token", token(880001L, 1)))
+                .andExpect(jsonPath("$.data.length()").value(0));
     }
 
     @Test
@@ -112,13 +141,13 @@ class RosterTeamLinkTest extends AbstractIntegrationTest {
         String body = "{\"teamId\":" + team.getId() + ",\"role\":\"0\"}";
 
         mockMvc.perform(post("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken())
+                        .header("token", token(880001L, 1))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(jsonPath("$.code").value(200));
 
         mockMvc.perform(post("/api/roster/" + roster.getId() + "/teams")
-                        .header("token", adminToken())
+                        .header("token", token(880001L, 1))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(jsonPath("$.msg").value("该学生已在此社团中"));

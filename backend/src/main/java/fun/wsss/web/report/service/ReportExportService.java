@@ -1,0 +1,415 @@
+package fun.wsss.web.report.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import fun.wsss.web.report.entity.AttendanceReport;
+import fun.wsss.web.report.entity.AttendanceReportItem;
+import fun.wsss.web.report.mapper.AttendanceReportItemMapper;
+import fun.wsss.web.report.mapper.AttendanceReportMapper;
+import fun.wsss.web.team.entity.Team;
+import fun.wsss.web.team.service.TeamService;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.VerticalAlignment;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 考勤报表导出（v1.11）
+ *
+ * <p><b>为什么改成 xlsx 多 sheet</b>：v1.10 及之前导出的是单张 CSV（班级/姓名/应到/实到…），
+ * 只能回答「这个人一共来了几次」，回答不了「11 月 20 日 19:00 那场活动他到底来没来」。
+ * 学生会真正要对账、要申诉、要给班主任看的就是场次级证据，所以导出升级成三层：
+ * <ol>
+ *   <li>社团汇总 —— 一次看清这个社团整体出勤率</li>
+ *   <li>成员汇总 —— 谁缺得多，直接找人</li>
+ *   <li>场次明细 —— 某年某月某天某时某场、某个人、几点签的、怎么签的</li>
+ * </ol>
+ * 三层放同一个工作簿，交上去就是完整证据链，不用再拼表。
+ *
+ * <p>批量导出时把多份报表合并进同一工作簿（同样三张 sheet），
+ * 比「导出 20 个文件再自己合并」实用得多。
+ *
+ * @author backend-dev（jxty-club-app v1.11）
+ */
+@Service
+public class ReportExportService {
+
+    private static final DateTimeFormatter DATE_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ZoneId ZONE = ZoneId.of("GMT+8");
+
+    private static final String SHEET_SUMMARY = "社团汇总";
+    private static final String SHEET_MEMBER = "成员汇总";
+    private static final String SHEET_SESSION = "场次明细";
+
+    private final AttendanceReportMapper reportMapper;
+    private final AttendanceReportItemMapper reportItemMapper;
+    private final ReportService reportService;
+    private final TeamService teamService;
+    private final fun.wsss.web.member.service.MemberService memberService;
+
+    public ReportExportService(AttendanceReportMapper reportMapper,
+                               AttendanceReportItemMapper reportItemMapper,
+                               ReportService reportService,
+                               TeamService teamService,
+                               fun.wsss.web.member.service.MemberService memberService) {
+        this.reportMapper = reportMapper;
+        this.reportItemMapper = reportItemMapper;
+        this.reportService = reportService;
+        this.teamService = teamService;
+        this.memberService = memberService;
+    }
+
+    /**
+     * 该社团当前成员的 userId → role 映射
+     *
+     * <p>报表快照明细（attendance_report_item）只存统计结果，不存角色；
+     * 导出时按社团现查一次，够用且不用改表。
+     */
+    private Map<Long, Integer> rolesOf(Long teamId) {
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        if (teamId == null) {
+            return result;
+        }
+        QueryWrapper<fun.wsss.web.member.entity.Member> query = new QueryWrapper<>();
+        query.lambda().eq(fun.wsss.web.member.entity.Member::getTeamId, teamId)
+                .eq(fun.wsss.web.member.entity.Member::getStatus, 1);
+        for (fun.wsss.web.member.entity.Member member : memberService.list(query)) {
+            result.put(member.getUserId(), member.getRole());
+        }
+        return result;
+    }
+
+    /**
+     * 导出一份报表（三层 sheet）
+     *
+     * @param reportId 报表快照ID
+     * @return xlsx 字节；报表不存在返回 null
+     */
+    public byte[] exportOne(Long reportId) throws IOException {
+        AttendanceReport report = reportMapper.selectById(reportId);
+        if (report == null) {
+            return null;
+        }
+        return exportReports(List.of(report));
+    }
+
+    /**
+     * 批量导出多份报表（合并到一个工作簿）
+     *
+     * @param reportIds 报表ID列表
+     * @return xlsx 字节；全部不存在返回 null
+     */
+    public byte[] exportBatch(List<Long> reportIds) throws IOException {
+        List<AttendanceReport> reports = new ArrayList<>();
+        for (Long id : reportIds) {
+            AttendanceReport report = id == null ? null : reportMapper.selectById(id);
+            if (report != null) {
+                reports.add(report);
+            }
+        }
+        if (reports.isEmpty()) {
+            return null;
+        }
+        return exportReports(reports);
+    }
+
+    /* ==================== 内部实现 ==================== */
+
+    private byte[] exportReports(List<AttendanceReport> reports) throws IOException {
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles styles = new Styles(workbook);
+
+            Sheet summarySheet = workbook.createSheet(SHEET_SUMMARY);
+            Sheet memberSheet = workbook.createSheet(SHEET_MEMBER);
+            Sheet sessionSheet = workbook.createSheet(SHEET_SESSION);
+
+            writeSummarySheet(summarySheet, styles, reports);
+            writeMemberSheet(memberSheet, styles, reports);
+            writeSessionSheet(sessionSheet, styles, reports);
+
+            workbook.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    /** 第一层：社团汇总（每份报表一行） */
+    private void writeSummarySheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
+        String[] header = {"报表ID", "社团", "周期类型", "周期开始", "周期结束",
+                "场次数", "成员数", "应到", "实到", "缺勤", "迟到", "请假", "出勤率", "生成时间"};
+        writeHeader(sheet, styles, header);
+
+        int rowIndex = 1;
+        for (AttendanceReport report : reports) {
+            Map<String, Object> summary = parseSummary(report.getSummaryJson());
+            Row row = sheet.createRow(rowIndex++);
+            int c = 0;
+            setCell(row, c++, report.getId(), styles.body);
+            setCell(row, c++, teamName(report.getTeamId()), styles.body);
+            setCell(row, c++, periodTypeText(report.getPeriodType()), styles.body);
+            setCell(row, c++, fmt(report.getPeriodStart()), styles.body);
+            setCell(row, c++, fmt(report.getPeriodEnd()), styles.body);
+            setCell(row, c++, num(summary.get("sessions")), styles.body);
+            setCell(row, c++, num(summary.get("members")), styles.body);
+            setCell(row, c++, num(summary.get("shouldAttend")), styles.body);
+            setCell(row, c++, num(summary.get("attended")), styles.body);
+            setCell(row, c++, num(summary.get("absent")), styles.body);
+            setCell(row, c++, num(summary.get("late")), styles.body);
+            setCell(row, c++, num(summary.get("leave")), styles.body);
+            long should = num(summary.get("shouldAttend"));
+            long attended = num(summary.get("attended"));
+            setCell(row, c++, should == 0 ? "0.0%" : rateText(attended, should), styles.body);
+            setCell(row, c, fmt(report.getCreateTime()), styles.body);
+        }
+        autoSize(sheet, header.length);
+        sheet.createFreezePane(0, 1);
+    }
+
+    /** 第二层：成员汇总（每份报表的每个成员一行） */
+    private void writeMemberSheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
+        String[] header = {"社团", "周期开始", "周期结束", "班级", "姓名", "手机号",
+                "角色", "应到", "实到", "缺勤", "迟到", "请假", "出勤率"};
+        writeHeader(sheet, styles, header);
+
+        int rowIndex = 1;
+        for (AttendanceReport report : reports) {
+            QueryWrapper<AttendanceReportItem> query = new QueryWrapper<>();
+            query.lambda().eq(AttendanceReportItem::getReportId, report.getId())
+                    .orderByAsc(AttendanceReportItem::getId);
+            List<AttendanceReportItem> items = reportItemMapper.selectList(query);
+            Map<Long, Integer> roles = rolesOf(report.getTeamId());
+            for (AttendanceReportItem item : items) {
+                Row row = sheet.createRow(rowIndex++);
+                int c = 0;
+                setCell(row, c++, teamName(report.getTeamId()), styles.body);
+                setCell(row, c++, fmt(report.getPeriodStart()), styles.body);
+                setCell(row, c++, fmt(report.getPeriodEnd()), styles.body);
+                setCell(row, c++, item.getClassName(), styles.body);
+                setCell(row, c++, item.getNickName(), styles.body);
+                setCell(row, c++, item.getPhone(), styles.body);
+                setCell(row, c++, ReportService.roleText(roles.get(item.getUserId())), styles.body);
+                setCell(row, c++, value(item.getShouldAttend()), styles.body);
+                setCell(row, c++, value(item.getAttended()), styles.body);
+                setCell(row, c++, value(item.getAbsent()), styles.body);
+                setCell(row, c++, value(item.getLate()), styles.body);
+                setCell(row, c++, value(item.getLeave()), styles.body);
+                setCell(row, c, item.getRate() == null ? "0.0%" : rateText(item.getRate()), styles.body);
+            }
+        }
+        autoSize(sheet, header.length);
+        sheet.createFreezePane(0, 1);
+    }
+
+    /** 第三层：场次明细（每份报表的每场每人一行） */
+    private void writeSessionSheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
+        String[] header = {"社团", "场次时间", "场次名称", "班级", "姓名", "手机号",
+                "角色", "出勤状态", "签到时间", "签到方式"};
+        writeHeader(sheet, styles, header);
+
+        int rowIndex = 1;
+        for (AttendanceReport report : reports) {
+            if (report.getTeamId() == null) {
+                continue;
+            }
+            List<Map<String, Object>> rows = reportService.sessionDetails(
+                    report.getTeamId(), report.getPeriodStart(), report.getPeriodEnd());
+            for (Map<String, Object> detail : rows) {
+                Row row = sheet.createRow(rowIndex++);
+                int c = 0;
+                setCell(row, c++, str(detail.get("teamName")), styles.body);
+                setCell(row, c++, str(detail.get("startTime")), styles.body);
+                setCell(row, c++, str(detail.get("sessionTitle")), styles.body);
+                setCell(row, c++, str(detail.get("className")), styles.body);
+                setCell(row, c++, str(detail.get("nickName")), styles.body);
+                setCell(row, c++, str(detail.get("phone")), styles.body);
+                setCell(row, c++, ReportService.roleText(toInt(detail.get("role"))), styles.body);
+                Cell statusCell = setCell(row, c++, str(detail.get("statusText")), styles.body);
+                // 缺勤标红、迟到标黄，扫一眼就能定位问题场次
+                Object status = detail.get("status");
+                int code = status instanceof Number n ? n.intValue() : 0;
+                if (code == 3) {
+                    statusCell.setCellStyle(styles.bad);
+                } else if (code == 2) {
+                    statusCell.setCellStyle(styles.warn);
+                }
+                setCell(row, c++, str(detail.get("checkinTime")), styles.body);
+                setCell(row, c, str(detail.get("methodText")), styles.body);
+            }
+        }
+        autoSize(sheet, header.length);
+        sheet.createFreezePane(0, 1);
+    }
+
+    /* ==================== 表格工具 ==================== */
+
+    private void writeHeader(Sheet sheet, Styles styles, String[] header) {
+        Row row = sheet.createRow(0);
+        for (int i = 0; i < header.length; i++) {
+            Cell cell = row.createCell(i);
+            cell.setCellValue(header[i]);
+            cell.setCellStyle(styles.header);
+        }
+    }
+
+    private Cell setCell(Row row, int index, String value, CellStyle style) {
+        Cell cell = row.createCell(index);
+        cell.setCellValue(value == null ? "" : value);
+        cell.setCellStyle(style);
+        return cell;
+    }
+
+    private Cell setCell(Row row, int index, long value, CellStyle style) {
+        Cell cell = row.createCell(index);
+        cell.setCellValue(value);
+        cell.setCellStyle(style);
+        return cell;
+    }
+
+    private void autoSize(Sheet sheet, int columns) {
+        for (int i = 0; i < columns; i++) {
+            sheet.setColumnWidth(i, 18 * 256);
+        }
+    }
+
+    private Map<String, Object> parseSummary(String json) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (json == null || json.isBlank()) {
+            return result;
+        }
+        // summary_json 是 {sessions=3, members=20, ...} 这种简单 key=value，
+        // 不引入 JSON 库，按逗号与等号切即可
+        String body = json.trim();
+        if (body.startsWith("{") && body.endsWith("}")) {
+            body = body.substring(1, body.length() - 1);
+        }
+        for (String pair : body.split(",")) {
+            String[] kv = pair.split("=", 2);
+            if (kv.length != 2) {
+                continue;
+            }
+            String key = kv[0].trim().replace("\"", "");
+            String raw = kv[1].trim().replace("\"", "");
+            try {
+                result.put(key, Long.parseLong(raw));
+            } catch (NumberFormatException e) {
+                try {
+                    result.put(key, Double.parseDouble(raw));
+                } catch (NumberFormatException ignored) {
+                    result.put(key, raw);
+                }
+            }
+        }
+        return result;
+    }
+
+    private String teamName(Long teamId) {
+        if (teamId == null) {
+            return "";
+        }
+        Team team = teamService.getById(teamId);
+        return team == null ? ("社团 " + teamId) : team.getName();
+    }
+
+    private String periodTypeText(String type) {
+        if (type == null) {
+            return "";
+        }
+        switch (type) {
+            case "daily":
+                return "日报";
+            case "weekly":
+                return "周报";
+            case "monthly":
+                return "月报";
+            case "custom":
+                return "自定义";
+            default:
+                return type;
+        }
+    }
+
+    private String fmt(Date date) {
+        if (date == null) {
+            return "";
+        }
+        return LocalDateTime.ofInstant(date.toInstant(), ZONE).format(DATE_TIME);
+    }
+
+    private long num(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    private long value(Integer number) {
+        return number == null ? 0L : number.longValue();
+    }
+
+    private String str(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    private Integer toInt(Object value) {
+        return value instanceof Number number ? number.intValue() : null;
+    }
+
+    private String rateText(long attended, long should) {
+        return String.format(java.util.Locale.ROOT, "%.1f%%", attended * 100.0 / should);
+    }
+
+    private String rateText(Double rate) {
+        return String.format(java.util.Locale.ROOT, "%.1f%%", rate);
+    }
+
+    /** 复用同一套样式，避免每行都新建 CellStyle（POI 有 64000 上限） */
+    private static final class Styles {
+        private final CellStyle header;
+        private final CellStyle body;
+        private final CellStyle bad;
+        private final CellStyle warn;
+
+        private Styles(XSSFWorkbook workbook) {
+            Font bold = workbook.createFont();
+            bold.setBold(true);
+            bold.setColor(IndexedColors.WHITE.getIndex());
+
+            header = workbook.createCellStyle();
+            header.setFont(bold);
+            header.setFillForegroundColor(IndexedColors.DARK_BLUE.getIndex());
+            header.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            header.setAlignment(HorizontalAlignment.CENTER);
+            header.setVerticalAlignment(VerticalAlignment.CENTER);
+            header.setBorderBottom(BorderStyle.THIN);
+
+            body = workbook.createCellStyle();
+            body.setVerticalAlignment(VerticalAlignment.CENTER);
+
+            bad = workbook.createCellStyle();
+            bad.cloneStyleFrom(body);
+            bad.setFillForegroundColor(IndexedColors.ROSE.getIndex());
+            bad.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+
+            warn = workbook.createCellStyle();
+            warn.cloneStyleFrom(body);
+            warn.setFillForegroundColor(IndexedColors.LEMON_CHIFFON.getIndex());
+            warn.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+        }
+    }
+}

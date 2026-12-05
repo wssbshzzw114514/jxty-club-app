@@ -106,6 +106,7 @@ public class DataManagementService {
     private final SysConfigMapper sysConfigMapper;
     private final AuditLogMapper auditLogMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final fun.wsss.web.roster.service.RosterCascadeService rosterCascadeService;
 
     public DataManagementService(TeamMapper teamMapper,
                                  TeamArchiveMapper teamArchiveMapper,
@@ -122,7 +123,8 @@ public class DataManagementService {
                                  UserMapper userMapper,
                                  SysConfigMapper sysConfigMapper,
                                  AuditLogMapper auditLogMapper,
-                                 JdbcTemplate jdbcTemplate) {
+                                 JdbcTemplate jdbcTemplate,
+                                 fun.wsss.web.roster.service.RosterCascadeService rosterCascadeService) {
         this.teamMapper = teamMapper;
         this.teamArchiveMapper = teamArchiveMapper;
         this.memberMapper = memberMapper;
@@ -139,6 +141,7 @@ public class DataManagementService {
         this.sysConfigMapper = sysConfigMapper;
         this.auditLogMapper = auditLogMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.rosterCascadeService = rosterCascadeService;
     }
 
     /* ==================== 导出 ==================== */
@@ -382,7 +385,11 @@ public class DataManagementService {
             teamApplyMapper.delete(new QueryWrapper<>());
         }
         if (selected.contains(MODULE_ROSTER)) {
-            rosterMapper.delete(new QueryWrapper<>());
+            // v1.11：重置花名册必须「连坐」——学生账号（stu_*）、社团成员关系、
+            // 签到记录、班级名单（school_class）一起清。
+            // 以前只删 student_roster，其余全留着，于是重新导入花名册后
+            // 考勤名单里还是上一轮的人，管理员看起来就像「没重置干净」。
+            rosterCascadeService.clearRoster(null);
         }
         if (selected.contains(MODULE_ACCOUNTS)) {
             // 只清管理员/教师账号：超管与学生账号（stu_*）永不删除

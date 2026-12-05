@@ -10,6 +10,7 @@ import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
+import fun.wsss.web.roster.service.RosterCascadeService;
 import fun.wsss.web.roster.service.RosterImportService;
 import fun.wsss.web.roster.service.RosterTeamService;
 import fun.wsss.web.roster.service.SchoolClassService;
@@ -55,15 +56,18 @@ public class RosterController {
     private final RosterImportService rosterImportService;
     private final RosterTeamService rosterTeamService;
     private final SchoolClassService schoolClassService;
+    private final RosterCascadeService rosterCascadeService;
 
     public RosterController(StudentRosterMapper studentRosterMapper,
                             RosterImportService rosterImportService,
                             RosterTeamService rosterTeamService,
-                            SchoolClassService schoolClassService) {
+                            SchoolClassService schoolClassService,
+                            RosterCascadeService rosterCascadeService) {
         this.studentRosterMapper = studentRosterMapper;
         this.rosterImportService = rosterImportService;
         this.rosterTeamService = rosterTeamService;
         this.schoolClassService = schoolClassService;
+        this.rosterCascadeService = rosterCascadeService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -192,6 +196,64 @@ public class RosterController {
         data.put("semesters", semesters);
         data.put("current", semesters.isEmpty() ? resolveSemester(null) : String.valueOf(semesters.get(0)));
         return ResultUtils.success("查询成功", data);
+    }
+
+    /**
+     * 孤儿数据体检（管理员）
+     *
+     * <p>v1.11：查「花名册已经没了、账号/成员/签到/班级还在」的脏数据。
+     * 老版本删学生只删花名册行，账号与社团记录留着，于是重新导入后
+     * 考勤名单里仍然挂上一轮的人。
+     *
+     * @param isAdmin 是否管理员
+     * @return {orphanAccounts, orphanMembers, orphanRecords, orphanClasses, hasOrphan}
+     */
+    @GetMapping("/orphan-check")
+    public ResultVo orphanCheck(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        return ResultUtils.success("查询成功", rosterCascadeService.orphanReport());
+    }
+
+    /**
+     * 清理孤儿数据（管理员）
+     *
+     * <p>只删花名册里已不存在学生的派生数据；教师/管理员账号与在册学生不受影响。
+     *
+     * @param isAdmin 是否管理员
+     * @return {accounts, members, records, classes}
+     */
+    @PostMapping("/orphan-purge")
+    public ResultVo orphanPurge(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        return ResultUtils.success("已清理孤儿数据", rosterCascadeService.purgeOrphans());
+    }
+
+    /**
+     * 清空花名册（管理员，连班级名单一起清）
+     *
+     * <p>v1.11：把「清空花名册」从「只删学生」升级为「学生 + 学生账号 + 社团关系 + 签到 + 班级名单」，
+     * 这样重置之后再重新导入才是干净的一份数据。
+     *
+     * @param body    {grade?} 只清某个年级；不传清全部
+     * @param isAdmin 是否管理员
+     * @return 各表清空条数
+     */
+    @PostMapping("/clear")
+    public ResultVo clear(@RequestBody(required = false) Map<String, String> body,
+                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        String grade = body == null ? null : body.get("grade");
+        Map<String, Object> stats = rosterCascadeService.clearRoster(grade);
+        return ResultUtils.success("已清空花名册与班级名单", stats);
     }
 
     /**
@@ -470,6 +532,10 @@ public class RosterController {
     /**
      * 删除学生（管理员，物理删除）
      *
+     * <p>v1.11：级联清掉学生账号、社团成员关系与签到记录。
+     * 以前只删 {@code student_roster}，账号与 member 行留着，
+     * 表现为「删掉的学生还在考勤名单里」。
+     *
      * @param id      花名册ID
      * @param isAdmin 是否管理员
      * @return 结果
@@ -481,9 +547,11 @@ public class RosterController {
         if (forbidden != null) {
             return forbidden;
         }
-        return studentRosterMapper.deleteById(id) > 0
-                ? ResultUtils.success("已删除")
-                : ResultUtils.error("删除失败，记录不存在");
+        if (studentRosterMapper.selectById(id) == null) {
+            return ResultUtils.error("删除失败，记录不存在");
+        }
+        Map<String, Object> stats = rosterCascadeService.deleteStudents(List.of(id));
+        return ResultUtils.success("已删除（同时清理学生账号与社团记录）", stats);
     }
 
     /**
@@ -504,10 +572,8 @@ public class RosterController {
         if (ids == null || ids.isEmpty()) {
             return ResultUtils.error("请选择要删除的学生");
         }
-        int deleted = studentRosterMapper.deleteBatchIds(ids);
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("deleted", deleted);
-        return ResultUtils.success("已删除 " + deleted + " 条", data);
+        Map<String, Object> stats = rosterCascadeService.deleteStudents(ids);
+        return ResultUtils.success("已删除 " + stats.get("roster") + " 条，并清理对应学生账号与社团记录", stats);
     }
 
     /**
@@ -684,11 +750,11 @@ public class RosterController {
         if (teamId == null) {
             return ResultUtils.error("请选择社团");
         }
-        int role = parseRole(body == null ? null : body.get("role"));
         try {
+            int role = parseStudentRole(body == null ? null : body.get("role"));
             return ResultUtils.success("已加入社团", rosterTeamService.addToTeam(id, teamId, role));
         } catch (IllegalArgumentException e) {
-            return ResultUtils.error(e.getMessage());
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         }
     }
 
@@ -710,12 +776,12 @@ public class RosterController {
         if (forbidden != null) {
             return forbidden;
         }
-        int role = parseRole(body == null ? null : body.get("role"));
         try {
+            int role = parseStudentRole(body == null ? null : body.get("role"));
             rosterTeamService.updateRole(id, memberId, role);
             return ResultUtils.success("已更新角色");
         } catch (IllegalArgumentException e) {
-            return ResultUtils.error(e.getMessage());
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         }
     }
 
@@ -754,14 +820,24 @@ public class RosterController {
         }
     }
 
-    /** 角色：0 普通成员 / 2 社长 / 3 指导教师；1（旧社团管理员）已废除，非法值按普通成员 */
-    private int parseRole(String value) {
+    /**
+     * 角色：0 普通成员 / 2 社长
+     *
+     * <p>v1.11：花名册是<b>学生</b>名单，学生不能被设成「指导教师」（role=3）。
+     * 以前这里接受 0/2/3，管理员在下拉里选「指导教师」就把一个学生写成了指导教师，
+     * 于是花名册里出现「指导教师」这种明显不对的录入。
+     * 指导教师管理社团走「教师管理 → 绑定社团」，与花名册无关。
+     */
+    private int parseStudentRole(String value) {
         Long role = parseLong(value);
         if (role == null) {
             return 0;
         }
         int code = role.intValue();
-        return (code == 2 || code == 3) ? code : 0;
+        if (code == 3) {
+            throw new IllegalArgumentException("学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团");
+        }
+        return code == 2 ? 2 : 0;
     }
 
     private String resolveSemester(String semester) {

@@ -85,7 +85,10 @@ public class AttendanceController {
     }
 
     /**
-     * 反查学生身份 [className, phone]：username=stu_{rosterId} → 花名册；回落 user.phone
+     * 反查成员身份 [className, phone]：username=stu_{rosterId} → 花名册；回落 user.phone
+     *
+     * <p>v1.11：教师账号（user_kind=1）以前班级列为空，考勤名单里显示成「-」，
+     * 看起来像数据缺失。现在直接返回「指导教师」。
      */
     private String[] resolveIdentity(Long userId) {
         User user = userService.getById(userId);
@@ -110,6 +113,8 @@ public class AttendanceController {
             } catch (NumberFormatException ignore) {
                 // 非标准 stu_ 前缀，忽略
             }
+        } else if (user.getUserKind() != null && user.getUserKind() == 1) {
+            className = "指导教师";
         }
         return new String[]{className, phone};
     }

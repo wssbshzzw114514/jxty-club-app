@@ -24,6 +24,7 @@ import fun.wsss.web.team.mapper.TeamMapper;
 import fun.wsss.web.team.service.TeamArchiveService;
 import fun.wsss.web.team.service.TeamService;
 import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.entity.UserKindUtils;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -530,6 +531,12 @@ public class TeamController {
             return ResultUtils.error("该成员已在社团中");
         }
         int role = parseRole(body.get("role"));
+        // v1.11：花名册里都是学生，学生不能被设成「指导教师」。
+        // 指导教师管理社团走「教师管理 → 绑定社团」，与此处无关。
+        if (rosterId != null && role == 3) {
+            return ResultUtils.error("学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团",
+                    StatusCode.BAD_REQUEST);
+        }
 
         Member member = new Member();
         member.setTeamId(id);
@@ -569,6 +576,11 @@ public class TeamController {
             return ResultUtils.error("请选择要加入的学生");
         }
         int role = parseRole(body.get("role") == null ? null : String.valueOf(body.get("role")));
+        // v1.11：批量添加的对象全是花名册学生，不允许设成「指导教师」
+        if (role == 3) {
+            return ResultUtils.error("学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团",
+                    StatusCode.BAD_REQUEST);
+        }
         List<Map<String, Object>> skipped = new ArrayList<>();
         int added = 0;
         for (Object rawId : (List<?>) rawIds) {
@@ -666,6 +678,17 @@ public class TeamController {
                 // 以前这里原样落库，前端下拉选了「管理员」就会写出一个有职无权、也删不掉的脏角色。
                 return ResultUtils.error("角色只能是普通成员、社长或指导教师；"
                         + "平台管理员不参与社团活动，请在「管理员账号」里维护", StatusCode.BAD_REQUEST);
+            }
+            // v1.11：学生账号不能是「指导教师」（指导教师是教师账号在「教师管理」里绑定）
+            if (code == 3) {
+                User target = userMapper.selectById(member.getUserId());
+                boolean isStudent = target != null && target.getUsername() != null
+                        && target.getUsername().startsWith("stu_")
+                        && UserKindUtils.resolve(target) == UserKindUtils.KIND_STUDENT;
+                if (isStudent) {
+                    return ResultUtils.error("学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团",
+                            StatusCode.BAD_REQUEST);
+                }
             }
             update.lambda().set(Member::getRole, code);
         }

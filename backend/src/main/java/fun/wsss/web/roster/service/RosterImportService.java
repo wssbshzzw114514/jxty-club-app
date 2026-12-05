@@ -47,11 +47,14 @@ public class RosterImportService {
 
     private final StudentRosterMapper studentRosterMapper;
     private final SchoolClassService schoolClassService;
+    private final RosterCascadeService rosterCascadeService;
 
     public RosterImportService(StudentRosterMapper studentRosterMapper,
-                               SchoolClassService schoolClassService) {
+                               SchoolClassService schoolClassService,
+                               RosterCascadeService rosterCascadeService) {
         this.studentRosterMapper = studentRosterMapper;
         this.schoolClassService = schoolClassService;
+        this.rosterCascadeService = rosterCascadeService;
     }
 
     /* ===================== 结果结构 ===================== */
@@ -262,14 +265,16 @@ public class RosterImportService {
             if (gradesInFile.isEmpty()) {
                 gradesInFile.add(semesterFinal);
             }
+            // v1.11：改走级联清空——同时删掉这些年级的旧学生账号、社团关系与签到记录。
+            // 以前只删 student_roster，账号与 member 行留着，重建后考勤名单里
+            // 仍然挂着上一轮的人（用户报障「重置并重新导入，这个人还在」的根因）。
             int removed = 0;
             for (String grade : gradesInFile) {
-                QueryWrapper<StudentRoster> delete = new QueryWrapper<>();
-                delete.lambda().eq(StudentRoster::getSemester, grade);
-                removed += studentRosterMapper.delete(delete);
+                Map<String, Object> stats = rosterCascadeService.clearRoster(grade);
+                removed += ((Number) stats.getOrDefault("roster", 0)).intValue();
             }
             result.warnings.add("已清空 " + String.join("、", gradesInFile) + " 的原有花名册（"
-                    + removed + " 人），本次为全量重建");
+                    + removed + " 人，含学生账号与社团记录），本次为全量重建");
         }
 
         Map<String, StudentRoster> byStudentNo = new HashMap<>();

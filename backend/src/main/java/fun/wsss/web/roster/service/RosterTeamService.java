@@ -93,10 +93,11 @@ public class RosterTeamService {
      *
      * @param rosterId 花名册ID
      * @param teamId   社团ID
-     * @param role     角色（0/2/3）
+     * @param role     角色（0 普通成员 / 2 社长；学生不能是指导教师）
      * @return 新增的成员记录
      */
     public Map<String, Object> addToTeam(Long rosterId, Long teamId, int role) {
+        requireStudentRole(role);
         StudentRoster roster = requireRoster(rosterId);
         if (teamService.getById(teamId) == null) {
             throw new IllegalArgumentException("社团不存在");
@@ -129,9 +130,10 @@ public class RosterTeamService {
      *
      * @param rosterId 花名册ID
      * @param memberId 成员记录ID
-     * @param role     角色（0/2/3）
+     * @param role     角色（0 普通成员 / 2 社长；学生不能是指导教师）
      */
     public void updateRole(Long rosterId, Long memberId, int role) {
+        requireStudentRole(role);
         Member member = requireMember(rosterId, memberId);
         UpdateWrapper<Member> update = new UpdateWrapper<>();
         update.lambda().eq(Member::getId, member.getId()).set(Member::getRole, role);
@@ -241,6 +243,20 @@ public class RosterTeamService {
             return Long.parseLong(username.substring(4));
         } catch (NumberFormatException e) {
             return null;
+        }
+    }
+
+    /**
+     * 学生角色校验：学生只能是普通成员(0) 或社长(2)
+     *
+     * <p>v1.11：花名册是学生名单，role=3「指导教师」是教师账号的身份，
+     * 由「教师管理 → 绑定社团」维护，不允许从花名册侧写入。
+     *
+     * @param role 角色码
+     */
+    private void requireStudentRole(int role) {
+        if (role == 3) {
+            throw new IllegalArgumentException("学生不能被设为指导教师；指导教师请在「教师管理」里绑定社团");
         }
     }
 

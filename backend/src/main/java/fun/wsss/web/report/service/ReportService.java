@@ -347,6 +347,463 @@ public class ReportService {
         return rows;
     }
 
+    /**
+     * 场次逐人明细（v1.11）：精确到「某年某月某天某时某场考勤、某个人」的出勤情况
+     *
+     * <p>这是报表导出的核心数据。上两层（社团汇总 / 成员汇总）回答「这个社团、
+     * 这个人一共来了几次」，但学生会真正要对账的是「11 月 20 日晚上 7 点那次活动，
+     * 张三到底来没来、几点签的到」。缺了这一层，报表只能看总数，没法申诉和追责。
+     *
+     * @param teamId 社团ID
+     * @param from   周期开始（含）
+     * @param to     周期结束（含）
+     * @return 每场每人一行：
+     * {sessionId, sessionTitle, startTime, endTime, teamId, teamName,
+     *  userId, nickName, className, phone, role, status, statusText,
+     *  checkinTime, method, methodText}
+     */
+    public List<Map<String, Object>> sessionDetails(Long teamId, Date from, Date to) {
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to)
+                .orderByAsc(AttendanceSession::getStartTime);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+        if (sessions.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, teamId).eq(Member::getStatus, 1);
+        List<Member> members = memberService.list(memberQuery);
+        if (members.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .eq(LeaveRequest::getTeamId, teamId)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        Map<Long, List<AttendanceRecord>> recordsBySession;
+        QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+        recordQuery.lambda().in(AttendanceRecord::getSessionId, sessionIds);
+        recordsBySession = recordMapper.selectList(recordQuery).stream()
+                .collect(Collectors.groupingBy(AttendanceRecord::getSessionId));
+
+        Map<Long, String> names = new HashMap<>();
+        Map<Long, String[]> identityCache = new HashMap<>();
+        String teamName = teamName(teamId);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (AttendanceSession session : sessions) {
+            Map<Long, AttendanceRecord> byUser = recordsBySession.getOrDefault(session.getId(), List.of())
+                    .stream().collect(Collectors.toMap(AttendanceRecord::getUserId, r -> r, (a, b) -> a));
+            for (Member member : members) {
+                // 场次开始时还没入社的人不算这一场（与汇总口径保持一致）
+                if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                AttendanceRecord record = byUser.get(member.getUserId());
+                int status;
+                String statusText;
+                if (record != null) {
+                    Integer recordStatus = record.getStatus();
+                    if (recordStatus != null && recordStatus == 3) {
+                        status = 4;
+                        statusText = "请假";
+                    } else if (recordStatus != null && recordStatus == 2) {
+                        status = 2;
+                        statusText = "迟到";
+                    } else {
+                        status = 1;
+                        statusText = "出勤";
+                    }
+                } else if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
+                    status = 4;
+                    statusText = "请假";
+                } else {
+                    status = 3;
+                    statusText = "缺勤";
+                }
+
+                String[] identity = identityCache.computeIfAbsent(member.getUserId(), this::resolveIdentity);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("sessionId", session.getId());
+                row.put("sessionTitle", session.getTitle());
+                row.put("startTime", fmtDateTime(session.getStartTime()));
+                row.put("endTime", fmtDateTime(session.getEndTime()));
+                row.put("teamId", teamId);
+                row.put("teamName", teamName);
+                row.put("userId", member.getUserId());
+                row.put("nickName", resolveNickName(member.getUserId(), names));
+                row.put("className", identity[0]);
+                row.put("phone", identity[1]);
+                row.put("role", member.getRole());
+                row.put("status", status);
+                row.put("statusText", statusText);
+                row.put("checkinTime", record == null ? null : fmtDateTime(record.getCheckinTime()));
+                row.put("method", record == null ? null : record.getMethod());
+                row.put("methodText", methodText(record == null ? null : record.getMethod()));
+                rows.add(row);
+            }
+        }
+        return rows;
+    }
+
+    /**
+     * 签到方式中文名
+     *
+     * @param method code / qr / manual
+     * @return 中文说明
+     */
+    public static String methodText(String method) {
+        if (method == null || method.isBlank()) {
+            return "";
+        }
+        switch (method.trim()) {
+            case "code":
+                return "签到码";
+            case "qr":
+                return "扫码";
+            case "manual":
+                return "手动补签";
+            default:
+                return method;
+        }
+    }
+
+    /**
+     * 角色中文名（0 普通成员 / 2 社长 / 3 指导教师）
+     *
+     * @param role 角色码
+     * @return 中文说明
+     */
+    public static String roleText(Integer role) {
+        if (role == null) {
+            return "普通成员";
+        }
+        if (role == 2) {
+            return "社长";
+        }
+        if (role == 3) {
+            return "指导教师";
+        }
+        return "普通成员";
+    }
+
+    /** 时间格式化（yyyy-MM-dd HH:mm:ss，GMT+8） */
+    private static String fmtDateTime(Date date) {
+        if (date == null) {
+            return null;
+        }
+        return java.time.LocalDateTime.ofInstant(date.toInstant(), java.time.ZoneId.of("GMT+8"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+    }
+
+    /**
+     * 个人考勤档案（v1.11）：学生来申诉「我明明来了」时，按姓名/手机号/班级一次翻出他所有记录
+     *
+     * <p>落地场景：学期末评优、社团警告、学生找上门说被记缺勤。以前只能一场一场点开看，
+     * 现在输个名字就能拿到「哪一场、几点签的、怎么签的、谁记的」。
+     *
+     * @param keyword 姓名 / 手机号 / 班级 关键字（模糊匹配）
+     * @param from    开始时间
+     * @param to      结束时间
+     * @param limit   最多返回条数（默认 500，防止一次拉爆）
+     * @return {persons:[{userId, nickName, className, phone}], records:[场次逐人明细]}
+     */
+    public Map<String, Object> personProfile(String keyword, Date from, Date to, int limit) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> persons = new ArrayList<>();
+        List<Map<String, Object>> records = new ArrayList<>();
+        result.put("persons", persons);
+        result.put("records", records);
+
+        String key = keyword == null ? "" : keyword.trim();
+        if (key.isEmpty()) {
+            return result;
+        }
+
+        // 1) 先按姓名/手机号在用户表里定位候选人，再用花名册补班级
+        QueryWrapper<User> userQuery = new QueryWrapper<>();
+        userQuery.lambda()
+                .and(w -> w.like(User::getNickname, key).or().like(User::getPhone, key))
+                .last("LIMIT " + Math.max(1, Math.min(limit, 200)));
+        List<User> users = userService.list(userQuery);
+
+        // 2) 关键字也可能是班级：从花名册里按班级捞出学生账号
+        QueryWrapper<StudentRoster> rosterQuery = new QueryWrapper<>();
+        rosterQuery.lambda().like(StudentRoster::getClassName, key)
+                .last("LIMIT " + Math.max(1, Math.min(limit, 200)));
+        List<StudentRoster> rosters = studentRosterMapper.selectList(rosterQuery);
+        if (!rosters.isEmpty()) {
+            List<String> usernames = rosters.stream()
+                    .map(r -> "stu_" + r.getId())
+                    .collect(Collectors.toList());
+            QueryWrapper<User> byUsername = new QueryWrapper<>();
+            byUsername.lambda().in(User::getUsername, usernames);
+            users.addAll(userService.list(byUsername));
+        }
+        if (users.isEmpty()) {
+            return result;
+        }
+
+        Map<Long, User> uniqueUsers = new LinkedHashMap<>();
+        for (User user : users) {
+            uniqueUsers.put(user.getUserId(), user);
+        }
+
+        // 3) 这些人在哪些社团里（在册成员）——只统计他们真正参与的社团场次，不串到别人社团
+        List<Long> userIds = new ArrayList<>(uniqueUsers.keySet());
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().in(Member::getUserId, userIds).eq(Member::getStatus, 1);
+        List<Member> memberships = memberService.list(memberQuery);
+
+        Map<Long, String[]> identityCache = new HashMap<>();
+        Map<Long, String> nameCache = new HashMap<>();
+        for (User user : uniqueUsers.values()) {
+            String[] identity = identityCache.computeIfAbsent(user.getUserId(), this::resolveIdentity);
+            Map<String, Object> person = new LinkedHashMap<>();
+            person.put("userId", user.getUserId());
+            person.put("nickName", resolveNickName(user.getUserId(), nameCache));
+            person.put("className", identity[0]);
+            person.put("phone", identity[1]);
+            persons.add(person);
+        }
+        if (memberships.isEmpty()) {
+            result.put("summary", new LinkedHashMap<String, Object>());
+            return result;
+        }
+
+        Map<Long, List<Member>> memberOf = new HashMap<>();
+        for (Member member : memberships) {
+            memberOf.computeIfAbsent(member.getUserId(), k -> new ArrayList<>()).add(member);
+        }
+        Set<Long> teamIds = memberships.stream().map(Member::getTeamId).collect(Collectors.toSet());
+
+        // 4) 区间内这些社团的全部场次（缺勤也要列出来，不能只列有签到记录的）
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .in(AttendanceSession::getTeamId, teamIds)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to)
+                .orderByDesc(AttendanceSession::getStartTime);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+        if (sessions.isEmpty()) {
+            result.put("summary", new LinkedHashMap<String, Object>());
+            return result;
+        }
+
+        // 5) 已批准的请假单，用来把「没签到但请过假」判成请假而不是缺勤
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .in(LeaveRequest::getTeamId, teamIds)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
+        // 6) 签到记录按「场次 → 人」建索引
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        Map<Long, Map<Long, AttendanceRecord>> bySession = new HashMap<>();
+        QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+        recordQuery.lambda()
+                .in(AttendanceRecord::getSessionId, sessionIds)
+                .in(AttendanceRecord::getUserId, userIds);
+        for (AttendanceRecord record : recordMapper.selectList(recordQuery)) {
+            bySession.computeIfAbsent(record.getSessionId(), k -> new HashMap<>())
+                    .put(record.getUserId(), record);
+        }
+
+        // 7) 逐人 × 逐场次铺平，口径与场次明细完全一致
+        int shouldAttend = 0;
+        int attended = 0;
+        int late = 0;
+        int absent = 0;
+        int leave = 0;
+        Map<Long, String> teamNameCache = new HashMap<>();
+        for (User user : uniqueUsers.values()) {
+            List<Member> mine = memberOf.get(user.getUserId());
+            if (mine == null || mine.isEmpty()) {
+                continue;
+            }
+            String[] identity = identityCache.computeIfAbsent(user.getUserId(), this::resolveIdentity);
+            for (AttendanceSession session : sessions) {
+                Member member = null;
+                for (Member candidate : mine) {
+                    if (candidate.getTeamId().equals(session.getTeamId())) {
+                        member = candidate;
+                        break;
+                    }
+                }
+                if (member == null) {
+                    continue;
+                }
+                // 场次开始时还没入社的人不算这一场（与汇总口径一致）
+                if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                AttendanceRecord record = bySession.getOrDefault(session.getId(), Map.of())
+                        .get(user.getUserId());
+                int status;
+                String statusText;
+                if (record != null) {
+                    Integer recordStatus = record.getStatus();
+                    if (recordStatus != null && recordStatus == 3) {
+                        status = 4;
+                        statusText = "请假";
+                    } else if (recordStatus != null && recordStatus == 2) {
+                        status = 2;
+                        statusText = "迟到";
+                    } else {
+                        status = 1;
+                        statusText = "出勤";
+                    }
+                } else if (hasOverlappingLeave(leaves, user.getUserId(), session)) {
+                    status = 4;
+                    statusText = "请假";
+                } else {
+                    status = 3;
+                    statusText = "缺勤";
+                }
+
+                shouldAttend++;
+                if (status == 1) {
+                    attended++;
+                } else if (status == 2) {
+                    attended++;
+                    late++;
+                } else if (status == 3) {
+                    absent++;
+                } else {
+                    leave++;
+                }
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("userId", user.getUserId());
+                row.put("nickName", resolveNickName(user.getUserId(), nameCache));
+                row.put("className", identity[0]);
+                row.put("phone", identity[1]);
+                row.put("teamId", session.getTeamId());
+                row.put("teamName", teamNameCache.computeIfAbsent(session.getTeamId(), this::teamName));
+                row.put("sessionId", session.getId());
+                row.put("sessionTitle", session.getTitle());
+                row.put("startTime", fmtDateTime(session.getStartTime()));
+                row.put("endTime", fmtDateTime(session.getEndTime()));
+                row.put("role", member.getRole());
+                row.put("status", status);
+                row.put("statusText", statusText);
+                row.put("checkinTime", record == null ? null : fmtDateTime(record.getCheckinTime()));
+                row.put("method", record == null ? null : record.getMethod());
+                row.put("methodText", methodText(record == null ? null : record.getMethod()));
+                records.add(row);
+            }
+        }
+        // 按时间倒序，最近的记录在最前
+        records.sort((a, b) -> String.valueOf(b.get("startTime")).compareTo(String.valueOf(a.get("startTime"))));
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("shouldAttend", shouldAttend);
+        summary.put("attended", attended);
+        summary.put("late", late);
+        summary.put("absent", absent);
+        summary.put("leave", leave);
+        summary.put("rate", shouldAttend == 0 ? 0 : Math.round(attended * 1000.0 / shouldAttend) / 10.0);
+        result.put("summary", summary);
+        return result;
+    }
+
+    /**
+     * 连续缺勤预警（v1.11）：找出「最近连续 N 场都没来」的成员
+     *
+     * <p>落地场景：社团最怕的不是偶尔不来，而是人悄悄消失。学期末才发现就晚了。
+     * 这里按场次时间倒序数连续缺勤，超过阈值就进预警名单，管理员直接打电话找人。
+     *
+     * @param teamId     社团ID（必填）
+     * @param from       统计起点
+     * @param to         统计终点
+     * @param minStreak  连续缺勤阈值（默认 3）
+     * @return [{userId, nickName, className, phone, role, streak, lastAttend, totalSessions}]
+     */
+    public List<Map<String, Object>> absenceWarning(Long teamId, Date from, Date to, int minStreak) {
+        QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
+        sessionQuery.lambda()
+                .eq(AttendanceSession::getTeamId, teamId)
+                .ge(AttendanceSession::getStartTime, from)
+                .le(AttendanceSession::getStartTime, to)
+                .orderByDesc(AttendanceSession::getStartTime);
+        List<AttendanceSession> sessions = sessionMapper.selectList(sessionQuery);
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (sessions.isEmpty()) {
+            return result;
+        }
+
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().eq(Member::getTeamId, teamId).eq(Member::getStatus, 1);
+        List<Member> members = memberService.list(memberQuery);
+        if (members.isEmpty()) {
+            return result;
+        }
+
+        List<Long> sessionIds = sessions.stream().map(AttendanceSession::getId).collect(Collectors.toList());
+        QueryWrapper<AttendanceRecord> recordQuery = new QueryWrapper<>();
+        recordQuery.lambda().in(AttendanceRecord::getSessionId, sessionIds);
+        Map<Long, Map<Long, AttendanceRecord>> bySession = new HashMap<>();
+        for (AttendanceRecord record : recordMapper.selectList(recordQuery)) {
+            bySession.computeIfAbsent(record.getSessionId(), k -> new HashMap<>())
+                    .put(record.getUserId(), record);
+        }
+
+        Map<Long, String> nameCache = new HashMap<>();
+        Map<Long, String[]> identityCache = new HashMap<>();
+        int threshold = minStreak <= 0 ? 3 : minStreak;
+        for (Member member : members) {
+            int streak = 0;
+            String lastAttend = null;
+            int total = 0;
+            for (AttendanceSession session : sessions) {
+                if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+                    continue;
+                }
+                total++;
+                AttendanceRecord record = bySession.getOrDefault(session.getId(), Map.of())
+                        .get(member.getUserId());
+                boolean attended = record != null && record.getStatus() != null && record.getStatus() != 3;
+                if (attended) {
+                    if (lastAttend == null) {
+                        lastAttend = fmtDateTime(record.getCheckinTime() == null
+                                ? session.getStartTime() : record.getCheckinTime());
+                    }
+                    // 已经找到最近一次出勤，后面的更早记录不用再数
+                    continue;
+                }
+                if (lastAttend == null) {
+                    streak++;
+                }
+            }
+            if (streak >= threshold) {
+                String[] identity = identityCache.computeIfAbsent(member.getUserId(), this::resolveIdentity);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("userId", member.getUserId());
+                row.put("nickName", resolveNickName(member.getUserId(), nameCache));
+                row.put("className", identity[0]);
+                row.put("phone", identity[1]);
+                row.put("role", member.getRole());
+                row.put("streak", streak);
+                row.put("lastAttend", lastAttend);
+                row.put("totalSessions", total);
+                result.add(row);
+            }
+        }
+        result.sort((a, b) -> Integer.compare((int) b.get("streak"), (int) a.get("streak")));
+        return result;
+    }
+
     private Map<String, Object> generateTeam(Long teamId, Date from, Date to, String periodType) {
         // 周期内没有任何场次时不生成空报表（手动指定社团时尤为常见）
         QueryWrapper<AttendanceSession> existQuery = new QueryWrapper<>();
@@ -517,10 +974,13 @@ public class ReportService {
     }
 
     /**
-     * 反查学生身份：[className, phone]。
+     * 反查成员身份：[className, phone]。
      *
      * <p>学生账号 username 形如 {@code stu_{rosterId}}，据此反查 student_roster 取班级与手机号；
      * 手机号解析不到时回落 sys_user.phone；班级解析不到返回 null。
+     *
+     * <p>v1.11：教师账号（user_kind=1）在报表/考勤名单里原本班级列为空，显示成「-」，
+     * 看起来像数据缺失。现在直接返回「指导教师」，与花名册学生区分开。
      */
     private String[] resolveIdentity(Long userId) {
         User user = userService.getById(userId);
@@ -545,6 +1005,9 @@ public class ReportService {
             } catch (NumberFormatException ignore) {
                 // 非标准 stu_ 前缀或非法 ID，忽略，回落 user.phone
             }
+        } else if (user.getUserKind() != null && user.getUserKind() == 1) {
+            // v1.11：指导教师不忽略班级列，直接写「指导教师」
+            className = "指导教师";
         }
         return new String[]{className, phone};
     }
