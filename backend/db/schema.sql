@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS `sys_user` (
   `security_question`   varchar(100) DEFAULT NULL,
   `security_answer_hash` varchar(100) DEFAULT NULL,
   PRIMARY KEY (`user_id`),
+  -- 注意：新库这里先按 username 唯一建约束，migration-v10.sql 会把它换成
+  -- (username, user_kind) 复合唯一。不能直接在这里写复合键——建表时 user_kind
+  -- 列还不存在（由 migration-v1.sql 添加）。
   CONSTRAINT `uk_sys_user_username` UNIQUE (`username`)
 );
 

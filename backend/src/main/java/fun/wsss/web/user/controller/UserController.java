@@ -17,7 +17,9 @@ import fun.wsss.web.user.service.UserService;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -74,32 +76,46 @@ public class UserController {
             return ResultUtils.error("登录失败次数过多，请 " + minutes + " 分钟后再试");
         }
 
-        // 用 LIMIT 1 取一条：库里如果存在历史重复账号（没有唯一索引时可能出现），
-        // getOne 会抛 TooManyResultsException，导致整个登录接口 500
+        // v1.10.2：教师与管理员允许同名，登录时按「用户名取全部候选 → 逐个比对密码」，
+        // 命中者即登录账号。调用方传 kind 时优先选该类型（WebUI 传 2=管理员）。
         QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, loginDTO.getUsername()).last("LIMIT 1");
-        User user = userService.getOne(query);
+        query.lambda().eq(User::getUsername, loginDTO.getUsername()).orderByAsc(User::getUserId);
+        List<User> candidates = userService.list(query);
 
-        if (user == null) {
+        if (candidates.isEmpty()) {
             // 统一文案，避免通过"用户不存在/密码错误"猜账号
             loginAttemptService.onFailure(loginDTO.getUsername());
             return ResultUtils.error("用户名或密码错误");
         }
 
-        boolean matched;
-        if (isBcrypt(user.getPassword())) {
-            matched = passwordEncoder.matches(loginDTO.getPassword(), user.getPassword());
-        } else {
-            // 兼容历史明文密码：校验通过后顺手升级为 BCrypt，用户无感知
-            matched = loginDTO.getPassword().equals(user.getPassword());
-            if (matched) {
-                user.setPassword(passwordEncoder.encode(loginDTO.getPassword()));
-                userService.updateById(user);
+        List<User> matched = new ArrayList<>();
+        for (User candidate : candidates) {
+            if (passwordMatches(candidate, loginDTO.getPassword())) {
+                matched.add(candidate);
             }
         }
-        if (!matched) {
+        if (matched.isEmpty()) {
             loginAttemptService.onFailure(loginDTO.getUsername());
             return ResultUtils.error("用户名或密码错误");
+        }
+
+        User user = matched.get(0);
+        Integer wantKind = loginDTO.getKind();
+        if (wantKind != null) {
+            for (User candidate : matched) {
+                if (UserKindUtils.resolve(candidate) == wantKind.intValue()) {
+                    user = candidate;
+                    break;
+                }
+            }
+        } else {
+            // 未指定类型时优先非管理员：客户端教师登录不会误登成同名管理员
+            for (User candidate : matched) {
+                if (UserKindUtils.resolve(candidate) != UserKindUtils.KIND_ADMIN) {
+                    user = candidate;
+                    break;
+                }
+            }
         }
 
         if (user.getStatus() != null && user.getStatus() == 0) {
@@ -115,6 +131,28 @@ public class UserController {
                 user.getMustChangePwd() == null ? 0 : user.getMustChangePwd(),
                 user.getBindStatus() == null ? 0 : user.getBindStatus());
         return ResultUtils.success("登录成功", loginVO);
+    }
+
+    /**
+     * 校验密码（兼容历史明文：命中后顺手升级为 BCrypt）
+     *
+     * @param user     账号
+     * @param password 明文密码
+     * @return 是否匹配
+     */
+    private boolean passwordMatches(User user, String password) {
+        if (user == null || user.getPassword() == null || password == null) {
+            return false;
+        }
+        if (isBcrypt(user.getPassword())) {
+            return passwordEncoder.matches(password, user.getPassword());
+        }
+        if (!password.equals(user.getPassword())) {
+            return false;
+        }
+        user.setPassword(passwordEncoder.encode(password));
+        userService.updateById(user);
+        return true;
     }
 
     /**
@@ -141,8 +179,10 @@ public class UserController {
             return ResultUtils.error("密码至少 8 位");
         }
 
+        // v1.10.2：注册的游客一律是学生账号，只与同类型账号判重
         QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, username);
+        query.lambda().eq(User::getUsername, username)
+                .eq(User::getUserKind, UserKindUtils.KIND_STUDENT);
         if (userService.count(query) > 0) {
             return ResultUtils.error("用户名已存在");
         }
@@ -154,6 +194,7 @@ public class UserController {
         user.setSex("0");
         user.setStatus(1);
         user.setIsAdmin(0);
+        user.setUserKind(UserKindUtils.KIND_STUDENT);
         if (userService.save(user)) {
             return ResultUtils.success("注册成功");
         }
@@ -185,6 +226,16 @@ public class UserController {
     public ResultVo add(@RequestBody User user) {
         if (StringUtils.isEmpty(user.getPassword())) {
             return ResultUtils.error("密码不能为空");
+        }
+        if (user.getUserKind() == null) {
+            user.setUserKind(UserKindUtils.KIND_STUDENT);
+        }
+        // v1.10.2：只在同类型账号内判重（同名教师与管理员可共存）
+        QueryWrapper<User> duplicate = new QueryWrapper<>();
+        duplicate.lambda().eq(User::getUsername, user.getUsername())
+                .eq(User::getUserKind, user.getUserKind());
+        if (userService.count(duplicate) > 0) {
+            return ResultUtils.error("该用户名已被同类账号占用");
         }
         user.setPassword(passwordEncoder.encode(user.getPassword()));
         if (userService.save(user)) {

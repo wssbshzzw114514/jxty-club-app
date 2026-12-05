@@ -123,7 +123,7 @@ class AdminAccountPermissionTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"m_new\",\"password\":\"123456\",\"realName\":\"重复\"}"))
                 .andExpect(jsonPath("$.code").value(400))
-                .andExpect(jsonPath("$.msg").value("用户名已存在"));
+                .andExpect(jsonPath("$.msg").value("用户名「m_new」已有管理员账号，请换一个（如 m_new_2）"));
 
         // 未知权限 key
         mockMvc.perform(post(ADMIN_ACCOUNT)

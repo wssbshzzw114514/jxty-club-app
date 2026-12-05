@@ -48,17 +48,24 @@ public class SchoolClassController {
     /**
      * 年级列表（含班级数与在册人数）
      *
+     * <p>v1.10.2：默认按学生花名册实时聚合（导入 26 级立刻出现，清空后消失）；
+     * 班级名单维护页与补录学生页传 {@code source=class}，拿班级名单里维护的年级。
+     *
+     * @param source  roster（默认，花名册实时）/ class（班级名单）
      * @param isAdmin 是否管理员
      * @return {grades:[{grade,classCount,studentCount}]}
      */
     @GetMapping("/grades")
-    public ResultVo grades(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+    public ResultVo grades(@RequestParam(required = false, defaultValue = "roster") String source,
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
         }
+        boolean classView = "class".equalsIgnoreCase(source == null ? "" : source.trim());
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("grades", schoolClassService.grades());
+        data.put("source", classView ? "class" : "roster");
+        data.put("grades", schoolClassService.grades(!classView));
         return ResultUtils.success("查询成功", data);
     }
 

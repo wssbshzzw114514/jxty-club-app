@@ -104,11 +104,19 @@ public class AdminAccountController {
             return ResultUtils.error("密码至少 " + MIN_PASSWORD_LENGTH + " 位", StatusCode.BAD_REQUEST);
         }
 
+        // v1.10.2：账号按 (username, user_kind) 区分命名空间。
+        // 教师与管理员是两套账号，同名的教师账号不再阻止建管理员；
+        // 只有「同名管理员」才算重复。
         QueryWrapper<User> check = new QueryWrapper<>();
-        check.lambda().eq(User::getUsername, username);
+        check.lambda().eq(User::getUsername, username).eq(User::getUserKind, UserKindUtils.KIND_ADMIN);
         if (userService.count(check) > 0) {
-            return ResultUtils.error("用户名已存在", StatusCode.BAD_REQUEST);
+            return ResultUtils.error("用户名「" + username + "」已有管理员账号，请换一个（如 "
+                    + username + "_2）", StatusCode.BAD_REQUEST);
         }
+        QueryWrapper<User> sameOtherKind = new QueryWrapper<>();
+        sameOtherKind.lambda().eq(User::getUsername, username)
+                .ne(User::getUserKind, UserKindUtils.KIND_ADMIN).last("LIMIT 1");
+        boolean sameAsTeacherOrStudent = userService.getOne(sameOtherKind) != null;
 
         String permissions;
         try {
@@ -133,7 +141,9 @@ public class AdminAccountController {
             return ResultUtils.error("创建失败");
         }
         permissionCache.evict(admin.getUserId());
-        return ResultUtils.success("创建成功", toVO(admin));
+        return ResultUtils.success(sameAsTeacherOrStudent
+                ? "创建成功（与同名教师/学生账号共存，互不影响）"
+                : "创建成功", toVO(admin));
     }
 
     /**

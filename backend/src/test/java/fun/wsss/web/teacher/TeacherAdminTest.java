@@ -29,7 +29,7 @@ class TeacherAdminTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"t_wang\",\"password\":\"init1234\",\"realName\":\"王老师\"}"))
                 .andExpect(jsonPath("$.code").value(500))
-                .andExpect(jsonPath("$.msg").value("用户名已存在"));
+                .andExpect(jsonPath("$.msg").value("用户名「t_wang」已有教师账号，请换一个"));
 
         // 列表只含教师
         mockMvc.perform(get("/api/teacher/list").header("token", adminToken()))

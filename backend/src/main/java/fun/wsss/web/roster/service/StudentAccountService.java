@@ -47,6 +47,8 @@ public class StudentAccountService {
     public User ensureAccount(StudentRoster roster) {
         String username = "stu_" + roster.getId();
         QueryWrapper<User> query = new QueryWrapper<>();
+        // 这里不能再按 user_kind 过滤：历史脏数据可能把学生账号的 kind 改成了管理员，
+        // 需要按 LIMIT 1 找到它并纠正回学生身份（见 normalizeToStudent）
         query.lambda().eq(User::getUsername, username).last("LIMIT 1");
         User user = userService.getOne(query);
         if (user != null) {

@@ -12,15 +12,15 @@ spring:
     driver-class-name: ${DB_DRIVER:org.h2.Driver}
   sql:
     init:
-      # 每次启动确保表结构与初始数据存在（全部 IF NOT EXISTS / 不存在才插入，幂等）
+      # 每次启动确保表结构与迁移脚本存在（全部 IF NOT EXISTS / 幂等）
       mode: always
       # 必须显式指定 UTF-8：Windows 默认按 GBK 读取脚本，中文班级/姓名会写成乱码，
       # 而且乱码行与正常行不相等，会绕过下面的判重逻辑产生重复数据（v1.6 修复）
       encoding: UTF-8
-      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql, file:./db/migration-v5.sql, file:./db/migration-v6.sql, file:./db/migration-v7.sql, file:./db/migration-v8.sql, file:./db/migration-v9.sql
-      # 默认：初始管理员 + 真实社团档案 + 学校真实花名册（2579 人 / 67 个班）
-      # 需要演示数据时用 DATA_LOCATIONS 追加 seed-demo.sql，或只保留 seed-admin.sql 得到空库
-      data-locations: ${DATA_LOCATIONS:file:./db/seed-admin.sql, file:./db/seed-clubs.sql, file:./db/seed-roster.sql}
+      schema-locations: file:./db/schema.sql, file:./db/migration-v1.sql, file:./db/migration-v2.sql, file:./db/migration-v3.sql, file:./db/migration-v4.sql, file:./db/migration-v5.sql, file:./db/migration-v6.sql, file:./db/migration-v7.sql, file:./db/migration-v8.sql, file:./db/migration-v9.sql, file:./db/migration-v10.sql
+      # v1.10.2：种子数据不再由 spring.sql.init 每次启动执行（否则管理员在
+      # 「数据管理」里重置数据后，一重启 seed 又全部灌回来）。改由 SeedInitializer
+      # 判断 db_meta 标记，只在首次建库时执行一次。需要强制重灌时删除 data/club.mv.db。
       continue-on-error: true
   servlet:
     multipart:

@@ -81,11 +81,18 @@ public class TeacherController {
         if (password.length() < 8) {
             return ResultUtils.error("初始密码至少 8 位");
         }
+        // v1.10.2：教师与管理员是两套账号，(username, user_kind) 才是唯一键。
+        // 同名管理员不再阻止建教师。
         QueryWrapper<User> check = new QueryWrapper<>();
-        check.lambda().eq(User::getUsername, username.trim());
+        check.lambda().eq(User::getUsername, username.trim())
+                .eq(User::getUserKind, UserKindUtils.KIND_TEACHER);
         if (userService.count(check) > 0) {
-            return ResultUtils.error("用户名已存在");
+            return ResultUtils.error("用户名「" + username.trim() + "」已有教师账号，请换一个");
         }
+        QueryWrapper<User> sameOtherKind = new QueryWrapper<>();
+        sameOtherKind.lambda().eq(User::getUsername, username.trim())
+                .ne(User::getUserKind, UserKindUtils.KIND_TEACHER).last("LIMIT 1");
+        boolean sameAsAdmin = userService.getOne(sameOtherKind) != null;
 
         User teacher = new User();
         teacher.setUsername(username.trim());
@@ -97,7 +104,9 @@ public class TeacherController {
         teacher.setIsAdmin(0);
         teacher.setUserKind(UserKindUtils.KIND_TEACHER);
         return userService.save(teacher)
-                ? ResultUtils.success("创建成功")
+                ? ResultUtils.success(sameAsAdmin
+                        ? "创建成功（与同名管理员账号共存，互不影响）"
+                        : "创建成功")
                 : ResultUtils.error("创建失败");
     }
 

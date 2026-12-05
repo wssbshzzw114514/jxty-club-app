@@ -48,11 +48,28 @@ public class SchoolClassService {
     }
 
     /**
-     * 年级列表（倒序，如 25级 / 24级 / 23级），带班级数与在册人数
+     * 年级列表（班级名单视角，用于班级名单维护 / 补录学生）
      *
      * @return 年级统计
      */
     public List<Map<String, Object>> grades() {
+        return grades(false);
+    }
+
+    /**
+     * 年级列表
+     *
+     * <p>v1.10.2：默认改为**学生花名册视角**——只列出花名册里真实存在的年级，
+     * 人数实时统计。之前只读 school_class，清空花名册后仍然显示 23/24/25 级
+     * 这些「死」的年级，导入 26 级也不会出现，管理员以为筛选器坏了。
+     *
+     * @param rosterOnly true=只看花名册实际年级（筛选器用）；false=班级名单维护的年级（含 0 人）
+     * @return 年级统计
+     */
+    public List<Map<String, Object>> grades(boolean rosterOnly) {
+        if (rosterOnly) {
+            return gradesFromRoster();
+        }
         List<SchoolClass> classes = schoolClassMapper.selectList(
                 new QueryWrapper<SchoolClass>().orderByDesc("grade").orderByAsc("name"));
         Map<String, Map<String, Object>> byGrade = new LinkedHashMap<>();
@@ -67,6 +84,54 @@ public class SchoolClassService {
             row.put("classCount", ((Number) row.get("classCount")).intValue() + 1);
         }
         return new ArrayList<>(byGrade.values());
+    }
+
+    /**
+     * 从 student_roster 实时聚合年级（年级、班级数、在册人数）
+     *
+     * @return 年级统计，按年级倒序
+     */
+    private List<Map<String, Object>> gradesFromRoster() {
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.select("semester AS g", "COUNT(*) AS c", "COUNT(DISTINCT class_name) AS cc")
+                .eq("status", 1)
+                .isNotNull("semester")
+                .ne("semester", "")
+                .groupBy("semester");
+        List<Map<String, Object>> rows = studentRosterMapper.selectMaps(query);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            String grade = stringOf(row, "g");
+            if (grade == null || grade.isBlank()) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("grade", grade);
+            item.put("classCount", numberOf(row, "cc"));
+            item.put("studentCount", numberOf(row, "c"));
+            result.add(item);
+        }
+        result.sort((a, b) -> String.valueOf(b.get("grade")).compareTo(String.valueOf(a.get("grade"))));
+        return result;
+    }
+
+    /** 聚合结果取字段：H2 会把别名转小写，MySQL 保留原样，忽略大小写取值 */
+    private static String stringOf(Map<String, Object> row, String key) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue() == null ? null : String.valueOf(entry.getValue());
+            }
+        }
+        return null;
+    }
+
+    private static long numberOf(Map<String, Object> row, String key) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue() instanceof Number number ? number.longValue() : 0L;
+            }
+        }
+        return 0L;
     }
 
     /**

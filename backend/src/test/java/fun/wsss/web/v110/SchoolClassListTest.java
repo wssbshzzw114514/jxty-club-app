@@ -69,11 +69,16 @@ class SchoolClassListTest extends AbstractIntegrationTest {
         mockMvc.perform(get(BASE + "/grades").header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.grades[*].grade", hasItem("26级")))
-                // 年级卡片带班级数与在册人数，管理员一眼能看出名单是否导全
-                .andExpect(jsonPath("$.data.grades[?(@.grade=='26级')].classCount", hasItem(2)))
+                // v1.10.2：筛选器按花名册实时统计——只有 1 个班实际有学生
+                .andExpect(jsonPath("$.data.grades[?(@.grade=='26级')].classCount", hasItem(1)))
                 .andExpect(jsonPath("$.data.grades[?(@.grade=='26级')].studentCount", hasItem(1)))
                 // 绝不能回退成 2025-2026-1 这种学期写法
                 .andExpect(jsonPath("$.data.grades[*].grade", org.hamcrest.Matchers.not(hasItem("2025-2026-1"))));
+
+        // 班级名单视角：已维护但暂无学生的班级也要统计进来
+        mockMvc.perform(get(BASE + "/grades").param("source", "class").header("token", adminToken()))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.grades[?(@.grade=='26级')].classCount", hasItem(2)));
     }
 
     @Test

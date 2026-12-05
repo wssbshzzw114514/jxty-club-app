@@ -136,6 +136,11 @@
   function toast(message, kind) {
     var root = $('#toast-root');
     if (!root) return;
+    // 去重：同一条提示 800ms 内重复触发（连点保存、批量失败）不再叠一屏
+    var now = Date.now();
+    var key = (kind || 'ok') + '|' + message;
+    if (toast._last && toast._last.key === key && now - toast._last.at < 800) return;
+    toast._last = { key: key, at: now };
     var el = document.createElement('div');
     el.className = 'toast ' + (kind || 'ok');
     el.textContent = message;
@@ -494,7 +499,8 @@
       try {
         var data = await request('/api/user/login', {
           method: 'POST',
-          body: { username: form.username.value.trim(), password: form.password.value }
+          // v1.10.2：kind=2 只认管理员账号，避免与同名教师账号混淆
+          body: { username: form.username.value.trim(), password: form.password.value, kind: 2 }
         });
         if (Number(data.isAdmin) !== 1) {
           toast('该账号不是管理员，无法进入后台', 'err');
@@ -889,7 +895,8 @@
           box.outerHTML = '<div id="team-members">' + pageTable(['姓名', '账号', '班级', '角色', '手机号', '加入时间', '操作'], rows, function (m) {
             var acts = '';
             if (isAdmin()) {
-              acts = '<button class="small" data-mact="role" data-mid="' + m.memberId + '">改角色</button>' +
+              acts = '<button class="small" data-mact="role" data-mid="' + m.memberId + '" data-role="' +
+                (m.role == null ? 0 : m.role) + '">改角色</button>' +
                 '<button class="small danger" data-mact="remove" data-mid="' + m.memberId + '">移除</button>';
             }
             return '<tr><td>' + esc(m.userName || '-') + '</td><td>' + esc(m.account || '-') + '</td><td>' +
@@ -908,14 +915,16 @@
                   loadMembers();
                 });
               }
-              // v1.10.1：去掉「管理员」选项。平台管理员不参与社团活动，
-              // role=1（旧社团管理员）已废除，选了只会写出一个有职无权的脏角色。
+              // v1.10.2：以前这里用 m.role，但 m 只存在于 pageTable 的 map 回调里，
+              // 事件绑定时作用域内没有 m → 点击直接抛 ReferenceError，表现为「改角色点了没反应」。
+              // 改成从按钮的 data-role 读当前角色。
+              var currentRole = btn.getAttribute('data-role');
               openFormModal('调整成员角色', [
                 { name: 'role', label: '角色', type: 'select', options: [
                   { value: '0', label: '普通成员' },
                   { value: '2', label: '社长' }, { value: '3', label: '指导教师' }
                 ] }
-              ], { role: String(m.role == null ? 0 : m.role) }, async function (payload) {
+              ], { role: String(currentRole == null ? 0 : currentRole) }, async function (payload) {
                 await request('/api/team/' + team.id + '/member/' + mid, { method: 'PUT', body: payload });
                 toast('已保存');
                 setTimeout(loadMembers, 300);
@@ -1750,7 +1759,8 @@
     async function openRosterForm(row, done) {
       var grades = [];
       try {
-        grades = ((await request('/api/roster/grades')).grades) || [];
+        // v1.10.2：补录按「班级名单」的年级，避免花名册清空后没有年级可选
+        grades = ((await request('/api/roster/grades', { query: { source: 'class' } })).grades) || [];
       } catch (e) { /* 忽略 */ }
 
       var gradeValues = grades.map(function (g) { return g.grade; });
@@ -1919,19 +1929,19 @@
     async function showClassList() {
       var grades = [];
       try {
-        grades = ((await request('/api/roster/grades')).grades) || [];
+        // 班级名单维护用「班级名单」视角：已维护但暂时没有学生的年级也要能管理
+        grades = ((await request('/api/roster/grades', { query: { source: 'class' } })).grades) || [];
       } catch (e) { /* 忽略 */ }
       var currentGrade = ($('#roster-semester') && $('#roster-semester').value) ||
         (grades[0] && grades[0].grade) || '';
 
       openModal('班级名单',
         '<div class="toolbar toolbar-wrap">' +
-          '<label class="field"><span>年级</span><select id="cl-grade">' +
-            grades.map(function (g) {
-              return '<option value="' + esc(g.grade) + '"' + (g.grade === currentGrade ? ' selected' : '') + '>' +
-                esc(g.grade) + '（' + esc(g.classCount) + ' 个班）</option>';
-            }).join('') +
-          '</select></label>' +
+          '<label class="field"><span>年级</span>' +
+            '<input id="cl-grade" list="cl-grade-list" value="' + esc(currentGrade) + '" placeholder="选择或输入年级，如 26级">' +
+            '<datalist id="cl-grade-list">' +
+              grades.map(function (g) { return '<option value="' + esc(g.grade) + '"></option>'; }).join('') +
+            '</datalist></label>' +
           '<label class="field"><span>新增班级</span>' +
             '<div class="row-inline"><input id="cl-new-name" placeholder="如 23化工工艺2班">' +
             '<button id="cl-add">新增</button></div></label>' +
@@ -1987,9 +1997,11 @@
       }
 
       $('#cl-grade').onchange = load;
+      $('#cl-grade').oninput = function () { load(); };
       $('#cl-add').onclick = function () {
-        var grade = $('#cl-grade').value;
+        var grade = ($('#cl-grade').value || '').trim();
         var name = ($('#cl-new-name').value || '').trim();
+        if (!grade) return toast('请先选择或输入年级（如 26级）', 'err');
         if (!name) return toast('请输入班级全称', 'err');
         request('/api/roster/class-list', { method: 'POST', body: { grade: grade, name: name } })
           .then(function () {
@@ -2021,6 +2033,7 @@
           }
           load();
           loadSemesters();
+          refreshClassGradeList();
         } catch (e) {
           toast(e.message, 'err');
         } finally {
@@ -2029,6 +2042,17 @@
         }
       };
       load();
+    }
+
+    /** 重新拉班级名单视角的年级，刷新「班级名单」弹窗的年级候选 */
+    async function refreshClassGradeList() {
+      try {
+        var list = ((await request('/api/roster/grades', { query: { source: 'class' } })).grades) || [];
+        var dl = $('#cl-grade-list');
+        if (dl) {
+          dl.innerHTML = list.map(function (g) { return '<option value="' + esc(g.grade) + '"></option>'; }).join('');
+        }
+      } catch (e) { /* 忽略 */ }
     }
 
     /** 把错误明细导出成 CSV（带 BOM，Excel 打开不乱码） */

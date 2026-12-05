@@ -68,7 +68,8 @@ class UserPasswordTest {
 
     @Test
     void legacyPlainPasswordLoginIsUpgradedToBcrypt() throws Exception {
-        given(userService.getOne(any())).willReturn(userWith("123456"));
+        given(userService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .willReturn(java.util.List.of(userWith("123456")));
         given(userService.updateById(any(User.class))).willReturn(true);
 
         mockMvc.perform(post("/api/user/login")
@@ -87,7 +88,8 @@ class UserPasswordTest {
 
     @Test
     void wrongPasswordIsRejectedAndNothingIsWritten() throws Exception {
-        given(userService.getOne(any())).willReturn(userWith("123456"));
+        given(userService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .willReturn(java.util.List.of(userWith("123456")));
 
         mockMvc.perform(post("/api/user/login")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -102,7 +104,8 @@ class UserPasswordTest {
     @Test
     void bcryptPasswordLoginWorksAndIsNotRehashed() throws Exception {
         String stored = passwordEncoder.encode("secret123");
-        given(userService.getOne(any())).willReturn(userWith(stored));
+        given(userService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .willReturn(java.util.List.of(userWith(stored)));
 
         mockMvc.perform(post("/api/user/login")
                         .contentType(MediaType.APPLICATION_JSON)
