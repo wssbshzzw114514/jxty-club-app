@@ -28,8 +28,19 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("需要 openpyxl：pip install openpyxl")
 
-SEMESTER = "2025-2026-1"
 CREATE_TIME = "2025-09-01 08:00:00"
+GRADE_RE = re.compile(r"^(\d{2})\D")
+
+
+def grade_of(class_name: str) -> str:
+    """班级名 → 年级。与后端 SchoolClassService.guessGrade 保持一致：前两位数字 + 级。
+
+    如 `24工业机器人2班` → `24级`。识别不了就抛错，避免静默写错年级。
+    """
+    match = GRADE_RE.match((class_name or "").strip())
+    if not match:
+        raise ValueError(f"无法从班级名推断年级：{class_name!r}")
+    return match.group(1) + "级"
 
 NAME_NOISE = re.compile(r"(\s+|征兵.*$|保留学籍.*$|退学.*$|转学.*$)")
 
@@ -171,15 +182,18 @@ def build_rows(src: Path):
 
 
 def write_sql(rows: dict, out: Path):
+    grades = sorted({grade_of(row["class"]) for row in rows.values()})
     lines = [
-        "-- 学生花名册真实数据（江西铜产业高级技工学校 2025-2026 学年）",
+        "-- 学生花名册真实数据（江西铜产业高级技工学校 23/24/25 级）",
         "-- ---------------------------------------------------------------------------",
         "-- 由 tools/gen_roster_seed.py 从「校园花名册（开发参照）」生成，请勿手工修改。",
-        "-- 学期固定 2025-2026-1；身份证只存 SHA-256 哈希，缺失记 pending（后台显示“未录入”）；",
+        "-- 学期列（semester）存年级，取班级名前两位（24工业机器人2班 → 24级）；",
+        "-- 身份证只存 SHA-256 哈希，缺失记 pending（后台显示“未录入”）；",
         "-- 手机号真实名单没有，统一留空，由管理员在「学生花名册」里补录。",
-        "-- 全部语句幂等：按（学期, 班级, 姓名）判重，可反复执行。",
+        "-- 全部语句幂等：按（年级, 班级, 姓名）判重，可反复执行。",
         "-- ---------------------------------------------------------------------------",
         f"-- 学生总数：{len(rows)}",
+        f"-- 年级：{'、'.join(grades)}",
         "",
     ]
     classes = sorted({row["class"] for row in rows.values()})
@@ -187,6 +201,7 @@ def write_sql(rows: dict, out: Path):
     lines.append("")
     for key in sorted(rows):
         row = rows[key]
+        grade = grade_of(row["class"])
         class_name = sql_escape(row["class"])
         name = sql_escape(row["name"])
         gender = "NULL" if not row["gender"] else "'" + sql_escape(row["gender"]) + "'"
@@ -195,10 +210,10 @@ def write_sql(rows: dict, out: Path):
         lines.append(
             "INSERT INTO `student_roster` (`semester`, `class_name`, `real_name`, `gender`, "
             "`id_card_hash`, `phone`, `status`, `create_time`, `update_time`)\n"
-            f"SELECT '{SEMESTER}', '{class_name}', '{name}', {gender}, '{hash_value}', NULL, 1, "
+            f"SELECT '{grade}', '{class_name}', '{name}', {gender}, '{hash_value}', NULL, 1, "
             f"'{CREATE_TIME}', '{CREATE_TIME}'\n"
             "WHERE NOT EXISTS (SELECT 1 FROM `student_roster` WHERE `semester` = "
-            f"'{SEMESTER}' AND `class_name` = '{class_name}' AND `real_name` = '{name}');"
+            f"'{grade}' AND `class_name` = '{class_name}' AND `real_name` = '{name}');"
         )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -36,7 +36,9 @@
     { id: 'access', label: '连接设置', icon: 'I', group: '系统' }
   ];
 
-  var ROLE_NAME = { '0': '普通成员', '1': '管理员', '2': '社长', '3': '指导教师' };
+  // v1.10.1：role=1（旧「社团管理员」）已废除，平台管理员不参与社团活动，
+  // 不再展示「管理员」这个角色，避免成员列表里出现看不懂的脏角色。
+  var ROLE_NAME = { '0': '普通成员', '2': '社长', '3': '指导教师' };
 
   /* ---------------- helpers ---------------- */
 
@@ -906,12 +908,14 @@
                   loadMembers();
                 });
               }
+              // v1.10.1：去掉「管理员」选项。平台管理员不参与社团活动，
+              // role=1（旧社团管理员）已废除，选了只会写出一个有职无权的脏角色。
               openFormModal('调整成员角色', [
                 { name: 'role', label: '角色', type: 'select', options: [
-                  { value: '0', label: '普通成员' }, { value: '1', label: '管理员' },
+                  { value: '0', label: '普通成员' },
                   { value: '2', label: '社长' }, { value: '3', label: '指导教师' }
                 ] }
-              ], { role: '0' }, async function (payload) {
+              ], { role: String(m.role == null ? 0 : m.role) }, async function (payload) {
                 await request('/api/team/' + team.id + '/member/' + mid, { method: 'PUT', body: payload });
                 toast('已保存');
                 setTimeout(loadMembers, 300);
@@ -1545,7 +1549,10 @@
           return '<option value="' + esc(g.grade) + '">' + esc(g.grade) +
             '（' + esc(g.classCount) + ' 个班 · ' + esc(g.studentCount) + ' 人）</option>';
         }).join('');
-        if (list.length) $('#roster-semester').value = list[0].grade;
+        // v1.10.1：默认「全部年级」，不再默认选中最新年级。
+        // 之前默认落在 26级，管理员搜 24级 的学生 → 被年级条件过滤掉、
+        // 页面显示「暂无花名册数据」，看起来像"导入失败/人丢了"。
+        $('#roster-semester').value = '';
       } catch (e) { /* 忽略 */ }
     }
 
@@ -1655,6 +1662,8 @@
             '</div>';
         }).join('');
 
+        var roleById = {};
+        list.forEach(function (m) { roleById[String(m.memberId)] = Number(m.role) || 0; });
         $$('#stu-team-list [data-stu-act]').forEach(function (btn) {
           btn.onclick = async function () {
             var memberId = btn.getAttribute('data-member');
@@ -1674,7 +1683,7 @@
                 { value: '2', label: '社长' },
                 { value: '3', label: '指导教师' }
               ] }
-            ], { role: 0 }, async function (payload) {
+            ], { role: String(roleById[memberId] || 0) }, async function (payload) {
               await request('/api/roster/' + rosterId + '/teams/' + memberId, { method: 'PUT', body: payload });
               toast('角色已更新');
               refreshStudentTeams(rosterId);
@@ -2097,10 +2106,14 @@
           return label + ' ← ' + preview.mapping[field];
         }).join('，');
 
+        var gradeCount = preview.gradeCount || {};
+        var gradeText = Object.keys(gradeCount).map(function (g) {
+          return esc(g) + ' ' + esc(gradeCount[g]) + ' 人';
+        }).join('，');
         var samples = (preview.samples || []).map(function (s) {
-          return '<tr><td>' + esc(s.row) + '</td><td>' + esc(s.className) + '</td><td>' + esc(s.studentNo || '-') +
-            '</td><td>' + esc(s.realName) + '</td><td>' + esc(s.gender || '-') + '</td><td>' + esc(s.phone || '-') +
-            '</td><td>' + esc(s.status) + '</td></tr>';
+          return '<tr><td>' + esc(s.row) + '</td><td>' + esc(s.grade || '-') + '</td><td>' + esc(s.className) +
+            '</td><td>' + esc(s.studentNo || '-') + '</td><td>' + esc(s.realName) + '</td><td>' + esc(s.gender || '-') +
+            '</td><td>' + esc(s.phone || '-') + '</td><td>' + esc(s.status) + '</td></tr>';
         }).join('');
 
         var body = '<div class="kv">' +
@@ -2113,11 +2126,12 @@
             (preview.ignored ? '（另有 ' + esc(preview.ignored) + ' 行已跳过）' : '') + '</span>' +
           '<span class="k">将处理</span><span class="v">新增 ' + esc(preview.willCreate) + ' 人，已存在 ' +
             esc(preview.willUpdate) + ' 人，读取有误 ' + esc(preview.invalid) + ' 行</span>' +
+          (gradeText ? '<span class="k">年级分布</span><span class="v">' + gradeText + '</span>' : '') +
           '</div>' +
           ((preview.warnings || []).length
             ? '<div class="hint">' + preview.warnings.map(esc).join('<br>') + '</div>' : '') +
           (samples ? '<div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr>' +
-            '<th>行号</th><th>班级</th><th>学号</th><th>姓名</th><th>性别</th><th>手机号</th><th>状态</th>' +
+            '<th>行号</th><th>年级</th><th>班级</th><th>学号</th><th>姓名</th><th>性别</th><th>手机号</th><th>状态</th>' +
             '</tr></thead><tbody>' + samples + '</tbody></table></div>' : '') +
           '<div class="hint inline">以上只是预览，还没有写入数据库。确认无误后点「确认导入」。' +
           (preview.invalid ? '读取有误的行不会被导入。' : '') + '</div>';

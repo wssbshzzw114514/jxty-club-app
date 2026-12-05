@@ -660,7 +660,14 @@ public class TeamController {
         update.lambda().eq(Member::getId, memberId);
         Long role = parseLong(body.get("role"));
         if (role != null) {
-            update.lambda().set(Member::getRole, role.intValue());
+            int code = role.intValue();
+            if (code != 0 && code != 2 && code != 3) {
+                // v1.10.1：平台管理员不参与社团活动，role=1（旧社团管理员）已废除。
+                // 以前这里原样落库，前端下拉选了「管理员」就会写出一个有职无权、也删不掉的脏角色。
+                return ResultUtils.error("角色只能是普通成员、社长或指导教师；"
+                        + "平台管理员不参与社团活动，请在「管理员账号」里维护", StatusCode.BAD_REQUEST);
+            }
+            update.lambda().set(Member::getRole, code);
         }
         Long status = parseLong(body.get("status"));
         if (status != null) {
@@ -776,7 +783,10 @@ public class TeamController {
             return 0;
         }
         int code = role.intValue();
-        return (code >= 0 && code <= 3) ? code : 0;
+        // v1.10.1：role=1（旧「社团管理员」）早已废除，平台管理员也不参与社团活动。
+        // 历史上前端下拉里还留着「管理员」选项，选中后会把 role 写成 1，
+        // 资料上看着像社团干部、实际没有任何权限。这里统一归零。
+        return (code == 2 || code == 3) ? code : 0;
     }
 
     /**

@@ -13,8 +13,10 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -105,6 +107,8 @@ public class RosterImportService {
         public int headerRowNo;
         public boolean headerFound;
         public String format = "";
+        /** 年级 → 人数（多年级文件在预览里显示分组） */
+        public Map<String, Integer> gradeCount = new LinkedHashMap<>();
         public List<String> warnings = new ArrayList<>();
         public Map<String, String> mapping = new LinkedHashMap<>();
         public List<Map<String, Object>> samples = new ArrayList<>();
@@ -123,6 +127,7 @@ public class RosterImportService {
             data.put("headerRowNo", headerRowNo);
             data.put("headerFound", headerFound);
             data.put("format", format);
+            data.put("gradeCount", gradeCount);
             data.put("mapping", mapping);
             data.put("warnings", warnings);
             data.put("samples", samples);
@@ -158,16 +163,20 @@ public class RosterImportService {
         Map<String, StudentRoster> byStudentNo = new HashMap<>();
         Map<String, StudentRoster> byName = new HashMap<>();
         Map<String, StudentRoster> byPhone = new HashMap<>();
-        loadExisting(semesterFinal, byStudentNo, byName, byPhone);
+        loadExisting(gradesInFile(parsed.rows, semesterFinal), byStudentNo, byName, byPhone);
 
+        // 预览里按班级逐行标注年级，管理员一眼能看出「这份表会被分到哪几个年级」
+        Map<String, Integer> gradeCount = new LinkedHashMap<>();
         for (RosterSheetParser.ParsedRow row : parsed.rows) {
             String error = validate(row);
             String status;
+            String grade = gradeOf(row.className, semesterFinal);
             if (error != null) {
                 preview.invalid++;
                 addError(preview.errors, row, error);
                 status = "错误：" + error;
             } else {
+                gradeCount.merge(grade, 1, Integer::sum);
                 StudentRoster existing = match(row, byStudentNo, byName, byPhone);
                 if (existing == null) {
                     preview.willCreate++;
@@ -183,12 +192,20 @@ public class RosterImportService {
                 sample.put("studentNo", row.studentNo);
                 sample.put("realName", row.realName);
                 sample.put("className", row.className);
+                sample.put("grade", grade);
                 sample.put("gender", row.gender);
                 sample.put("phone", maskPhone(row.phone));
                 sample.put("hasIdCard", !row.idCard.isEmpty());
                 sample.put("status", status);
                 preview.samples.add(sample);
             }
+        }
+        preview.gradeCount = gradeCount;
+        if (gradeCount.size() > 1) {
+            List<String> parts = new ArrayList<>();
+            gradeCount.forEach((g, n) -> parts.add(g + " " + n + " 人"));
+            preview.warnings.add("这份文件包含多个年级（" + String.join("，", parts)
+                    + "），导入时会按班级名自动分别归档");
         }
         if (!parsed.mapping.containsKey(RosterSheetParser.F_CLASS)) {
             preview.warnings.add("没有识别到「班级」列，这些学生导入时会因缺少班级而失败。"
@@ -233,17 +250,33 @@ public class RosterImportService {
         boolean update = "update".equals(modeFinal);
 
         if (replace) {
-            QueryWrapper<StudentRoster> delete = new QueryWrapper<>();
-            delete.lambda().eq(StudentRoster::getSemester, semesterFinal);
-            int removed = studentRosterMapper.delete(delete);
-            result.warnings.add("已清空学期 " + semesterFinal + " 的原有花名册（" + removed + " 人），本次为全量重建");
+            // v1.10.1：重建范围跟着文件里实际出现的年级走。
+            // 以前整份文件只算一个学期，一份含 23/24/25 级的表会只清空「当前年级」，
+            // 其余年级的旧数据留着 → 再导入时判重失败、出现两行同名同班学生。
+            Set<String> gradesInFile = new LinkedHashSet<>();
+            for (RosterSheetParser.ParsedRow row : parsed.rows) {
+                if (!row.className.isEmpty()) {
+                    gradesInFile.add(gradeOf(row.className, semesterFinal));
+                }
+            }
+            if (gradesInFile.isEmpty()) {
+                gradesInFile.add(semesterFinal);
+            }
+            int removed = 0;
+            for (String grade : gradesInFile) {
+                QueryWrapper<StudentRoster> delete = new QueryWrapper<>();
+                delete.lambda().eq(StudentRoster::getSemester, grade);
+                removed += studentRosterMapper.delete(delete);
+            }
+            result.warnings.add("已清空 " + String.join("、", gradesInFile) + " 的原有花名册（"
+                    + removed + " 人），本次为全量重建");
         }
 
         Map<String, StudentRoster> byStudentNo = new HashMap<>();
         Map<String, StudentRoster> byName = new HashMap<>();
         Map<String, StudentRoster> byPhone = new HashMap<>();
         if (!replace) {
-            loadExisting(semesterFinal, byStudentNo, byName, byPhone);
+            loadExisting(gradesInFile(parsed.rows, semesterFinal), byStudentNo, byName, byPhone);
         }
 
         // 同一份文件里重复出现的学生，只按第一次处理，避免自己把自己判重
@@ -252,6 +285,10 @@ public class RosterImportService {
         Map<String, Integer> seenPhone = new HashMap<>();
 
         Date now = new Date();
+        // v1.10.1：年级按「班级名前两位」逐行推断，不能整份文件都盖同一个年级。
+        // 学校一份《学校总人数》里同时有 23/24/25 级，之前统一落到「当前年级」，
+        // 结果 24级 的学生被记成 26级，按 24级 或按班级筛选都找不到人。
+        Set<String> touchedGrades = new LinkedHashSet<>();
         for (RosterSheetParser.ParsedRow row : parsed.rows) {
             String error = validate(row);
             if (error != null) {
@@ -266,6 +303,10 @@ public class RosterImportService {
                 continue;
             }
 
+            // 每行自己的年级：班级名推断优先，推断不出才用页面选择的年级兜底
+            String grade = RosterImportService.gradeOf(row.className, semesterFinal);
+            touchedGrades.add(grade);
+
             StudentRoster existing = replace ? null : match(row, byStudentNo, byName, byPhone);
             if (existing != null && !update) {
                 addError(result.errors, row, existingMessage(row, existing));
@@ -275,10 +316,10 @@ public class RosterImportService {
 
             StudentRoster target = existing == null ? new StudentRoster() : existing;
             boolean isNew = existing == null;
-            applyRow(target, row, semesterFinal, now);
+            applyRow(target, row, grade, now);
             // v1.10：导入的班级自动登记进班级名单（学校名单本身就是权威来源）
             try {
-                schoolClassService.ensureRegistered(semesterFinal, row.className);
+                schoolClassService.ensureRegistered(grade, row.className);
             } catch (Exception ignore) {
                 // 班级登记失败不影响学生导入
             }
@@ -298,7 +339,32 @@ public class RosterImportService {
                 result.failed++;
             }
         }
+        if (touchedGrades.size() > 1) {
+            result.warnings.add("识别到多个年级（" + String.join("、", touchedGrades)
+                    + "），已按班级名分别归档，无需手工切换年级");
+        }
         return result;
+    }
+
+    /**
+     * 推断一行学生所属年级：班级名前两位数字（23化工工艺2班 → 23级），
+     * 推断不出时用兜底年级。
+     *
+     * @param className 班级全称
+     * @param fallback  页面选择的年级
+     * @return 年级标签
+     */
+    static String gradeOf(String className, String fallback) {
+        String guess = SchoolClassService.guessGrade(className);
+        if (guess != null) {
+            // 旧式学期（2025-2026-1）是调用方显式指定的分组，保持原样；
+            // 年级标签（24级）只是默认兜底，班级名推断优先，避免整份文件都落到 26级。
+            if (fallback != null && fallback.matches("\\d{4}-\\d{4}-\\d")) {
+                return fallback.trim();
+            }
+            return guess;
+        }
+        return fallback == null || fallback.isBlank() ? RosterUtils.currentGrade() : fallback.trim();
     }
 
     /* ===================== 内部实现 ===================== */
@@ -307,14 +373,34 @@ public class RosterImportService {
         return semester == null || semester.isBlank() ? RosterUtils.currentGrade() : semester.trim();
     }
 
-    /** 一次性把该学期现有花名册读进内存，避免几千行逐行查库 */
-    private void loadExisting(String semester, Map<String, StudentRoster> byStudentNo,
+    /**
+     * 一次性把该批学生涉及的全部年级现有花名册读进内存，避免几千行逐行查库。
+     *
+     * <p>v1.10.1：一份文件可能同时含 23/24/25 级，判重必须覆盖这些年级；
+     * 只读一个学期会让其它年级的学生被当成新行，撞上唯一索引后报「已存在」。
+     */
+    private void loadExisting(Set<String> grades, Map<String, StudentRoster> byStudentNo,
                               Map<String, StudentRoster> byName, Map<String, StudentRoster> byPhone) {
+        if (grades == null || grades.isEmpty()) {
+            return;
+        }
         QueryWrapper<StudentRoster> query = new QueryWrapper<>();
-        query.lambda().eq(StudentRoster::getSemester, semester);
+        query.lambda().in(StudentRoster::getSemester, grades);
         for (StudentRoster roster : studentRosterMapper.selectList(query)) {
             remember(roster, byStudentNo, byName, byPhone);
         }
+    }
+
+    /** 文件里出现的全部年级（按班级名推断，推断不出用兜底年级） */
+    private Set<String> gradesInFile(List<RosterSheetParser.ParsedRow> rows, String fallback) {
+        Set<String> grades = new LinkedHashSet<>();
+        for (RosterSheetParser.ParsedRow row : rows) {
+            grades.add(gradeOf(row.className, fallback));
+        }
+        if (grades.isEmpty()) {
+            grades.add(fallback);
+        }
+        return grades;
     }
 
     private void remember(StudentRoster roster, Map<String, StudentRoster> byStudentNo,

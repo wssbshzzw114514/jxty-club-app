@@ -340,9 +340,13 @@ public class RosterController {
         if (phoneError != null) {
             return ResultUtils.error(phoneError);
         }
-        // 未指定学期时跟随库里最新学期，避免新补录的学生落到系统日期算出的学期里、
-        // 在默认筛选（最新学期）之外看不见
-        String semesterFinal = resolveSemester(semester);
+        // v1.10.1：补录年级优先按班级名前两位推断（24工业机器人2班 → 24级），
+        // 推断不出才回落到库里最新年级。以前一律取 MAX(semester)，多年级库里补录
+        // 24级 学生会落到 25级，在「24级」筛选里当然搜不到。
+        String semesterFinal = semester.isEmpty()
+                ? (SchoolClassService.guessGrade(className) == null
+                        ? resolveSemester(null) : SchoolClassService.guessGrade(className))
+                : semester;
         // v1.10：班级必须来自班级名单，避免同一班级多种写法
         String classError = checkClassInList(semesterFinal, className);
         if (classError != null) {

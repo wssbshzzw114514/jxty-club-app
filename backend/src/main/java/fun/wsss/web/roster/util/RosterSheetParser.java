@@ -189,29 +189,15 @@ public final class RosterSheetParser {
                     continue;
                 }
                 List<String[]> raw = readSheet(sheet);
-                // 「每列一个班」的横排名单先转成「班级 + 姓名」两列，否则常规解析读不出数据
-                List<String[]> matrix = transposeMatrix(raw);
-                boolean transposed = matrix != null;
-                if (transposed) {
-                    raw = matrix;
-                }
                 // Excel 里合并单元格已按左上角展开，残留的空白班级基本就是"承接上一行"，
                 // 所以这里允许向下填充；CSV 不做该妥协，避免掩盖真正的空班级错误。
                 Result result;
                 try {
-                    result = analyze(raw, sheet.getSheetName(), sheetCount, "Excel", true);
+                    result = analyzeSheet(raw, sheet.getSheetName(), sheetCount, "Excel", true);
                 } catch (IllegalArgumentException e) {
                     // 单张表读不出来（比如"填写说明"页），继续试下一张，不要整份文件直接失败
                     lastMessage = e.getMessage();
                     continue;
-                }
-                if (transposed) {
-                    // 转置后首行就是「班级,姓名」，常规逻辑会再报一次"找到表头"，这里替换成一条更易懂的说明
-                    result.warnings.removeIf(w -> w.startsWith("在第 ") && w.contains("行找到表头"));
-                    result.headerRowNo = 1;
-                    result.headerFound = true;
-                    result.warnings.add(0, "检测到横排名单（每列一个班），已自动展开成「班级 + 姓名」两列读取，共 "
-                            + result.rows.size() + " 人");
                 }
                 // 有表头且识别字段多、数据行多的工作表优先
                 int score = (result.headerFound ? 1000 : 0) + result.mapping.size() * 100
@@ -233,6 +219,160 @@ public final class RosterSheetParser {
         }
         return best;
     }
+
+    /**
+     * 解析一张工作表：按「表头行」切块，每块单独解析后合并。
+     *
+     * <p>v1.10.1 修复：学校的《学校总人数》表在一张 sheet 里叠了 3 段——
+     * 23级横排（第 1 行是 24 个班名）、24级横排（第 54 行是 19 个班名）、
+     * 25级竖排（第 115 行是 序号/姓名/性别/班级）。原实现只取「第一个表头」，
+     * 把后面所有行都当它的数据，导致 23 级的班把 24 级、25 级的名字全吃进去
+     * （「23多媒体制作1班」被算成 1171 人），而 24级/25级 的学生姓名被写到
+     * 错误班级、按班级搜索自然搜不到。
+     *
+     * <p>现在先按表头行切块，每块各自判断横排/竖排，最后合并。
+     */
+    private static Result analyzeSheet(List<String[]> raw, String sheetName, int sheetCount,
+                                       String format, boolean allowClassFill) {
+        return analyzeSheet(raw, sheetName, sheetCount, format, allowClassFill, true);
+    }
+
+    private static Result analyzeSheet(List<String[]> raw, String sheetName, int sheetCount,
+                                       String format, boolean allowClassFill, boolean allowTranspose) {
+        List<int[]> blocks = allowTranspose ? splitBlocks(raw) : List.of(new int[]{0, raw.size() - 1});
+        if (blocks.size() <= 1) {
+            // 单段表格：先试横排（每列一个班），不像横排就走常规解析
+            List<String[]> matrix = allowTranspose ? transposeMatrix(raw) : null;
+            if (matrix == null) {
+                return analyze(raw, sheetName, sheetCount, format, allowClassFill);
+            }
+            Result result = analyze(matrix, sheetName, sheetCount, format, allowClassFill);
+            result.warnings.removeIf(w -> w.startsWith("在第 ") && w.contains("行找到表头"));
+            result.headerRowNo = 1;
+            result.headerFound = true;
+            result.warnings.add(0, "检测到横排名单（每列一个班），已自动展开成「班级 + 姓名」两列读取，共 "
+                    + result.rows.size() + " 人");
+            return result;
+        }
+
+        Result merged = new Result();
+        merged.sheetName = sheetName == null ? "" : sheetName;
+        merged.sheetCount = sheetCount;
+        merged.format = format;
+        merged.headerFound = true;
+        int matrixBlocks = 0;
+        int blockNo = 0;
+        for (int[] range : blocks) {
+            List<String[]> block = new ArrayList<>(raw.subList(range[0], range[1] + 1));
+            blockNo++;
+            boolean transposed = false;
+            List<String[]> matrix = transposeMatrix(block);
+            if (matrix != null) {
+                block = matrix;
+                transposed = true;
+                matrixBlocks++;
+            }
+            Result part;
+            try {
+                part = analyze(block, sheetName, sheetCount, format, allowClassFill);
+            } catch (IllegalArgumentException e) {
+                // 这一段读不出姓名列（标题页、说明页），跳过不影响其它段
+                merged.warnings.add("第 " + blockNo + " 段（原表第 " + (range[0] + 1) + " 行起）未识别到学生数据，已跳过");
+                continue;
+            }
+            part.warnings.removeIf(w -> w.startsWith("在第 ") && w.contains("行找到表头"));
+            if (transposed) {
+                merged.warnings.add("第 " + blockNo + " 段检测到横排名单（每列一个班），已展开为「班级 + 姓名」两列");
+            }
+            if (merged.headerRowNo == 0) {
+                merged.headerRowNo = range[0] + 1;
+            }
+            part.mapping.forEach(merged.mapping::putIfAbsent);
+            merged.rows.addAll(part.rows);
+            merged.warnings.addAll(part.warnings);
+            merged.ignored += part.ignored;
+        }
+        if (matrixBlocks > 0) {
+            merged.warnings.add(0, "这张表里有 " + blocks.size() + " 段名单（" + matrixBlocks
+                    + " 段是「每列一个班」的横排），已分别展开后合并，共 " + merged.rows.size() + " 人");
+        }
+        if (merged.rows.isEmpty()) {
+            throw new IllegalArgumentException("没有读到学生数据，表格里的每段名单都没有识别到姓名列");
+        }
+        return merged;
+    }
+
+    /**
+     * 按「表头行」把一张表切成多段。
+     *
+     * <p>表头行 = 能识别出「姓名」列的行，或「一半以上单元格是班名」的横排标题行。
+     * 第一个表头行之前的行（学校名、表名之类）归到第一段，交给解析器当标题跳过。
+     *
+     * @return 每段的 [起, 止] 行下标（含），至少返回一段
+     */
+    private static List<int[]> splitBlocks(List<String[]> raw) {
+        List<int[]> blocks = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) {
+            return blocks;
+        }
+        List<Integer> headers = new ArrayList<>();
+        for (int r = 0; r < raw.size(); r++) {
+            if (isHeaderCandidate(raw.get(r))) {
+                headers.add(r);
+            }
+        }
+        if (headers.isEmpty()) {
+            blocks.add(new int[]{0, raw.size() - 1});
+            return blocks;
+        }
+        int start = 0;
+        for (int i = 0; i < headers.size(); i++) {
+            int headerAt = headers.get(i);
+            if (i == 0) {
+                // 首个表头之前的内容（标题行）跟着第一段一起走
+                continue;
+            }
+            blocks.add(new int[]{start, headerAt - 1});
+            start = headerAt;
+        }
+        blocks.add(new int[]{start, raw.size() - 1});
+        // 丢弃「表头后面没有任何内容」的空段，避免噪声
+        List<int[]> kept = new ArrayList<>();
+        for (int[] range : blocks) {
+            if (range[1] >= range[0]) {
+                kept.add(range);
+            }
+        }
+        return kept.isEmpty() ? blocks : kept;
+    }
+
+    /** 这一行像不像段首表头：识别出姓名字段，或多数非空单元格是班名 */
+    private static boolean isHeaderCandidate(String[] cells) {
+        if (cells == null || countNonEmpty(cells) < 2) {
+            return false;
+        }
+        Map<Integer, String> mapped = mapColumns(cells);
+        if (mapped.containsValue(F_NAME)) {
+            // v1.10.1：数据行里也可能恰好出现「姓名」两个字（真实表里第 24 行就有），
+            // 不能仅凭一个 F_NAME 就把名单切成两段，否则前半段学生全丢。
+            // 真正的竖排表头要么首列是「序号」，要么同一行还有班级/性别等表头字段。
+            String first = countNonEmpty(cells) > 0 ? clean(cells[0]) : "";
+            boolean serialHeader = "序号".equals(first) || "编号".equals(first);
+            boolean multiFieldHeader = mapped.size() >= 2;
+            if (serialHeader || multiFieldHeader) {
+                return true;
+            }
+        }
+        int classCells = 0;
+        for (String cell : cells) {
+            if (looksLikeClass(clean(cell))) {
+                classCells++;
+            }
+        }
+        int nonEmpty = countNonEmpty(cells);
+        return classCells >= 2 && classCells * 1.0 / nonEmpty >= 0.6;
+    }
+
 
     /** 把一个工作表读成「行 → 单元格文本」，保留原始行号，合并单元格取值于左上角 */
     private static List<String[]> readSheet(Sheet sheet) {
@@ -350,7 +490,7 @@ public final class RosterSheetParser {
         } catch (Exception e) {
             throw new IllegalArgumentException("CSV 文件解析失败，请另存为 .xlsx 后重试");
         }
-        Result result = analyze(raw, "CSV", 1, "CSV", false);
+        Result result = analyzeSheet(raw, "CSV", 1, "CSV", false);
         if (result.rows.isEmpty()) {
             throw new IllegalArgumentException("没有读到学生数据。请检查 CSV 里是否有「姓名」「班级」等列"
                     + "（若表格是从网页复制的，建议先粘贴到 Excel 再导出）");
