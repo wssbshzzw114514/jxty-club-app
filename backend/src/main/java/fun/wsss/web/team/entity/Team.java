@@ -1,6 +1,7 @@
 package fun.wsss.web.team.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -50,4 +51,18 @@ public class Team {
     @JsonFormat(pattern = "yyyy-MM-dd")
     @JsonDeserialize(using = LenientDateDeserializer.class)
     private Date foundDate;
+
+    /**
+     * 学生社长（v1.11.1，按 member.role=2 实时反查，不落库）
+     *
+     * <p>多人时以「、」拼接；没有时前端显示「无」。
+     */
+    @TableField(exist = false)
+    private String studentLeader;
+
+    /**
+     * 指导老师（v1.11.1，按 member.role=3 实时反查，不落库）
+     */
+    @TableField(exist = false)
+    private String advisor;
 }

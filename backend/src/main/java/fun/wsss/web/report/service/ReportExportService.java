@@ -39,10 +39,12 @@ import java.util.Map;
  * 学生会真正要对账、要申诉、要给班主任看的就是场次级证据，所以导出升级成三层：
  * <ol>
  *   <li>社团汇总 —— 一次看清这个社团整体出勤率</li>
+ *   <li>场次汇总 —— v1.11.1 新增，每一场分别多少人出勤/迟到/请假</li>
  *   <li>成员汇总 —— 谁缺得多，直接找人</li>
  *   <li>场次明细 —— 某年某月某天某时某场、某个人、几点签的、怎么签的</li>
  * </ol>
- * 三层放同一个工作簿，交上去就是完整证据链，不用再拼表。
+ * 四层放同一个工作簿，交上去就是完整证据链，不用再拼表。v1.11.1 起汇总数据
+ * 按当前逐人明细实时重算，避免快照生成后补签导致「汇总和明细对不上」。
  *
  * <p>批量导出时把多份报表合并进同一工作簿（同样三张 sheet），
  * 比「导出 20 个文件再自己合并」实用得多。
@@ -57,6 +59,7 @@ public class ReportExportService {
     private static final ZoneId ZONE = ZoneId.of("GMT+8");
 
     private static final String SHEET_SUMMARY = "社团汇总";
+    private static final String SHEET_SESSION_STATS = "场次汇总";
     private static final String SHEET_MEMBER = "成员汇总";
     private static final String SHEET_SESSION = "场次明细";
 
@@ -140,10 +143,12 @@ public class ReportExportService {
             Styles styles = new Styles(workbook);
 
             Sheet summarySheet = workbook.createSheet(SHEET_SUMMARY);
+            Sheet sessionStatsSheet = workbook.createSheet(SHEET_SESSION_STATS);
             Sheet memberSheet = workbook.createSheet(SHEET_MEMBER);
             Sheet sessionSheet = workbook.createSheet(SHEET_SESSION);
 
             writeSummarySheet(summarySheet, styles, reports);
+            writeSessionStatsSheet(sessionStatsSheet, styles, reports);
             writeMemberSheet(memberSheet, styles, reports);
             writeSessionSheet(sessionSheet, styles, reports);
 
@@ -152,7 +157,7 @@ public class ReportExportService {
         }
     }
 
-    /** 第一层：社团汇总（每份报表一行） */
+    /** 第一层：社团汇总（每份报表一行，统计口径与场次明细实时对齐） */
     private void writeSummarySheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
         String[] header = {"报表ID", "社团", "周期类型", "周期开始", "周期结束",
                 "场次数", "成员数", "应到", "实到", "缺勤", "迟到", "请假", "出勤率", "生成时间"};
@@ -160,7 +165,35 @@ public class ReportExportService {
 
         int rowIndex = 1;
         for (AttendanceReport report : reports) {
-            Map<String, Object> summary = parseSummary(report.getSummaryJson());
+            List<Map<String, Object>> details = sessionDetailsOf(report);
+            Map<String, Object> snapshot = parseSummary(report.getSummaryJson());
+            // v1.11.1：生成快照后管理员还会手动补签/改状态，快照里的统计会过期。
+            // 导出时按当前场次逐人明细重算，保证「汇总 / 场次汇总 / 场次明细」三张表口径一致；
+            // 场次已被清理时才回落到快照，避免导出整张空表。
+            long should = details.isEmpty() ? num(snapshot.get("shouldAttend")) : details.size();
+            long attended = 0, absent = 0, late = 0, leave = 0;
+            long sessions = details.isEmpty() ? num(snapshot.get("sessions"))
+                    : details.stream().map(d -> d.get("sessionId")).distinct().count();
+            long members = details.isEmpty() ? num(snapshot.get("members"))
+                    : details.stream().map(d -> d.get("userId")).distinct().count();
+            if (details.isEmpty()) {
+                absent = num(snapshot.get("absent"));
+                late = num(snapshot.get("late"));
+                leave = num(snapshot.get("leave"));
+                attended = num(snapshot.get("attended"));
+            } else {
+                for (Map<String, Object> detail : details) {
+                    int code = toInt(detail.get("status")) == null ? 0 : toInt(detail.get("status"));
+                    if (code == 1 || code == 2) {
+                        attended++;
+                        if (code == 2) late++;
+                    } else if (code == 3) {
+                        absent++;
+                    } else if (code == 4) {
+                        leave++;
+                    }
+                }
+            }
             Row row = sheet.createRow(rowIndex++);
             int c = 0;
             setCell(row, c++, report.getId(), styles.body);
@@ -168,17 +201,80 @@ public class ReportExportService {
             setCell(row, c++, periodTypeText(report.getPeriodType()), styles.body);
             setCell(row, c++, fmt(report.getPeriodStart()), styles.body);
             setCell(row, c++, fmt(report.getPeriodEnd()), styles.body);
-            setCell(row, c++, num(summary.get("sessions")), styles.body);
-            setCell(row, c++, num(summary.get("members")), styles.body);
-            setCell(row, c++, num(summary.get("shouldAttend")), styles.body);
-            setCell(row, c++, num(summary.get("attended")), styles.body);
-            setCell(row, c++, num(summary.get("absent")), styles.body);
-            setCell(row, c++, num(summary.get("late")), styles.body);
-            setCell(row, c++, num(summary.get("leave")), styles.body);
-            long should = num(summary.get("shouldAttend"));
-            long attended = num(summary.get("attended"));
+            setCell(row, c++, sessions, styles.body);
+            setCell(row, c++, members, styles.body);
+            setCell(row, c++, should, styles.body);
+            setCell(row, c++, attended, styles.body);
+            setCell(row, c++, absent, styles.body);
+            setCell(row, c++, late, styles.body);
+            setCell(row, c++, leave, styles.body);
             setCell(row, c++, should == 0 ? "0.0%" : rateText(attended, should), styles.body);
             setCell(row, c, fmt(report.getCreateTime()), styles.body);
+        }
+        autoSize(sheet, header.length);
+        sheet.createFreezePane(0, 1);
+    }
+
+    /** 报表当前场次逐人明细（安全调用：社团已删或场次已清时返回空表） */
+    private List<Map<String, Object>> sessionDetailsOf(AttendanceReport report) {
+        if (report == null || report.getTeamId() == null
+                || report.getPeriodStart() == null || report.getPeriodEnd() == null) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> rows = reportService.sessionDetails(
+                    report.getTeamId(), report.getPeriodStart(), report.getPeriodEnd());
+            return rows == null ? List.of() : rows;
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * 第二层：场次汇总（每份报表的每场一行，v1.11.1 新增）
+     *
+     * <p>用户验收要的是「精确到每一场考勤」。以前只有社团总表 + 逐人明细，
+     * 想知道某场一共有多少人迟到，得自己在逐人明细里数。这里直接给出每场统计。
+     */
+    private void writeSessionStatsSheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
+        String[] header = {"社团", "场次编号", "场次时间", "场次名称", "成员数",
+                "应到", "实到", "迟到", "缺勤", "请假", "出勤率"};
+        writeHeader(sheet, styles, header);
+
+        int rowIndex = 1;
+        for (AttendanceReport report : reports) {
+            Map<Object, List<Map<String, Object>>> bySession = new LinkedHashMap<>();
+            for (Map<String, Object> detail : sessionDetailsOf(report)) {
+                bySession.computeIfAbsent(String.valueOf(detail.get("sessionId")), k -> new ArrayList<>()).add(detail);
+            }
+            for (List<Map<String, Object>> rows : bySession.values()) {
+                long attended = 0, late = 0, absent = 0, leave = 0;
+                for (Map<String, Object> detail : rows) {
+                    Integer code = toInt(detail.get("status"));
+                    if (code != null && (code == 1 || code == 2)) {
+                        attended++;
+                        if (code == 2) late++;
+                    } else if (code != null && code == 3) {
+                        absent++;
+                    } else if (code != null && code == 4) {
+                        leave++;
+                    }
+                }
+                Map<String, Object> first = rows.get(0);
+                Row row = sheet.createRow(rowIndex++);
+                int c = 0;
+                setCell(row, c++, str(first.get("teamName")), styles.body);
+                setCell(row, c++, str(first.get("sessionId")), styles.body);
+                setCell(row, c++, str(first.get("startTime")), styles.body);
+                setCell(row, c++, str(first.get("sessionTitle")), styles.body);
+                setCell(row, c++, rows.size(), styles.body);
+                setCell(row, c++, rows.size(), styles.body);
+                setCell(row, c++, attended, styles.body);
+                setCell(row, c++, late, styles.body);
+                setCell(row, c++, absent, styles.body);
+                setCell(row, c++, leave, styles.body);
+                setCell(row, c, rateText(attended, rows.size()), styles.body);
+            }
         }
         autoSize(sheet, header.length);
         sheet.createFreezePane(0, 1);
@@ -219,9 +315,9 @@ public class ReportExportService {
         sheet.createFreezePane(0, 1);
     }
 
-    /** 第三层：场次明细（每份报表的每场每人一行） */
+    /** 第四层：场次明细（每份报表的每场每人一行，v1.11.1 补上场次编号） */
     private void writeSessionSheet(Sheet sheet, Styles styles, List<AttendanceReport> reports) {
-        String[] header = {"社团", "场次时间", "场次名称", "班级", "姓名", "手机号",
+        String[] header = {"社团", "场次编号", "场次时间", "场次名称", "班级", "姓名", "手机号",
                 "角色", "出勤状态", "签到时间", "签到方式"};
         writeHeader(sheet, styles, header);
 
@@ -230,12 +326,12 @@ public class ReportExportService {
             if (report.getTeamId() == null) {
                 continue;
             }
-            List<Map<String, Object>> rows = reportService.sessionDetails(
-                    report.getTeamId(), report.getPeriodStart(), report.getPeriodEnd());
+            List<Map<String, Object>> rows = sessionDetailsOf(report);
             for (Map<String, Object> detail : rows) {
                 Row row = sheet.createRow(rowIndex++);
                 int c = 0;
                 setCell(row, c++, str(detail.get("teamName")), styles.body);
+                setCell(row, c++, str(detail.get("sessionId")), styles.body);
                 setCell(row, c++, str(detail.get("startTime")), styles.body);
                 setCell(row, c++, str(detail.get("sessionTitle")), styles.body);
                 setCell(row, c++, str(detail.get("className")), styles.body);

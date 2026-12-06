@@ -353,6 +353,9 @@ public class TeamController {
         if (team == null) {
             return ResultUtils.error("社团不存在");
         }
+        // v1.11.1：详情里的「学生社长 / 指导老师」必须和成员角色实时同步，
+        // 不能再拿 team.leader 这个手填自由文本冒充负责人。
+        fillLeaders(List.of(team));
         return ResultUtils.success("查询成功", team);
     }
 
@@ -761,15 +764,105 @@ public class TeamController {
         query.lambda()
                 .like(StringUtils.isNotEmpty(parm.getName()), Team::getName, parm.getName())
                 .orderByAsc(Team::getCreateTime);
-        // 统一关键字模糊搜索（v1.8）：名称 / 负责人 / 活动地点 任一命中
+        // 统一关键字模糊搜索（v1.11.1）：名称 / 指导老师手填备注 / 地点 / 现任学生社长或指导老师姓名
         if (StringUtils.isNotEmpty(parm.getKeyword())) {
             String kw = parm.getKeyword().trim();
-            query.lambda().and(w -> w.like(Team::getName, kw)
-                    .or().like(Team::getLeader, kw)
-                    .or().like(Team::getLocation, kw));
+            List<Long> leaderTeamIds = teamIdsOfLeaderName(kw);
+            query.lambda().and(w -> {
+                w.like(Team::getName, kw).or().like(Team::getLeader, kw).or().like(Team::getLocation, kw);
+                if (!leaderTeamIds.isEmpty()) {
+                    w.or().in(Team::getId, leaderTeamIds);
+                }
+            });
         }
         IPage<Team> list = teamService.page(page, query);
+        fillLeaders(list.getRecords());
         return ResultUtils.success("查询成功", list);
+    }
+
+    /**
+     * 按姓名反查「这个人担任社长/指导老师」的社团，供社团列表关键字搜索使用。
+     */
+    private List<Long> teamIdsOfLeaderName(String keyword) {
+        QueryWrapper<User> userQuery = new QueryWrapper<>();
+        userQuery.lambda().like(User::getNickname, keyword);
+        List<Long> userIds = userMapper.selectList(userQuery).stream()
+                .map(User::getUserId).collect(Collectors.toList());
+        if (userIds.isEmpty()) {
+            return new ArrayList<>();
+        }
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().in(Member::getUserId, userIds)
+                .in(Member::getRole, List.of(2, 3)).eq(Member::getStatus, 1);
+        return memberMapper.selectList(memberQuery).stream()
+                .map(Member::getTeamId).distinct().collect(Collectors.toList());
+    }
+
+    /**
+     * 给社团列表/详情补上「学生社长」「指导老师」两列（v1.11.1）
+     *
+     * <p>数据源只有一处：{@code member.role}（2 学生社长 / 3 指导教师），
+     * 与「社长管理」「教师管理」「成员管理」页面看到的身份完全一致。
+     * 批量查询避免逐社团查库，成员或账号缺失时跳过，不抛异常拖垮整页。
+     */
+    private void fillLeaders(List<Team> teams) {
+        if (teams == null || teams.isEmpty()) {
+            return;
+        }
+        List<Long> teamIds = teams.stream().map(Team::getId)
+                .filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        if (teamIds.isEmpty()) {
+            return;
+        }
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda().in(Member::getTeamId, teamIds)
+                .in(Member::getRole, List.of(2, 3)).eq(Member::getStatus, 1)
+                .orderByAsc(Member::getId);
+        List<Member> members = memberMapper.selectList(memberQuery);
+        if (members.isEmpty()) {
+            teams.forEach(t -> { t.setStudentLeader(""); t.setAdvisor(""); });
+            return;
+        }
+        List<Long> userIds = members.stream().map(Member::getUserId)
+                .filter(java.util.Objects::nonNull).distinct().collect(Collectors.toList());
+        Map<Long, User> users = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (User user : userMapper.selectBatchIds(userIds)) {
+                users.put(user.getUserId(), user);
+            }
+        }
+        Map<Long, String> rosterNames = new HashMap<>();
+        for (User user : users.values()) {
+            Long rosterId = parseStuUsername(user.getUsername());
+            if (rosterId != null) {
+                StudentRoster roster = studentRosterMapper.selectById(rosterId);
+                if (roster != null && roster.getRealName() != null && !roster.getRealName().isBlank()) {
+                    rosterNames.put(user.getUserId(), roster.getRealName());
+                }
+            }
+        }
+        Map<Long, List<String>> presidents = new HashMap<>();
+        Map<Long, List<String>> advisors = new HashMap<>();
+        for (Member member : members) {
+            User user = users.get(member.getUserId());
+            String name = rosterNames.get(member.getUserId());
+            if (name == null && user != null && user.getNickname() != null && !user.getNickname().isBlank()) {
+                name = user.getNickname();
+            }
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            Integer role = member.getRole();
+            if (role != null && role == 2) {
+                presidents.computeIfAbsent(member.getTeamId(), k -> new ArrayList<>()).add(name);
+            } else if (role != null && role == 3) {
+                advisors.computeIfAbsent(member.getTeamId(), k -> new ArrayList<>()).add(name);
+            }
+        }
+        for (Team team : teams) {
+            team.setStudentLeader(String.join("、", presidents.getOrDefault(team.getId(), List.of())));
+            team.setAdvisor(String.join("、", advisors.getOrDefault(team.getId(), List.of())));
+        }
     }
 
     /**

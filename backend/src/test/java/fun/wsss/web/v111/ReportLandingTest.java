@@ -187,7 +187,7 @@ class ReportLandingTest extends AbstractIntegrationTest {
     }
 
     @Test
-    @DisplayName("单份导出：xlsx 含社团汇总 / 成员汇总 / 场次明细三个 sheet")
+    @DisplayName("单份导出：xlsx 含社团汇总 / 场次汇总 / 成员汇总 / 场次明细四张 sheet")
     void exportOneProducesThreeSheets() throws Exception {
         Long id = report("2026-05-01", "2026-05-31");
         MvcResult result = mockMvc.perform(get(REPORT + "/" + id + "/export")
@@ -199,12 +199,15 @@ class ReportLandingTest extends AbstractIntegrationTest {
 
         try (org.apache.poi.ss.usermodel.Workbook wb =
                      new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
-            org.junit.jupiter.api.Assertions.assertEquals(3, wb.getNumberOfSheets());
+            org.junit.jupiter.api.Assertions.assertEquals(4, wb.getNumberOfSheets());
             org.junit.jupiter.api.Assertions.assertEquals("社团汇总", wb.getSheetName(0));
-            org.junit.jupiter.api.Assertions.assertEquals("成员汇总", wb.getSheetName(1));
-            org.junit.jupiter.api.Assertions.assertEquals("场次明细", wb.getSheetName(2));
+            org.junit.jupiter.api.Assertions.assertEquals("场次汇总", wb.getSheetName(1));
+            org.junit.jupiter.api.Assertions.assertEquals("成员汇总", wb.getSheetName(2));
+            org.junit.jupiter.api.Assertions.assertEquals("场次明细", wb.getSheetName(3));
+            // v1.11.1：每场单独一行；测试 fixture 有三场，所以表头 + 3 行
+            org.junit.jupiter.api.Assertions.assertEquals(4, wb.getSheetAt(1).getLastRowNum() + 1);
             // 场次明细 12 行数据 + 1 行表头
-            org.junit.jupiter.api.Assertions.assertEquals(13, wb.getSheetAt(2).getLastRowNum() + 1);
+            org.junit.jupiter.api.Assertions.assertEquals(13, wb.getSheetAt(3).getLastRowNum() + 1);
         }
     }
 
@@ -222,8 +225,8 @@ class ReportLandingTest extends AbstractIntegrationTest {
         byte[] bytes = result.getResponse().getContentAsByteArray();
         try (org.apache.poi.ss.usermodel.Workbook wb =
                      new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(bytes))) {
-            // 三张 sheet 把两份报表合并在一起（社团列区分），不是每份各来一套
-            org.junit.jupiter.api.Assertions.assertEquals(3, wb.getNumberOfSheets());
+            // 四张 sheet 把两份报表合并在一起（社团列区分），不是每份各来一套
+            org.junit.jupiter.api.Assertions.assertEquals(4, wb.getNumberOfSheets());
             // 社团汇总：表头 + 2 份报表
             org.junit.jupiter.api.Assertions.assertEquals(3, wb.getSheetAt(0).getLastRowNum() + 1);
         }

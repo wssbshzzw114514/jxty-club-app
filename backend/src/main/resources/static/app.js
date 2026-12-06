@@ -44,6 +44,7 @@
     { id: 'applications', label: '申请审批', icon: 'inbox', group: '社团运营', admin: true },
 
     { id: 'roster', label: '学生花名册', icon: 'users', group: '学生与考勤', admin: true },
+    { id: 'graduates', label: '毕业归档', icon: 'archive', group: '学生与考勤', admin: true },
     { id: 'attendance', label: '考勤管理', icon: 'check', group: '学生与考勤' },
     { id: 'reports', label: '考勤报表', icon: 'chart', group: '学生与考勤', admin: true },
 
@@ -78,6 +79,7 @@
     database: '<ellipse cx="12" cy="6" rx="8" ry="3"/>' +
       '<path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
     clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5.3l3.3 2"/>',
+    archive: '<path d="M3 4h18v5H3z"/><path d="M5 9v11h14V9"/><path d="M10 13h4"/>',
     plug: '<path d="M9 3v6M15 3v6"/><path d="M6 9h12v3.5a6 6 0 0 1-12 0z"/><path d="M12 18.5V22"/>'
   };
 
@@ -242,6 +244,10 @@
 
   function openModal(title, bodyHtml, onConfirm, confirmText) {
     var root = $('#modal-root');
+    // v1.11.1：同一弹窗重绘（例如考勤名单里点一次「迟到」就重新拉数据）时保留滚动位置。
+    // 之前每次 root.innerHTML 重置，管理员点到底部的人后会瞬间跳回顶部，验收要反复滚，很难用。
+    var oldBody = $('.modal-body', root);
+    var scrollTop = oldBody ? oldBody.scrollTop : 0;
     // 只读弹窗（详情 / 查看）不需要「取消」，否则底部会同时出现"取消""关闭"两个按钮
     var viewOnly = ['关闭', '知道了', '返回'].indexOf(confirmText || '') >= 0;
     root.innerHTML =
@@ -256,6 +262,10 @@
           '</div>' +
         '</div>' +
       '</div>';
+    if (scrollTop > 0) {
+      var newBody = $('.modal-body', root);
+      if (newBody) newBody.scrollTop = scrollTop;
+    }
 
     $('.modal-close', root).onclick = closeModal;
     if ($('#modal-cancel', root)) $('#modal-cancel', root).onclick = closeModal;
@@ -463,6 +473,23 @@
     if (s === 0) return '<span class="badge warn">停用 / 草稿 / 待处理</span>';
     if (s === 2) return '<span class="badge bad">拒绝 / 无效</span>';
     return '<span class="badge">' + esc(status === undefined || status === null ? '-' : status) + '</span>';
+  }
+
+  /**
+   * 考勤名单专用状态徽标（v1.11.1）
+   *
+   * 不能复用 badgeForStatus：那是「启用/拒绝」这类通用状态，
+   * 会把 attendance_record.status=2（迟到）显示成「拒绝 / 无效」。
+   * 这里的编码和报表口径一致：1 出勤 / 2 迟到 / 3 请假 / 4 缺勤。
+   */
+  function attendanceBadge(status) {
+    if (status === null || status === undefined) return '<span class="badge warn">未签到</span>';
+    var s = Number(status);
+    if (s === 1) return '<span class="badge good">出勤</span>';
+    if (s === 2) return '<span class="badge warn">迟到</span>';
+    if (s === 3) return '<span class="badge warn">请假</span>';
+    if (s === 4) return '<span class="badge bad">缺勤</span>';
+    return '<span class="badge">' + esc(status) + '</span>';
   }
 
   function chartHtml(items, labelKey, valueKey) {
@@ -792,6 +819,7 @@
       news: pageNews,
       'news-editor': pageNewsEditor,
       roster: pageRoster,
+      graduates: pageGraduates,
       attendance: pageAttendance,
       applications: pageApplications,
       reports: pageReports,
@@ -919,7 +947,7 @@
           '<button class="primary" id="team-add">新增社团</button>'
         : '') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="社团名称 / 负责人 / 地点"></label>' +
+        '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="社团名称 / 学生社长 / 指导老师 / 地点"></label>' +
         '<button id="team-search">查询</button><span class="spacer"></span>' +
         '<span class="hint inline">点击社团名称可查看详情与成员</span>' +
       '</div><div id="team-table"><div class="loading">加载中...</div></div></div>';
@@ -933,7 +961,7 @@
           query: { currentPage: 1, pageSize: 200, keyword: $('#team-name').value.trim() }
         });
         var rows = data.records || [];
-        var columns = ['ID', '社团名称', '分类', '负责人', '地点', '创建时间', '推荐', '操作'];
+        var columns = ['ID', '社团名称', '分类', '学生社长', '指导老师', '地点', '创建时间', '推荐', '操作'];
         if (isAdmin()) columns.unshift('选择');
         $('#team-table').innerHTML = pageTable(
           columns, rows, function (t) {
@@ -948,8 +976,8 @@
               ? '<td><input type="checkbox" class="team-check" data-id="' + t.id + '"></td>'
               : '';
             return '<tr>' + checkCell + '<td>' + esc(t.id) + '</td><td><a href="javascript:void(0)" data-act="detail" data-id="' + t.id + '">' +
-              esc(t.name) + '</a></td><td>' + esc(categoryLabel(t.categoryId)) + '</td><td>' + esc(t.leader || '-') +
-              '</td><td>' + esc(t.location || '-') + '</td><td>' + esc(fmt(t.createTime)) + '</td><td>' +
+              esc(t.name) + '</a></td><td>' + esc(categoryLabel(t.categoryId)) + '</td><td>' + esc(t.studentLeader || '无') +
+              '</td><td>' + esc(t.advisor || '无') + '</td><td>' + esc(t.location || '-') + '</td><td>' + esc(fmt(t.createTime)) + '</td><td>' +
               (String(t.hasTop) === '1' ? '<span class="badge good">置顶</span>' : '<span class="badge">普通</span>') +
               '</td><td class="actions">' + acts + '</td></tr>';
           }, '暂无社团');
@@ -1038,7 +1066,9 @@
         { name: 'categoryId', label: '分类', type: 'select-number', options: [{ value: '', label: '未分类' }].concat(cats.map(function (c) {
           return { value: c.value, label: c.label };
         })) },
-        { name: 'leader', label: '负责人' },
+        // v1.11.1：team.leader 只是手填的「指导老师」备注，真正身份以成员角色为准；
+        // 列表与详情展示的是 member.role=2/3 反查结果，两者可能不同时以后者为准。
+        { name: 'leader', label: '指导老师（手填备注，可留空）' },
         { name: 'location', label: '活动地点' },
         { name: 'hasTop', label: '是否推荐（首页置顶）', type: 'select', options: [{ value: '0', label: '否' }, { value: '1', label: '是' }] },
         { name: 'image', label: '封面地址' },
@@ -1063,7 +1093,8 @@
         openModal('社团详情：' + team.name,
           '<div class="kv"><span class="k">ID</span><span class="v">' + esc(detail.id) + '</span>' +
           '<span class="k">分类</span><span class="v">' + esc(categoryLabel(detail.categoryId)) + '</span>' +
-          '<span class="k">负责人</span><span class="v">' + esc(detail.leader || '-') + '</span>' +
+          '<span class="k">学生社长</span><span class="v">' + esc(detail.studentLeader || '无') + '</span>' +
+          '<span class="k">指导老师</span><span class="v">' + esc(detail.advisor || detail.leader || '无') + '</span>' +
           '<span class="k">地点</span><span class="v">' + esc(detail.location || '-') + '</span>' +
           '<span class="k">创建时间</span><span class="v">' + esc(fmt(detail.createTime)) + '</span>' +
           '<span class="k">介绍</span><span class="v">' + esc(detail.details || '-') + '</span></div>' +
@@ -2453,6 +2484,223 @@
     load();
   }
 
+  /* ---------------- 毕业归档（v1.11.1） ---------------- */
+
+  /**
+   * 毕业学生批量清除 + 归档页
+   *
+   * <p>名单走和花名册一样的智能解析（Excel / CSV），先预览匹配结果再真正清除。
+   * 清除后的数据进 graduated_archive 表，本页可查询、导出、恢复到花名册。
+   */
+  async function pageGraduates(main) {
+    main.innerHTML = head('毕业归档', '按毕业名单批量清除学生：自动退出社团、从花名册消失，原始信息入库归档，随时查回',
+      '<button id="grad-export">导出 CSV</button>' +
+      '<button class="primary" id="grad-manual">手动批量清除</button>') +
+      '<div class="card"><div class="toolbar toolbar-wrap">' +
+        '<label class="field"><span>年级</span><select id="grad-semester"><option value="">全部年级</option></select></label>' +
+        '<label class="field"><span>班级</span><input id="grad-class" placeholder="班级（模糊）"></label>' +
+        '<label class="field"><span>关键字</span><input id="grad-keyword" placeholder="姓名 / 学号 / 手机号 / 原社团"></label>' +
+        '<button id="grad-search">查询</button><span class="spacer"></span>' +
+        '<label class="field" style="min-width:230px"><span>毕业学生名单（Excel / CSV）</span>' +
+          '<input id="grad-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
+        '<label class="field"><span>清除原因</span><input id="grad-reason" placeholder="如：2026 届毕业"></label>' +
+        '<button id="grad-import">导入并清除</button>' +
+      '</div><div class="hint">名单只要有「姓名 / 班级 / 学号 / 手机号」中的几列即可，按学号 → 班级+姓名 → 手机号匹配在册学生。' +
+        '导入前先预览，确认后才写库；清除会连带移除学生账号、社团成员与签到记录。</div>' +
+      '<div id="grad-summary" class="hint inline"></div>' +
+      '<div id="grad-table"><div class="loading">加载中...</div></div></div>';
+
+    var currentPage = 1;
+
+    function query() {
+      return {
+        currentPage: currentPage,
+        pageSize: 20,
+        keyword: $('#grad-keyword').value.trim(),
+        semester: $('#grad-semester').value,
+        className: $('#grad-class').value.trim()
+      };
+    }
+
+    async function loadSemesters() {
+      try {
+        var data = await request('/api/roster/grades?source=roster');
+        var list = (data && data.grades) || [];
+        $('#grad-semester').innerHTML = '<option value="">全部年级</option>' + list.map(function (g) {
+          return '<option value="' + esc(g.grade) + '">' + esc(g.grade) + '</option>';
+        }).join('');
+      } catch (e) { /* 下拉加载失败不影响查询 */ }
+    }
+
+    async function load() {
+      try {
+        var data = await request('/api/roster/graduate/list', { query: query() });
+        var rows = data.records || [];
+        $('#grad-summary').textContent = '共 ' + num(data.total) + ' 名已归档学生';
+        $('#grad-table').innerHTML = pageTable(
+          ['ID', '年级', '班级', '学号', '姓名', '性别', '手机号', '原社团', '清除原因', '清除时间', '操作人', '操作'],
+          rows, function (r) {
+            return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.semester || '-') + '</td><td>' +
+              esc(r.className || '-') + '</td><td>' + esc(r.studentNo || '-') + '</td><td>' +
+              esc(r.realName || '-') + '</td><td>' + esc(r.gender || '-') + '</td><td>' +
+              esc(r.phone || '-') + '</td><td>' + esc(r.teamNames || '未加入社团') + '</td><td>' +
+              esc(r.reason || '-') + '</td><td>' + esc(fmt(r.archivedAt)) + '</td><td>' +
+              esc(r.archivedByName || '-') + '</td><td class="actions">' +
+              '<button class="small" data-act="restore" data-id="' + r.id + '">恢复到花名册</button>' +
+              '<button class="small danger" data-act="purge" data-id="' + r.id + '">彻底删除</button></td></tr>';
+          }, '暂无毕业归档记录：导入毕业名单或手动勾选学生后，这里会保留他们的原始信息') +
+          pager(data, function (page) { currentPage = page; load(); });
+
+        $$('#grad-table [data-act]').forEach(function (btn) {
+          btn.onclick = function () {
+            var id = btn.getAttribute('data-id');
+            var act = btn.getAttribute('data-act');
+            if (act === 'restore') {
+              return confirmAction('确认把该学生恢复到花名册？原社团身份也会一并恢复。', async function () {
+                var result = await request('/api/roster/graduate/' + id + '/restore', { method: 'POST' });
+                toast('已恢复「' + (result.realName || '') + '」，社团 ' + (result.restoredMembers || 0) + ' 个');
+                load();
+              });
+            }
+            confirmDanger({
+              title: '彻底删除归档',
+              message: '删除后该学生的归档信息将无法找回，确认继续？',
+              requireText: '彻底删除',
+              confirmText: '确认彻底删除',
+              action: async function () {
+                await request('/api/roster/graduate/' + id, { method: 'DELETE' });
+                toast('已彻底删除');
+                load();
+              }
+            });
+          };
+        });
+      } catch (e) { $('#grad-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+    }
+
+    $('#grad-search').onclick = function () { currentPage = 1; load(); };
+    $('#grad-keyword').onkeydown = function (e) { if (e.key === 'Enter') $('#grad-search').click(); };
+
+    $('#grad-export').onclick = function () {
+      var q = query();
+      delete q.currentPage; delete q.pageSize;
+      var url = buildUrl('/api/roster/graduate/export', q);
+      fetch(url, { headers: { token: state.token } })
+        .then(function (r) { if (!r.ok) throw new Error('导出失败'); return r.blob(); })
+        .then(function (blob) { saveBlob(blob, '毕业归档.csv'); toast('已导出归档名单'); })
+        .catch(function (e) { toast(e.message, 'err'); });
+    };
+
+    /** 导入毕业名单：先解析预览，确认后真正清除并归档 */
+    $('#grad-import').onclick = async function () {
+      var input = $('#grad-file');
+      if (!input.files || !input.files.length) return toast('请先选择毕业学生名单', 'err');
+      var file = input.files[0];
+      var semester = $('#grad-semester').value;
+      var reason = $('#grad-reason').value.trim();
+      var btn = this;
+      btn.disabled = true;
+      btn.textContent = '解析中…';
+      function form() {
+        var fd = new FormData();
+        fd.append('file', file);
+        if (semester) fd.append('semester', semester);
+        if (reason) fd.append('reason', reason);
+        return fd;
+      }
+      try {
+        var fd = form();
+        fd.append('preview', 'true');
+        // 预览接口不需要 preview 参数，但保留 FormData 构造一致性
+        fd.delete('preview');
+        var preview = await request('/api/roster/graduate/preview', { method: 'POST', body: fd });
+        var samples = (preview.samples || []).map(function (s) {
+          return '<tr><td>' + esc(s.row) + '</td><td>' + esc(s.realName || '-') + '</td><td>' +
+            esc(s.className || '-') + '</td><td>' + esc(s.studentNo || '-') + '</td><td>' +
+            esc(s.semester || '-') + '</td><td>' + esc(s.status) + '</td></tr>';
+        }).join('');
+        var body = '<div class="kv">' +
+          '<span class="k">识别到的列</span><span class="v">' +
+            esc(Object.keys(preview.mapping || {}).join('、') || '未识别') + '</span>' +
+          '<span class="k">名单行数</span><span class="v">' + esc(preview.total) + '</span>' +
+          '<span class="k">可清除</span><span class="v">' + esc(preview.matched) + ' 人</span>' +
+          '<span class="k">跳过</span><span class="v">' + esc(preview.unmatched || 0) + ' 人未匹配，' +
+            esc(preview.already || 0) + ' 人已归档</span>' +
+          '</div>' +
+          ((preview.warnings || []).length ? '<div class="hint">' + preview.warnings.map(esc).join('<br>') + '</div>' : '') +
+          (samples ? '<div class="table-wrap" style="max-height:280px;overflow:auto"><table><thead><tr>' +
+            '<th>行号</th><th>姓名</th><th>班级</th><th>学号</th><th>匹配年级</th><th>结果</th>' +
+            '</tr></thead><tbody>' + samples + '</tbody></table></div>' : '') +
+          '<div class="hint">确认后会把匹配到的学生归档，并从花名册、社团成员和签到记录中清除。</div>';
+        openModal('毕业清除预览：' + file.name, body, async function () {
+          var data = await request('/api/roster/graduate/import', { method: 'POST', body: form() });
+          toast('已归档 ' + (data.archived || 0) + ' 人' +
+            (data.skipped ? '，跳过 ' + data.skipped + ' 人' : ''));
+          setTimeout(load, 150);
+          return true;
+        }, '确认清除并归档');
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '导入并清除';
+      }
+    };
+
+    /** 手动从花名册勾选：便于只有几个毕业生、懒得做表的情况 */
+    $('#grad-manual').onclick = function () {
+      var picked = {};
+      var body = '<div class="hint">先搜索，再勾选要毕业清除的学生（最多显示 100 人）。</div>' +
+        '<div class="row-inline"><input id="grad-pick-keyword" placeholder="姓名 / 班级 / 学号 / 手机号">' +
+        '<button id="grad-pick-search">搜索</button></div>' +
+        '<div id="grad-pick-list" class="batch-add-list"><div class="loading">加载中...</div></div>' +
+        '<label class="field"><span>清除原因</span><input id="grad-pick-reason" placeholder="如：2026 届毕业"></label>';
+
+      openModal('手动批量毕业归档', body, async function () {
+        var ids = Object.keys(picked).map(Number).filter(function (id) { return id > 0; });
+        if (!ids.length) { toast('请先勾选学生', 'err'); return false; }
+        var data = await request('/api/roster/graduate/batch', {
+          method: 'POST',
+          body: { ids: ids, reason: $('#grad-pick-reason').value.trim() || '手动批量清除' }
+        });
+        toast('已归档 ' + (data.archived || 0) + ' 人');
+        setTimeout(load, 150);
+        return true;
+      }, '确认清除并归档');
+
+      async function search() {
+        var box = $('#grad-pick-list');
+        if (!box) return;
+        box.innerHTML = '<div class="loading">加载中...</div>';
+        try {
+          var keyword = ($('#grad-pick-keyword').value || '').trim();
+          var data = await request('/api/roster/list', {
+            query: { currentPage: 1, pageSize: 100, keyword: keyword || undefined }
+          });
+          var rows = data.records || [];
+          box.innerHTML = rows.length ? rows.map(function (r) {
+            return '<label class="batch-add-row"><input type="checkbox" data-roster="' + r.id + '"' +
+              (picked[r.id] ? ' checked' : '') + '><span class="name">' + esc(r.realName) + '</span>' +
+              '<span class="cls">' + esc(r.className || '-') + '</span>' +
+              '<span class="cls">' + esc(r.studentNo || '') + '</span></label>';
+          }).join('') : '<div class="empty">没有匹配的学生</div>';
+          $$('#grad-pick-list input[type=checkbox]').forEach(function (box2) {
+            box2.onchange = function () {
+              var id = box2.getAttribute('data-roster');
+              if (box2.checked) picked[id] = true; else delete picked[id];
+            };
+          });
+        } catch (e) { box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+      }
+      $('#grad-pick-search').onclick = search;
+      $('#grad-pick-keyword').onkeydown = function (e) { if (e.key === 'Enter') search(); };
+      search();
+    };
+
+    await loadSemesters();
+    load();
+  }
+
   /* ---------------- 考勤管理 ---------------- */
 
   async function pageAttendance(main) {
@@ -2582,8 +2830,7 @@
           '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
           '<div class="hint">成员可用手机客户端扫码或输入签到码 ' + esc(d.code) + ' 签到；管理员也可在此直接点名。</div></div>' +
           pageTable(['姓名', '班级', '状态', '签到时间', '点名'], members, function (m) {
-            var status = m.status === null || m.status === undefined
-              ? '<span class="badge bad">未签到</span>' : badgeForStatus(m.status);
+            var status = attendanceBadge(m.status);
             var acts = '<button class="small" data-mark="1" data-uid="' + m.userId + '">出勤</button>' +
               '<button class="small" data-mark="2" data-uid="' + m.userId + '">迟到</button>' +
               '<button class="small" data-mark="3" data-uid="' + m.userId + '">请假</button>';
