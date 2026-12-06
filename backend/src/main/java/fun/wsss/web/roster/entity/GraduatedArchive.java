@@ -52,6 +52,12 @@ public class GraduatedArchive {
     /** 清除原因：导入文件名 / 手动清除 / 批量勾选 */
     private String reason;
 
+    /**
+     * 归档批次号（v1.12）：同一次导入/勾选清除生成同一个批次号，
+     * 归档页可按批次查找并「批量恢复」整批学生。
+     */
+    private String batchId;
+
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private Date archivedAt;
 

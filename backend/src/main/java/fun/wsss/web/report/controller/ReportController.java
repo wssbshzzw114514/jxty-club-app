@@ -287,6 +287,80 @@ public class ReportController {
     }
 
     /**
+     * 场次逐人明细导出（v1.12，CSV）：与页面看到的明细同一份数据，Excel 打开即用
+     *
+     * <p>网页上「场次逐人明细」一直有，但导出没有覆盖到它——管理员交差时只能截图。
+     * 现在把明细铺平导出（含缺勤推导：没签到也没请假的人单独成行，不会被漏掉）。
+     *
+     * @param teamId 社团ID（必填）
+     * @param from   开始时间
+     * @param to     结束时间
+     * @param userId 当前用户
+     * @param isAdmin 是否管理员
+     * @return CSV 文件
+     */
+    @GetMapping("/session-details/export")
+    public org.springframework.http.ResponseEntity<byte[]> exportSessionDetails(
+            @RequestParam Long teamId,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestAttribute(value = "userId", required = false) Long userId,
+            @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return org.springframework.http.ResponseEntity.status(401).build();
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (!admin && !permissionService.isAttendanceManager(userId, teamId)) {
+            return org.springframework.http.ResponseEntity.status(403).build();
+        }
+        Date fromDate = parseDate(from, false);
+        Date toDate = parseDate(to, true);
+        if (fromDate == null || toDate == null) {
+            return org.springframework.http.ResponseEntity.badRequest().build();
+        }
+        List<Map<String, Object>> rows = reportService.sessionDetails(teamId, fromDate, toDate);
+
+        StringBuilder csv = new StringBuilder("\uFEFF");
+        csv.append("场次时间,场次名称,班级,姓名,手机号,角色,出勤状态,签到时间,签到方式\r\n");
+        for (Map<String, Object> row : rows) {
+            csv.append(csvCell(str(row.get("startTime")))).append(',')
+                    .append(csvCell(str(row.get("sessionTitle")))).append(',')
+                    .append(csvCell(str(row.get("className")))).append(',')
+                    .append(csvCell(str(row.get("nickName")))).append(',')
+                    .append(csvCell(str(row.get("phone")))).append(',')
+                    .append(csvCell(roleTextOf(row.get("role")))).append(',')
+                    .append(csvCell(str(row.get("statusText")))).append(',')
+                    .append(csvCell(str(row.get("checkinTime")))).append(',')
+                    .append(csvCell(str(row.get("methodText"))))
+                    .append("\r\n");
+        }
+        String fileName = "签到明细-" + ymd(fromDate) + "_" + ymd(toDate) + "-" + safeName(teamNameOf(teamId)) + ".csv";
+        String encoded = java.net.URLEncoder.encode(fileName, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + encoded + "\"; filename*=UTF-8''" + encoded)
+                .contentType(new org.springframework.http.MediaType("text", "csv",
+                        java.nio.charset.StandardCharsets.UTF_8))
+                .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private String roleTextOf(Object role) {
+        int code = role == null ? 0 : Integer.parseInt(String.valueOf(role));
+        if (code == 2) {
+            return "社长";
+        }
+        if (code == 3) {
+            return "指导教师";
+        }
+        return "普通成员";
+    }
+
+    private String str(Object value) {
+        return value == null ? "" : String.valueOf(value);
+    }
+
+    /**
      * 个人考勤档案（v1.11）：按姓名 / 手机号 / 班级查某人的全部签到记录
      *
      * <p>学生申诉「我明明来了」时，不用一场一场点开找，输个名字就能拿到

@@ -126,6 +126,32 @@ public class GraduationArchiveController {
         return ResultUtils.success("查询成功", data);
     }
 
+    /** 归档批次列表（v1.12：按批次聚合，供「按批次批量恢复」） */
+    @GetMapping("/batches")
+    public ResultVo batches(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        return ResultUtils.success("查询成功", service.listBatches());
+    }
+
+    /** 按批次批量恢复（v1.12）：把该批次归档的学生全部恢复到花名册 */
+    @PostMapping("/batch/{batchId}/restore")
+    public ResultVo restoreBatch(@PathVariable("batchId") String batchId,
+                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        try {
+            Map<String, Object> result = service.restoreBatch(batchId);
+            return ResultUtils.success("已恢复 " + result.get("restored") + " 名学生", result);
+        } catch (IllegalArgumentException e) {
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
+        }
+    }
+
     /** 归档导出 CSV（UTF-8 BOM，Excel 直接打开不乱码） */
     @GetMapping("/export")
     public ResponseEntity<byte[]> export(@RequestParam(required = false) String keyword,

@@ -114,6 +114,20 @@ a:hover { text-decoration: underline; }
   box-shadow: var(--shadow);
 }
 
+/* 校徽（v1.12）：登录页与顶栏展示学校圆形徽章 */
+.login-logo {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: #fff;
+  padding: 4px;
+  display: block;
+  margin: 0 0 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+}
+
+.login-school { color: var(--muted); margin: 0 0 28px; }
+
 .login-brand h1 {
   margin: 0 0 8px;
   font-size: 28px;
@@ -177,12 +191,19 @@ a:hover { text-decoration: underline; }
 .brand-mark {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--accent), #7aa2ff);
+  border-radius: 50%;
+  background: #fff;
+  padding: 1px;
+  object-fit: cover;
+  flex: none;
+}
+
+.brand-mark:not(img) {
   display: grid;
   place-items: center;
   color: #fff;
   font-size: 13px;
+  background: linear-gradient(135deg, var(--accent), #7aa2ff);
 }
 
 .conn-strip {
@@ -1012,3 +1033,25 @@ label.switch input:focus-visible + i { box-shadow: 0 0 0 3px var(--accent-soft);
 
 /* 社长任命的候选择表 */
 #modal-body select[size], .modal-body select[size] { min-height: 132px; }
+
+/* ---------- v1.12 文字排版优化（防止文字堆叠） ---------- */
+th, td { line-height: 1.55; }
+td { word-break: break-word; overflow-wrap: anywhere; }
+.hint { line-height: 1.75; }
+.modal-body { line-height: 1.65; }
+.modal-body h3 { margin: 18px 0 10px; }
+.modal-body p { line-height: 1.65; margin: 8px 0; }
+.kv { grid-template-columns: minmax(96px, 130px) minmax(0, 1fr); row-gap: 9px; }
+.kv .v { word-break: break-word; overflow-wrap: anywhere; }
+.page-head { flex-wrap: wrap; gap: 12px; }
+.page-head p { line-height: 1.6; max-width: 860px; margin: 4px 0 0; }
+.page-head h2 { margin: 0; }
+.page-actions { flex-wrap: wrap; }
+.badge { line-height: 1.5; }
+.toolbar .field { min-width: 150px; }
+.toolbar-wrap .field { min-width: 140px; }
+.check-item span, .batch-add-row .name { word-break: break-word; }
+@media (max-width: 720px) {
+  .kv { grid-template-columns: 96px minmax(0, 1fr); font-size: 12.5px; }
+  th, td { padding: 8px 9px; }
+}

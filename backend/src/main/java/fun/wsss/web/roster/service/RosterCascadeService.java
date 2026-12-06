@@ -83,6 +83,22 @@ public class RosterCascadeService {
      */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> deleteStudents(Collection<Long> rosterIds) {
+        return deleteStudents(rosterIds, false);
+    }
+
+    /**
+     * 删除一批花名册学生（可保留签到记录）
+     *
+     * <p>v1.12：毕业归档场景要「留档」——签到记录是历史证据，不能随毕业清除一起删。
+     * {@code keepAttendanceRecords=true} 时只清账号与社团关系、保留 {@code attendance_record}，
+     * 之后该生已不在社团，自然不再产生新签到，历史记录完整保留可查。
+     *
+     * @param rosterIds 花名册ID列表
+     * @param keepAttendanceRecords true=保留签到记录（毕业归档）；false=连同签到一起删（重置/删除学生）
+     * @return {requested, roster, accounts, members, records}
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> deleteStudents(Collection<Long> rosterIds, boolean keepAttendanceRecords) {
         Map<String, Object> stats = emptyStats();
         if (rosterIds == null || rosterIds.isEmpty()) {
             return stats;
@@ -94,8 +110,9 @@ public class RosterCascadeService {
         if (!userIds.isEmpty()) {
             int members = memberMapper.delete(new QueryWrapper<Member>().lambda()
                     .in(Member::getUserId, userIds));
-            int records = recordMapper.delete(new QueryWrapper<AttendanceRecord>().lambda()
-                    .in(AttendanceRecord::getUserId, userIds));
+            int records = keepAttendanceRecords ? 0
+                    : recordMapper.delete(new QueryWrapper<AttendanceRecord>().lambda()
+                            .in(AttendanceRecord::getUserId, userIds));
             int accounts = userService.remove(new QueryWrapper<User>().lambda()
                     .in(User::getUserId, userIds)) ? userIds.size() : 0;
             stats.put("members", members);
@@ -133,6 +150,32 @@ public class RosterCascadeService {
         Map<String, Object> stats = deleteStudents(ids);
         stats.put("classes", clearClasses(grade));
         return stats;
+    }
+
+    /**
+     * 清理「已经没有任何学生」的空班级（v1.12）
+     *
+     * <p>毕业归档按学生逐个清除后，某个班可能一个人都不剩，但 {@code school_class}
+     * 里还留着这条班级记录，导致「班级名单」「年级筛选」等页面仍然显示这个已经毕业的班。
+     * 这里按「年级 + 班级名」比对花名册，把彻底空掉的班级删掉，让全站口径跟着花名册动态变化。
+     *
+     * @return 删除的班级条数
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int clearEmptyClasses() {
+        List<SchoolClass> empty = orphanClasses();
+        if (empty.isEmpty()) {
+            return 0;
+        }
+        List<Long> ids = new ArrayList<>();
+        for (SchoolClass item : empty) {
+            ids.add(item.getId());
+        }
+        int removed = schoolClassMapper.deleteBatchIds(ids);
+        if (removed > 0) {
+            log.info("清理空班级 {} 个（年级+班级已无在册学生）", removed);
+        }
+        return removed;
     }
 
     /**

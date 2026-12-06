@@ -269,6 +269,10 @@
 
     $('.modal-close', root).onclick = closeModal;
     if ($('#modal-cancel', root)) $('#modal-cancel', root).onclick = closeModal;
+    // v1.12：弹窗内所有输入框统一关闭浏览器自动填充（Edge 等会对含密码框的表单弹「保存密码」，
+    // 普通框也会弹地址/账号填充），统一注入 autocomplete="off"（已有显式值的不覆盖）。
+    $$('input:not([autocomplete]), select:not([autocomplete]), textarea:not([autocomplete])', root)
+      .forEach(function (el) { el.setAttribute('autocomplete', 'off'); });
     $('.modal-mask', root).addEventListener('click', function (e) {
       if (e.target === $('.modal-mask', root)) closeModal();
     });
@@ -400,7 +404,7 @@
           '<input id="danger-text" autocomplete="off" placeholder="' + esc(needText) + '"></label>'
         : '') +
       '<label class="field"><span>当前管理员密码</span>' +
-      '<input id="danger-password" type="password" autocomplete="current-password" placeholder="请输入当前登录账号的密码"></label>' +
+      '<input id="danger-password" type="password" autocomplete="new-password" placeholder="请输入当前登录账号的密码"></label>' +
       '<div class="hint">密码校验通过后立即执行，执行后无法恢复。</div>';
 
     openModal(opts.title || '危险操作确认', body, async function (root) {
@@ -593,15 +597,16 @@
     $('#app').innerHTML =
       '<div class="login-wrap"><div class="login-box">' +
         '<div class="login-brand">' +
+          '<img class="login-logo" src="school-logo.jpg" alt="江西铜产业高级技工学校校徽">' +
           '<h1>校园社团管理</h1>' +
-          '<p>服务端管理后台 · 面向超级管理员与子管理员</p>' +
+          '<p class="login-school">江西铜产业高级技工学校 · 服务端管理后台</p>' +
           '<div id="login-access"><div class="loading">正在读取服务连接地址...</div></div>' +
         '</div>' +
         '<div class="login-card">' +
           '<div class="login-title">管理员登录</div>' +
-          '<form id="login-form">' +
-            '<label class="field"><span>用户名</span><input name="username" autocomplete="username" required></label>' +
-            '<label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" required></label>' +
+          '<form id="login-form" autocomplete="off">' +
+            '<label class="field"><span>用户名</span><input name="username" autocomplete="off" required></label>' +
+            '<label class="field"><span>密码</span><input name="password" type="password" autocomplete="new-password" required></label>' +
             '<button class="primary" style="width:100%;margin-top:6px" type="submit">登录控制台</button>' +
           '</form>' +
           '<div class="hint">本后台仅供管理员使用；学生请使用手机客户端登录。首次登录后建议立即修改密码。</div>' +
@@ -774,7 +779,8 @@
           '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" ' +
           'stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>' +
         '</button>' +
-        '<div class="brand"><span class="brand-mark">C</span><span class="brand-text">社团管理 WebUI</span></div>' +
+        '<div class="brand"><img class="brand-mark" src="school-logo.jpg" alt="校徽" title="江西铜产业高级技工学校">' +
+          '<span class="brand-text">社团管理 WebUI</span></div>' +
         '<div class="conn-strip" id="conn-strip"><span class="loading">读取连接地址...</span></div>' +
         '<div class="user-area"><span class="avatar">' + esc(String(name).slice(0, 1)) + '</span>' +
         '<span class="name">' + esc(name) + (isSuper() ? '<em class="tag-super">超管</em>' : '') + '</span>' +
@@ -2494,6 +2500,7 @@
    */
   async function pageGraduates(main) {
     main.innerHTML = head('毕业归档', '按毕业名单批量清除学生：自动退出社团、从花名册消失，原始信息入库归档，随时查回',
+      '<button id="grad-batches">按批次恢复</button>' +
       '<button id="grad-export">导出 CSV</button>' +
       '<button class="primary" id="grad-manual">手动批量清除</button>') +
       '<div class="card"><div class="toolbar toolbar-wrap">' +
@@ -2506,7 +2513,8 @@
         '<label class="field"><span>清除原因</span><input id="grad-reason" placeholder="如：2026 届毕业"></label>' +
         '<button id="grad-import">导入并清除</button>' +
       '</div><div class="hint">名单只要有「姓名 / 班级 / 学号 / 手机号」中的几列即可，按学号 → 班级+姓名 → 手机号匹配在册学生。' +
-        '导入前先预览，确认后才写库；清除会连带移除学生账号、社团成员与签到记录。</div>' +
+        '导入前先预览，确认后才写库；清除会移除学生账号与社团成员，<b>签到记录保留留档</b>。' +
+        '每次清除按批次归档，可在「按批次恢复」里整批恢复。</div>' +
       '<div id="grad-summary" class="hint inline"></div>' +
       '<div id="grad-table"><div class="loading">加载中...</div></div></div>';
 
@@ -2581,6 +2589,44 @@
     $('#grad-search').onclick = function () { currentPage = 1; load(); };
     $('#grad-keyword').onkeydown = function (e) { if (e.key === 'Enter') $('#grad-search').click(); };
 
+    /** 按批次恢复（v1.12）：每次清除生成一个批次号，可整批一键恢复 */
+    $('#grad-batches').onclick = async function () {
+      var btn = this;
+      btn.disabled = true;
+      try {
+        var batches = await request('/api/roster/graduate/batches');
+        var body = batches && batches.length
+          ? '<div class="table-wrap"><table><thead><tr><th>批次号</th><th>清除时间</th><th>人数</th><th>原因</th><th>操作人</th><th>操作</th></tr></thead><tbody>' +
+            batches.map(function (b) {
+              return '<tr><td class="mono">' + esc(b.batchId) + '</td><td>' + esc(fmt(b.archivedAt)) + '</td><td>' +
+                esc(b.count) + '</td><td>' + esc(b.reason || '-') + '</td><td>' + esc(b.archivedByName || '-') + '</td>' +
+                '<td class="actions"><button class="small" data-batch="' + esc(b.batchId) + '">整批恢复</button></td></tr>';
+            }).join('') + '</tbody></table></div>'
+          : '<div class="empty">还没有批次归档记录（v1.12 之前的旧归档没有批次号，可在下方表格逐条恢复）</div>' +
+            '<div class="hint">整批恢复会把该批次全部学生恢复到花名册并重建社团身份；已恢复的批次自动消失。</div>';
+        openModal('归档批次（' + (batches ? batches.length : 0) + ' 个）', body, async function () {
+          return false;
+        }, '关闭');
+        $$('#modal-root [data-batch]').forEach(function (rowBtn) {
+          rowBtn.onclick = function () {
+            var batchId = rowBtn.getAttribute('data-batch');
+            confirmAction('确认整批恢复该批次的全部学生到花名册？原社团身份也会一并恢复。', async function () {
+              var result = await request('/api/roster/graduate/batch/' + encodeURIComponent(batchId) + '/restore',
+                { method: 'POST' });
+              toast('批次 ' + batchId + ' 已恢复 ' + (result.restored || 0) + ' 人' +
+                ((result.skipped || []).length ? '，跳过 ' + result.skipped.length + ' 人' : ''));
+              closeModal();
+              load();
+            });
+          };
+        });
+      } catch (e) {
+        toast(e.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
     $('#grad-export').onclick = function () {
       var q = query();
       delete q.currentPage; delete q.pageSize;
@@ -2631,7 +2677,8 @@
           (samples ? '<div class="table-wrap" style="max-height:280px;overflow:auto"><table><thead><tr>' +
             '<th>行号</th><th>姓名</th><th>班级</th><th>学号</th><th>匹配年级</th><th>结果</th>' +
             '</tr></thead><tbody>' + samples + '</tbody></table></div>' : '') +
-          '<div class="hint">确认后会把匹配到的学生归档，并从花名册、社团成员和签到记录中清除。</div>';
+          '<div class="hint">确认后会把匹配到的学生按批次归档，并从花名册与社团成员中清除；' +
+            '签到记录保留留档，之后该生不在社团自然不再产生新签到。</div>';
         openModal('毕业清除预览：' + file.name, body, async function () {
           var data = await request('/api/roster/graduate/import', { method: 'POST', body: form() });
           toast('已归档 ' + (data.archived || 0) + ' 人' +
@@ -3308,7 +3355,8 @@
       } catch (e) { /* 场次明细失败不影响成员汇总展示 */ }
 
       var sessionHtml = sessionRows.length
-        ? '<h3 style="margin-top:16px">场次逐人明细（' + sessionRows.length + ' 行）</h3>' +
+        ? '<div class="row-inline" style="margin-top:16px"><h3 style="margin:0">场次逐人明细（' + sessionRows.length + ' 行）</h3>' +
+          '<button class="small" id="session-export">导出签到明细</button></div>' +
           '<div class="table-wrap table-scroll"><table><thead><tr>' +
             ['场次时间', '场次名称', '班级', '姓名', '手机号', '角色', '出勤状态', '签到时间', '签到方式']
               .map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') +
@@ -3334,6 +3382,26 @@
             '</td><td>' + esc(m.rate) + '%</td></tr>';
         }, '暂无明细') + sessionHtml,
         function () { return true; }, '关闭');
+
+      // v1.12：页面能看到的逐人签到明细也能原样导出（同口径，含缺勤推导）
+      var sessionExportBtn = $('#session-export');
+      if (sessionExportBtn) {
+        sessionExportBtn.onclick = function () {
+          var url = buildUrl('/api/report/session-details/export', {
+            teamId: report.teamId,
+            from: ymd(new Date(report.periodStart), true),
+            to: ymd(new Date(report.periodEnd), true)
+          });
+          fetch(url, { headers: { token: state.token } })
+            .then(function (r) { if (!r.ok) throw new Error('导出失败'); return r.blob(); })
+            .then(function (blob) {
+              saveBlob(blob, '签到明细-' + fmt(report.periodStart).slice(0, 10) + '_' +
+                fmt(report.periodEnd).slice(0, 10) + '.csv');
+              toast('已导出签到明细');
+            })
+            .catch(function (e) { toast(e.message, 'err'); });
+        };
+      }
     }
 
     function roleLabel(role) {

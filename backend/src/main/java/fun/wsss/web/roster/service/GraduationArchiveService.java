@@ -168,9 +168,11 @@ public class GraduationArchiveService {
         }
         String finalReason = StringUtils.isNotEmpty(reason) ? reason.trim()
                 : "毕业名单导入：" + (file.getOriginalFilename() == null ? "未命名文件" : file.getOriginalFilename());
+        String batchId = newBatchId();
         Map<String, Object> stats = ids.isEmpty()
                 ? new LinkedHashMap<>()
-                : archiveStudents(ids, finalReason, operatorId, operatorName);
+                : archiveStudents(ids, finalReason, operatorId, operatorName, batchId);
+        stats.put("batchId", batchId);
         stats.put("total", parsed.rows.size());
         stats.put("unmatched", unmatched);
         stats.put("errors", errors);
@@ -195,7 +197,9 @@ public class GraduationArchiveService {
             return stats;
         }
         String finalReason = StringUtils.isNotEmpty(reason) ? reason.trim() : "手动批量清除";
-        stats.putAll(archiveStudents(ids, finalReason, operatorId, operatorName));
+        String batchId = newBatchId();
+        stats.putAll(archiveStudents(ids, finalReason, operatorId, operatorName, batchId));
+        stats.put("batchId", batchId);
         return stats;
     }
 
@@ -203,7 +207,7 @@ public class GraduationArchiveService {
      * 真正执行归档 + 级联清除（唯一写库入口）
      */
     private Map<String, Object> archiveStudents(Set<Long> rosterIds, String reason,
-                                                Long operatorId, String operatorName) {
+                                                Long operatorId, String operatorName, String batchId) {
         List<Long> archivedIds = new ArrayList<>();
         List<Map<String, Object>> skipped = new ArrayList<>();
         for (Long rosterId : rosterIds) {
@@ -217,6 +221,7 @@ public class GraduationArchiveService {
                 continue;
             }
             GraduatedArchive archive = buildArchive(roster, reason, operatorId, operatorName);
+            archive.setBatchId(batchId);
             if (archiveMapper.insert(archive) <= 0) {
                 skipped.add(simpleError(rosterId, "归档写入失败"));
                 continue;
@@ -224,7 +229,9 @@ public class GraduationArchiveService {
             archivedIds.add(rosterId);
         }
         // 归档成功后才清花名册；同一个事务，任一步失败整体回滚，不会「清了却没归档」。
-        Map<String, Object> cascade = cascadeService.deleteStudents(archivedIds);
+        // v1.12：毕业清除保留签到记录（留档），并清理空班级，让全站口径跟着花名册动态变化。
+        Map<String, Object> cascade = cascadeService.deleteStudents(archivedIds, true);
+        int classesCleared = archivedIds.isEmpty() ? 0 : cascadeService.clearEmptyClasses();
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("archived", archivedIds.size());
         stats.put("skipped", skipped.size());
@@ -232,9 +239,16 @@ public class GraduationArchiveService {
         stats.put("rosterDeleted", cascade.get("roster"));
         stats.put("accountsDeleted", cascade.get("accounts"));
         stats.put("membersDeleted", cascade.get("members"));
-        stats.put("recordsDeleted", cascade.get("records"));
-        log.info("毕业归档完成 {} 人：{}", archivedIds.size(), reason);
+        stats.put("recordsKept", cascade.get("records"));
+        stats.put("classesCleared", classesCleared);
+        log.info("毕业归档完成 {} 人（批次 {}）：{}", archivedIds.size(), batchId, reason);
         return stats;
+    }
+
+    /** 生成归档批次号：可读时间戳 + 纳秒后缀，保证同一次操作同批、不同操作不同批 */
+    private String newBatchId() {
+        String ts = new java.text.SimpleDateFormat("yyyyMMddHHmmss").format(new Date());
+        return "G" + ts + "-" + (System.nanoTime() % 100000);
     }
 
     private GraduatedArchive buildArchive(StudentRoster roster, String reason,
@@ -310,6 +324,13 @@ public class GraduationArchiveService {
         if (archive == null) {
             throw new IllegalArgumentException("归档记录不存在");
         }
+        Map<String, Object> result = restoreArchive(archive);
+        archiveMapper.deleteById(archiveId);
+        return result;
+    }
+
+    /** 恢复单个归档的核心逻辑（不含删除归档记录，供单条/批量复用） */
+    private Map<String, Object> restoreArchive(GraduatedArchive archive) {
         QueryWrapper<StudentRoster> dup = new QueryWrapper<>();
         dup.lambda().eq(StudentRoster::getSemester, archive.getSemester())
                 .eq(StudentRoster::getClassName, archive.getClassName())
@@ -358,13 +379,66 @@ public class GraduationArchiveService {
                 restoredMembers++;
             }
         }
-        archiveMapper.deleteById(archiveId);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("rosterId", roster.getId());
         result.put("realName", roster.getRealName());
         result.put("userId", user == null ? null : user.getUserId());
         result.put("restoredMembers", restoredMembers);
+        return result;
+    }
+
+    /** 批次列表：按 batch_id 聚合，供归档页「按批次批量恢复」 */
+    public List<Map<String, Object>> listBatches() {
+        QueryWrapper<GraduatedArchive> query = new QueryWrapper<>();
+        query.lambda().isNotNull(GraduatedArchive::getBatchId)
+                .orderByDesc(GraduatedArchive::getArchivedAt);
+        Map<String, List<GraduatedArchive>> byBatch = new LinkedHashMap<>();
+        for (GraduatedArchive row : archiveMapper.selectList(query)) {
+            byBatch.computeIfAbsent(row.getBatchId(), k -> new ArrayList<>()).add(row);
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, List<GraduatedArchive>> entry : byBatch.entrySet()) {
+            List<GraduatedArchive> rows = entry.getValue();
+            GraduatedArchive first = rows.get(0);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("batchId", entry.getKey());
+            item.put("count", rows.size());
+            item.put("archivedAt", first.getArchivedAt());
+            item.put("reason", first.getReason());
+            item.put("archivedByName", first.getArchivedByName());
+            result.add(item);
+        }
+        return result;
+    }
+
+    /** 按批次批量恢复：把该批次归档的学生全部恢复到花名册 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> restoreBatch(String batchId) {
+        if (batchId == null || batchId.isBlank()) {
+            throw new IllegalArgumentException("批次号不能为空");
+        }
+        QueryWrapper<GraduatedArchive> query = new QueryWrapper<>();
+        query.lambda().eq(GraduatedArchive::getBatchId, batchId).orderByAsc(GraduatedArchive::getId);
+        List<GraduatedArchive> rows = archiveMapper.selectList(query);
+        if (rows.isEmpty()) {
+            throw new IllegalArgumentException("该批次下没有归档记录");
+        }
+        int restored = 0;
+        List<String> skipped = new ArrayList<>();
+        for (GraduatedArchive archive : rows) {
+            try {
+                restoreArchive(archive);
+                archiveMapper.deleteById(archive.getId());
+                restored++;
+            } catch (IllegalArgumentException e) {
+                skipped.add(archive.getRealName() + "：" + e.getMessage());
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("batchId", batchId);
+        result.put("restored", restored);
+        result.put("skipped", skipped);
         return result;
     }
 

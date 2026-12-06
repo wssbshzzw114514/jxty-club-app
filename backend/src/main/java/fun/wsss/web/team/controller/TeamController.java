@@ -25,6 +25,7 @@ import fun.wsss.web.team.service.TeamArchiveService;
 import fun.wsss.web.team.service.TeamService;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.entity.UserKindUtils;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -59,6 +60,10 @@ public class TeamController {
     private final StudentRosterMapper studentRosterMapper;
     private final StudentAccountService studentAccountService;
     private final fun.wsss.web.user.mapper.UserMapper userMapper;
+    private final PasswordEncoder passwordEncoder;
+
+    /** v1.12：社团管理手填「指导老师」时自动创建/绑定的教师账号初始密码 */
+    private static final String DEFAULT_TEACHER_PWD = "12345678";
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
                           TeamArchiveService teamArchiveService,
@@ -66,7 +71,8 @@ public class TeamController {
                           MemberMapper memberMapper,
                           StudentRosterMapper studentRosterMapper,
                           StudentAccountService studentAccountService,
-                          fun.wsss.web.user.mapper.UserMapper userMapper) {
+                          fun.wsss.web.user.mapper.UserMapper userMapper,
+                          PasswordEncoder passwordEncoder) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.teamArchiveService = teamArchiveService;
@@ -75,6 +81,7 @@ public class TeamController {
         this.studentRosterMapper = studentRosterMapper;
         this.studentAccountService = studentAccountService;
         this.userMapper = userMapper;
+        this.passwordEncoder = passwordEncoder;
     }
 
     /**
@@ -100,6 +107,7 @@ public class TeamController {
         }
         team.setCreateTime(new Date());
         if (teamService.save(team)) {
+            syncAdvisor(team);
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("id", team.getId());
             return ResultUtils.success("新增成功", data);
@@ -133,6 +141,8 @@ public class TeamController {
         // 创建时间不允许被编辑覆盖
         team.setCreateTime(null);
         if (teamService.updateById(team)) {
+            // v1.12：手填「指导老师」会同步绑定/创建教师账号并写 member.role=3，保证社团与教师账号互通
+            syncAdvisor(team);
             return ResultUtils.success("编辑成功");
         }
         return ResultUtils.error("编辑失败");
@@ -861,7 +871,13 @@ public class TeamController {
         }
         for (Team team : teams) {
             team.setStudentLeader(String.join("、", presidents.getOrDefault(team.getId(), List.of())));
-            team.setAdvisor(String.join("、", advisors.getOrDefault(team.getId(), List.of())));
+            String advisor = String.join("、", advisors.getOrDefault(team.getId(), List.of()));
+            // v1.12：历史社团手填过「指导老师」备注但没建 member.role=3 时回落到备注，
+            // 保证「填了老师名却在表格里看不见」的老数据也能显示出来。
+            if (advisor.isBlank() && team.getLeader() != null && !team.getLeader().isBlank()) {
+                advisor = team.getLeader().trim();
+            }
+            team.setAdvisor(advisor);
         }
     }
 
@@ -910,5 +926,96 @@ public class TeamController {
      */
     private User findOrCreateStudentUser(StudentRoster roster) {
         return studentAccountService.ensureAccount(roster);
+    }
+
+    /**
+     * 把 team.leader（手填「指导老师」备注）同步为真实教师账号 + member.role=3（v1.12）
+     *
+     * <p>v1.11.1 之前社团表单里的「指导老师」只是自由文本，与「教师管理」里的教师账号互不相通：
+     * 手填了老师名字，列表的「指导老师」列却查不到人（因为那列来自 member.role=3）。
+     * 现在提交社团时按姓名匹配教师账号：匹配不到就自动建一个（初始密码 {@value #DEFAULT_TEACHER_PWD}，
+     * 管理员可在「教师管理」里改密码），再写 member.role=3 关系，两边彻底打通。
+     *
+     * @param team 社团（含 id 与 leader 备注）
+     */
+    private void syncAdvisor(Team team) {
+        if (team == null || team.getId() == null) {
+            return;
+        }
+        for (String name : splitAdvisorNames(team.getLeader())) {
+            User teacher = findTeacherByName(name);
+            if (teacher == null) {
+                teacher = createTeacher(name);
+            }
+            if (teacher == null || teacher.getUserId() == null) {
+                continue;
+            }
+            bindTeacherToTeam(team.getId(), teacher.getUserId());
+        }
+    }
+
+    /** 按「、，,；; 空格」拆出多个指导教师姓名 */
+    private List<String> splitAdvisorNames(String raw) {
+        List<String> names = new ArrayList<>();
+        if (raw == null || raw.isBlank()) {
+            return names;
+        }
+        for (String part : raw.split("[、，,；;\\s]+")) {
+            String name = part.trim();
+            if (!name.isEmpty()) {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
+    private User findTeacherByName(String name) {
+        QueryWrapper<User> query = new QueryWrapper<>();
+        query.lambda().eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
+                .eq(User::getNickname, name).last("LIMIT 1");
+        return userMapper.selectOne(query);
+    }
+
+    private User createTeacher(String name) {
+        User teacher = new User();
+        teacher.setUsername(uniqueTeacherUsername());
+        teacher.setPassword(passwordEncoder.encode(DEFAULT_TEACHER_PWD));
+        teacher.setNickname(name);
+        teacher.setSex("0");
+        teacher.setStatus(1);
+        teacher.setIsAdmin(0);
+        teacher.setUserKind(UserKindUtils.KIND_TEACHER);
+        return userMapper.insert(teacher) > 0 ? teacher : null;
+    }
+
+    /** 生成不冲突的教师登录名：teacher + 时间戳后 7 位，冲突时顺延重试 */
+    private String uniqueTeacherUsername() {
+        for (int guard = 0; guard < 20; guard++) {
+            String candidate = "teacher" + (System.currentTimeMillis() % 10000000 + guard);
+            QueryWrapper<User> query = new QueryWrapper<>();
+            query.lambda().eq(User::getUsername, candidate);
+            if (userMapper.selectCount(query) == 0) {
+                return candidate;
+            }
+        }
+        return "teacher" + (System.nanoTime() % 100000000);
+    }
+
+    private void bindTeacherToTeam(Long teamId, Long teacherUserId) {
+        QueryWrapper<Member> exists = new QueryWrapper<>();
+        exists.lambda().eq(Member::getTeamId, teamId)
+                .eq(Member::getUserId, teacherUserId)
+                .eq(Member::getRole, 3)
+                .eq(Member::getStatus, 1);
+        if (memberMapper.selectCount(exists) > 0) {
+            return;
+        }
+        Member member = new Member();
+        member.setTeamId(teamId);
+        member.setUserId(teacherUserId);
+        member.setRole(3);
+        member.setStatus(1);
+        member.setJoinTime(new Date());
+        memberMapper.insert(member);
     }
 }
