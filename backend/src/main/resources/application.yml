@@ -36,15 +36,15 @@ mybatis-plus:
       id-type: auto
       update-strategy: not_empty
 
-# JWT 配置：secret 必须通过环境变量提供（至少 32 字节），不放在仓库里
+# JWT 配置：内置强随机默认密钥（64 字节，开箱即用）；生产环境请用 config.env 的 JWT_SECRET 覆盖
 jwt:
-  secret: ${JWT_SECRET:}
+  secret: ${JWT_SECRET:e140ynEuCBaV82iqk4tZcMlkqY2rirMqG1quHOhTFI6KrhYtCRuo6fmgTNIfGIif}
   expiration: ${JWT_EXPIRATION:86400000}
 
-# 图片上传路径
+# 图片上传路径：相对路径，Windows/Linux 开箱即用
 web:
-  uploadpath: ${UPLOAD_PATH:D:/images/}
-  load-path: file:${UPLOAD_PATH:D:/images/}
+  uploadpath: ${UPLOAD_PATH:./uploads/}
+  load-path: file:${UPLOAD_PATH:./uploads/}
   # 允许跨域的前端地址，逗号分隔
   cors:
     allowed-origins: ${CORS_ORIGINS:http://localhost:8080,http://localhost:8081}
