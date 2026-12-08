@@ -317,6 +317,68 @@ public class GraduationArchiveService {
         return list(1, 200, keyword, semester, className).getRecords();
     }
 
+    /**
+     * 归档页年级下拉（v1.12.2）：在册花名册与已归档学生合并去重，导入 26 级/新归档年级都会自动出现。
+     *
+     * @return [{grade, rosterCount, archivedCount}]，按年级倒序
+     */
+    public List<Map<String, Object>> grades() {
+        Map<String, long[]> byGrade = new LinkedHashMap<>();
+
+        QueryWrapper<StudentRoster> rosterQuery = new QueryWrapper<>();
+        rosterQuery.select("semester AS g", "COUNT(*) AS c")
+                .eq("status", 1).isNotNull("semester").ne("semester", "").groupBy("semester");
+        for (Map<String, Object> row : rosterMapper.selectMaps(rosterQuery)) {
+            String grade = mapString(row, "g");
+            if (grade != null) {
+                byGrade.computeIfAbsent(grade, k -> new long[2])[0] = mapLong(row, "c");
+            }
+        }
+
+        QueryWrapper<GraduatedArchive> archiveQuery = new QueryWrapper<>();
+        archiveQuery.select("semester AS g", "COUNT(*) AS c")
+                .isNotNull("semester").ne("semester", "").groupBy("semester");
+        for (Map<String, Object> row : archiveMapper.selectMaps(archiveQuery)) {
+            String grade = mapString(row, "g");
+            if (grade != null) {
+                byGrade.computeIfAbsent(grade, k -> new long[2])[1] = mapLong(row, "c");
+            }
+        }
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, long[]> entry : byGrade.entrySet()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("grade", entry.getKey());
+            item.put("rosterCount", entry.getValue()[0]);
+            item.put("archivedCount", entry.getValue()[1]);
+            result.add(item);
+        }
+        result.sort((a, b) -> String.valueOf(b.get("grade")).compareTo(String.valueOf(a.get("grade"))));
+        return result;
+    }
+
+    /** H2 会把别名转小写，MySQL 保留原样，忽略大小写取值 */
+    private static String mapString(Map<String, Object> row, String key) {
+        for (Map.Entry<String, Object> entry : row.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key)) {
+                return entry.getValue() == null ? null : String.valueOf(entry.getValue()).trim();
+            }
+        }
+        return null;
+    }
+
+    private static long mapLong(Map<String, Object> row, String key) {
+        String value = mapString(row, key);
+        if (value == null || value.isEmpty()) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
+    }
+
     /** 从归档恢复：重建花名册行、学生账号与社团身份；归档记录随之删除 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> restore(Long archiveId) {

@@ -126,6 +126,18 @@ public class GraduationArchiveController {
         return ResultUtils.success("查询成功", data);
     }
 
+    /** 归档页年级筛选（v1.12.2：在册 + 已归档年级实时聚合） */
+    @GetMapping("/grades")
+    public ResultVo grades(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        ResultVo forbidden = checkAdmin(isAdmin);
+        if (forbidden != null) {
+            return forbidden;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("grades", service.grades());
+        return ResultUtils.success("查询成功", data);
+    }
+
     /** 归档批次列表（v1.12：按批次聚合，供「按批次批量恢复」） */
     @GetMapping("/batches")
     public ResultVo batches(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {

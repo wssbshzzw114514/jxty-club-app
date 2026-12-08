@@ -25,7 +25,6 @@ import fun.wsss.web.team.service.TeamArchiveService;
 import fun.wsss.web.team.service.TeamService;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.entity.UserKindUtils;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -60,10 +59,6 @@ public class TeamController {
     private final StudentRosterMapper studentRosterMapper;
     private final StudentAccountService studentAccountService;
     private final fun.wsss.web.user.mapper.UserMapper userMapper;
-    private final PasswordEncoder passwordEncoder;
-
-    /** v1.12：社团管理手填「指导老师」时自动创建/绑定的教师账号初始密码 */
-    private static final String DEFAULT_TEACHER_PWD = "12345678";
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
                           TeamArchiveService teamArchiveService,
@@ -71,8 +66,7 @@ public class TeamController {
                           MemberMapper memberMapper,
                           StudentRosterMapper studentRosterMapper,
                           StudentAccountService studentAccountService,
-                          fun.wsss.web.user.mapper.UserMapper userMapper,
-                          PasswordEncoder passwordEncoder) {
+                          fun.wsss.web.user.mapper.UserMapper userMapper) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.teamArchiveService = teamArchiveService;
@@ -81,7 +75,6 @@ public class TeamController {
         this.studentRosterMapper = studentRosterMapper;
         this.studentAccountService = studentAccountService;
         this.userMapper = userMapper;
-        this.passwordEncoder = passwordEncoder;
     }
 
     /**
@@ -99,6 +92,11 @@ public class TeamController {
         same.lambda().eq(Team::getName, team.getName().trim());
         if (teamService.count(same) > 0) {
             return ResultUtils.error("已存在同名社团");
+        }
+        String missingAdvisor = missingTeacher(team.getLeader());
+        if (missingAdvisor != null) {
+            return ResultUtils.error("指导老师「" + missingAdvisor + "」不存在，请先在教师管理处新建账号",
+                    StatusCode.BAD_REQUEST);
         }
         team.setId(null);
         team.setName(team.getName().trim());
@@ -137,6 +135,11 @@ public class TeamController {
                 return ResultUtils.error("已存在同名社团");
             }
             team.setName(team.getName().trim());
+        }
+        String missingAdvisor = missingTeacher(team.getLeader());
+        if (missingAdvisor != null) {
+            return ResultUtils.error("指导老师「" + missingAdvisor + "」不存在，请先在教师管理处新建账号",
+                    StatusCode.BAD_REQUEST);
         }
         // 创建时间不允许被编辑覆盖
         team.setCreateTime(null);
@@ -929,12 +932,10 @@ public class TeamController {
     }
 
     /**
-     * 把 team.leader（手填「指导老师」备注）同步为真实教师账号 + member.role=3（v1.12）
+     * 把 team.leader（指导老师）绑定为已有教师账号 + member.role=3
      *
-     * <p>v1.11.1 之前社团表单里的「指导老师」只是自由文本，与「教师管理」里的教师账号互不相通：
-     * 手填了老师名字，列表的「指导老师」列却查不到人（因为那列来自 member.role=3）。
-     * 现在提交社团时按姓名匹配教师账号：匹配不到就自动建一个（初始密码 {@value #DEFAULT_TEACHER_PWD}，
-     * 管理员可在「教师管理」里改密码），再写 member.role=3 关系，两边彻底打通。
+     * <p>v1.12.2 起不再自动创建教师账号：手填的名字必须在「教师管理」里已存在，
+     * 否则 {@link #missingTeacher(String)} 会拒绝保存并给出明确提示。
      *
      * @param team 社团（含 id 与 leader 备注）
      */
@@ -944,14 +945,21 @@ public class TeamController {
         }
         for (String name : splitAdvisorNames(team.getLeader())) {
             User teacher = findTeacherByName(name);
-            if (teacher == null) {
-                teacher = createTeacher(name);
-            }
             if (teacher == null || teacher.getUserId() == null) {
                 continue;
             }
             bindTeacherToTeam(team.getId(), teacher.getUserId());
         }
+    }
+
+    /** 返回第一个不存在的指导老师姓名；全部存在（或留空）时返回 null */
+    private String missingTeacher(String leader) {
+        for (String name : splitAdvisorNames(leader)) {
+            if (findTeacherByName(name) == null) {
+                return name;
+            }
+        }
+        return null;
     }
 
     /** 按「、，,；; 空格」拆出多个指导教师姓名 */
@@ -969,36 +977,14 @@ public class TeamController {
         return names;
     }
 
+    /** 姓名或登录名都能命中；只认状态正常的教师账号 */
     private User findTeacherByName(String name) {
         QueryWrapper<User> query = new QueryWrapper<>();
         query.lambda().eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
-                .eq(User::getNickname, name).last("LIMIT 1");
+                .eq(User::getStatus, 1)
+                .and(w -> w.eq(User::getNickname, name).or().eq(User::getUsername, name))
+                .last("LIMIT 1");
         return userMapper.selectOne(query);
-    }
-
-    private User createTeacher(String name) {
-        User teacher = new User();
-        teacher.setUsername(uniqueTeacherUsername());
-        teacher.setPassword(passwordEncoder.encode(DEFAULT_TEACHER_PWD));
-        teacher.setNickname(name);
-        teacher.setSex("0");
-        teacher.setStatus(1);
-        teacher.setIsAdmin(0);
-        teacher.setUserKind(UserKindUtils.KIND_TEACHER);
-        return userMapper.insert(teacher) > 0 ? teacher : null;
-    }
-
-    /** 生成不冲突的教师登录名：teacher + 时间戳后 7 位，冲突时顺延重试 */
-    private String uniqueTeacherUsername() {
-        for (int guard = 0; guard < 20; guard++) {
-            String candidate = "teacher" + (System.currentTimeMillis() % 10000000 + guard);
-            QueryWrapper<User> query = new QueryWrapper<>();
-            query.lambda().eq(User::getUsername, candidate);
-            if (userMapper.selectCount(query) == 0) {
-                return candidate;
-            }
-        }
-        return "teacher" + (System.nanoTime() % 100000000);
     }
 
     private void bindTeacherToTeam(Long teamId, Long teacherUserId) {

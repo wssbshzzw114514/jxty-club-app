@@ -127,27 +127,45 @@ class GraduationBatchTest extends AbstractIntegrationTest {
                 .eq(AttendanceRecord::getUserId, account.getUserId())), "恢复不影响历史签到");
     }
 
+    private User teacher(String username, String nickname) {
+        User user = new User();
+        user.setUsername(username);
+        user.setPassword("$2a$10$abcdefghijklmnopqrstuv");
+        user.setNickname(nickname);
+        user.setSex("0");
+        user.setStatus(1);
+        user.setIsAdmin(0);
+        user.setUserKind(UserKindUtils.KIND_TEACHER);
+        userService.save(user);
+        return user;
+    }
+
     @Test
-    @DisplayName("社团编辑手填指导老师：自动创建教师账号并绑定 role=3")
-    void teamEditCreatesTeacherAccountAndBinds() throws Exception {
+    @DisplayName("社团编辑指导老师：不存在的教师账号拒绝保存；已存在的绑定 role=3")
+    void teamEditRequiresExistingTeacherAccounts() throws Exception {
         Team team = newTeam("v1.12 教师互通社");
 
+        // v1.12.2：不再自动建号，未创建的教师直接拒绝并给出明确提示
+        mockMvc.perform(put("/api/team").header("token", admin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":" + team.getId() + ",\"leader\":\"王老师、李老师\"}"))
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.msg").value("指导老师「王老师」不存在，请先在教师管理处新建账号"));
+        assertEquals(0, userMapper.selectCount(new QueryWrapper<User>().lambda()
+                .eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
+                .in(User::getNickname, List.of("王老师", "李老师"))), "不存在时不得自动创建教师账号");
+
+        User wang = teacher("v1212_wang", "王老师");
+        User li = teacher("v1212_li", "李老师");
         mockMvc.perform(put("/api/team").header("token", admin())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"id\":" + team.getId() + ",\"leader\":\"王老师、李老师\"}"))
                 .andExpect(jsonPath("$.code").value(200));
 
-        // 两位老师都建了教师账号
-        List<User> teachers = userMapper.selectList(new QueryWrapper<User>().lambda()
-                .eq(User::getUserKind, UserKindUtils.KIND_TEACHER)
-                .in(User::getNickname, List.of("王老师", "李老师")));
-        assertEquals(2, teachers.size(), "手填的两位指导老师都应自动建教师账号");
-
-        // 都绑定了本社团 role=3
-        for (User teacher : teachers) {
+        for (User item : List.of(wang, li)) {
             assertEquals(1, memberMapper.selectCount(new QueryWrapper<Member>().lambda()
                     .eq(Member::getTeamId, team.getId())
-                    .eq(Member::getUserId, teacher.getUserId())
+                    .eq(Member::getUserId, item.getUserId())
                     .eq(Member::getRole, 3)
                     .eq(Member::getStatus, 1)));
         }

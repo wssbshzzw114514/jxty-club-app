@@ -298,12 +298,35 @@
       return '<label class="field">' + label + '<textarea name="' + esc(field.name) + '"' + required +
         ' placeholder="' + esc(field.placeholder || '') + '">' + esc(v) + '</textarea></label>';
     }
-    if (field.type === 'select' || field.type === 'select-number') {
+    if (field.type === 'select' || field.type === 'select-number' || field.type === 'category') {
       var options = (field.options || []).map(function (opt) {
         var selected = String(opt.value) === v ? ' selected' : '';
         return '<option value="' + esc(opt.value) + '"' + selected + '>' + esc(opt.label) + '</option>';
       }).join('');
-      return '<label class="field">' + label + '<select name="' + esc(field.name) + '"' + required + '>' + options + '</select></label>';
+      var selectHtml = '<label class="field">' + label + '<select name="' + esc(field.name) + '"' + required + '>' +
+        options + '</select></label>';
+      if (field.type !== 'category') return selectHtml;
+      // v1.12.2：分类可在同一弹窗里直接增删，不跳走、不丢已填内容
+      return selectHtml +
+        '<div style="display:flex;justify-content:flex-end;margin-top:-4px">' +
+          '<button type="button" class="small" data-cat-toggle>管理分类</button></div>' +
+        '<div data-cat-panel hidden style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:6px">' +
+          '<div class="row-inline"><input data-cat-name placeholder="新分类名称">' +
+            '<button type="button" class="small primary" data-cat-add>添加</button></div>' +
+          '<div class="check-list" data-cat-list style="max-height:200px;overflow:auto;margin-top:8px"></div>' +
+        '</div>';
+    }
+    if (field.type === 'teacher') {
+      // v1.12.2：指导老师必须是已存在的教师账号；点「选择教师」就地列出可选账号
+      return '<label class="field">' + label + '<input type="text" name="' + esc(field.name) + '" value="' + esc(v) + '"' +
+        required + ' placeholder="输入教师姓名，或点右侧选择"></label>' +
+        '<div style="display:flex;justify-content:flex-end;margin-top:-4px">' +
+          '<button type="button" class="small" data-teacher-toggle>选择教师</button></div>' +
+        '<div data-teacher-panel hidden style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:6px">' +
+          '<div class="row-inline"><input data-teacher-keyword placeholder="姓名 / 账号 / 手机号">' +
+            '<button type="button" class="small" data-teacher-search>查询</button></div>' +
+          '<div class="check-list" data-teacher-list style="max-height:220px;overflow:auto;margin-top:8px"></div>' +
+        '</div>';
     }
     var inputType = field.type === 'password' ? 'password'
       : (field.type === 'number' ? 'number'
@@ -329,7 +352,7 @@
     return payload;
   }
 
-  function openFormModal(title, fields, initial, submit) {
+  function openFormModal(title, fields, initial, submit, onReady) {
     var body = '<form id="modal-form">' + fields.map(function (f) {
       return fieldHtml(f, initial ? initial[f.name] : undefined);
     }).join('') + '</form>';
@@ -340,6 +363,7 @@
       await submit(payload);
       return true;
     });
+    if (typeof onReady === 'function') onReady($('#modal-root'));
   }
 
   /**
@@ -1069,12 +1093,11 @@
       var cats = await getCategories();
       var fields = [
         { name: 'name', label: '社团名称', required: true },
-        { name: 'categoryId', label: '分类', type: 'select-number', options: [{ value: '', label: '未分类' }].concat(cats.map(function (c) {
+        { name: 'categoryId', label: '分类', type: 'category', options: [{ value: '', label: '未分类' }].concat(cats.map(function (c) {
           return { value: c.value, label: c.label };
         })) },
-        // v1.11.1：team.leader 只是手填的「指导老师」备注，真正身份以成员角色为准；
-        // 列表与详情展示的是 member.role=2/3 反查结果，两者可能不同时以后者为准。
-        { name: 'leader', label: '指导老师（手填备注，可留空）' },
+        // v1.12.2：指导老师必须与「教师管理」里的账号一致，不存在时服务端拒绝保存
+        { name: 'leader', label: '指导老师（需已有教师账号，可留空）', type: 'teacher' },
         { name: 'location', label: '活动地点' },
         { name: 'hasTop', label: '是否推荐（首页置顶）', type: 'select', options: [{ value: '0', label: '否' }, { value: '1', label: '是' }] },
         { name: 'image', label: '封面地址' },
@@ -1088,7 +1111,112 @@
           await request('/api/team', { method: 'POST', body: payload });
         }
         toast(team ? '已保存' : '已新增');
+        state.categories = null;
         done();
+      }, function (root) {
+        var form = $('#modal-form', root);
+        var catSelect = form.elements.categoryId;
+        var catPanel = $('[data-cat-panel]', root);
+        var catList = $('[data-cat-list]', root);
+        var catName = $('[data-cat-name]', root);
+
+        function fillCats(list, prefer) {
+          catSelect.innerHTML = [{ value: '', label: '未分类' }].concat(list.map(function (c) {
+            return { value: c.value, label: c.label };
+          })).map(function (c) {
+            return '<option value="' + esc(c.value) + '">' + esc(c.label) + '</option>';
+          }).join('');
+          var keep = list.some(function (c) { return String(c.value) === String(prefer); });
+          catSelect.value = keep ? String(prefer) : '';
+        }
+
+        async function freshCats(prefer) {
+          state.categories = null;
+          var list = await getCategories();
+          fillCats(list, prefer);
+          return list;
+        }
+
+        function renderCatList(list) {
+          catList.innerHTML = list.length ? list.map(function (c) {
+            return '<div class="check-item"><span>' + esc(c.label) + '</span>' +
+              '<button type="button" class="small danger" data-cat-del="' + esc(c.value) + '" data-cat-name="' + esc(c.label) + '">删除</button></div>';
+          }).join('') : '<div class="empty">还没有自定义分类，添加一个吧</div>';
+        }
+
+        $('[data-cat-toggle]', root).onclick = function () {
+          catPanel.hidden = !catPanel.hidden;
+          if (!catPanel.hidden) {
+            getCategories().then(renderCatList).catch(function (e) { toast(e.message, 'err'); });
+          }
+        };
+        $('[data-cat-add]', root).onclick = async function () {
+          var name = catName.value.trim();
+          if (!name) return toast('请输入分类名称', 'err');
+          var btn = this;
+          btn.disabled = true;
+          try {
+            await request('/api/category', { method: 'POST', body: { name: name } });
+            catName.value = '';
+            var list = await freshCats(catSelect.value);
+            var created = list.find(function (c) { return c.label === name; });
+            if (created) catSelect.value = String(created.value);
+            renderCatList(list);
+            toast('分类「' + name + '」已添加');
+          } catch (e) { toast(e.message, 'err'); } finally { btn.disabled = false; }
+        };
+        catList.onclick = async function (e) {
+          var btn = e.target.closest('[data-cat-del]');
+          if (!btn) return;
+          var name = btn.getAttribute('data-cat-name');
+          // 用原生确认：自定义 confirmAction 会替换 #modal-root，导致正在编辑的社团表单丢失
+          if (!window.confirm('删除分类「' + name + '」？使用该分类的社团会改为未分类。')) return;
+          try {
+            await request('/api/category/' + encodeURIComponent(btn.getAttribute('data-cat-del')), { method: 'DELETE' });
+            var list = await freshCats(catSelect.value);
+            renderCatList(list);
+            toast('分类「' + name + '」已删除');
+          } catch (err) { toast(err.message, 'err'); }
+        };
+
+        var teacherInput = form.elements.leader;
+        var teacherPanel = $('[data-teacher-panel]', root);
+        var teacherList = $('[data-teacher-list]', root);
+        var teacherKeyword = $('[data-teacher-keyword]', root);
+
+        async function loadTeachers() {
+          teacherList.innerHTML = '<div class="loading">加载中...</div>';
+          try {
+            var data = await request('/api/teacher/list', {
+              query: { currentPage: 1, pageSize: 200, keyword: teacherKeyword.value.trim() }
+            });
+            var rows = data.records || [];
+            teacherList.innerHTML = rows.length ? rows.map(function (t) {
+              var label = t.nickname || t.username;
+              return '<button type="button" class="check-item" style="width:100%;text-align:left" ' +
+                'data-teacher-pick="' + esc(label) + '"><span>' + esc(label) +
+                ' <span class="hint inline">（' + esc(t.username) + '）</span></span></button>';
+            }).join('') : '<div class="empty">没有匹配的教师账号，请先在「教师管理」里新建账号</div>';
+          } catch (e) {
+            teacherList.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+          }
+        }
+
+        $('[data-teacher-toggle]', root).onclick = function () {
+          teacherPanel.hidden = !teacherPanel.hidden;
+          if (!teacherPanel.hidden) {
+            teacherKeyword.value = '';
+            loadTeachers();
+          }
+        };
+        $('[data-teacher-search]', root).onclick = loadTeachers;
+        teacherKeyword.onkeydown = function (e) { if (e.key === 'Enter') loadTeachers(); };
+        teacherList.onclick = function (e) {
+          var btn = e.target.closest('[data-teacher-pick]');
+          if (!btn) return;
+          teacherInput.value = btn.getAttribute('data-teacher-pick');
+          teacherPanel.hidden = true;
+        };
       });
     }
 
@@ -2530,13 +2658,20 @@
       };
     }
 
+    /** v1.12.2：年级来自「在册花名册 + 已归档学生」实时聚合，导入 26 级/新归档年级会自动出现 */
     async function loadSemesters() {
       try {
-        var data = await request('/api/roster/grades?source=roster');
+        var selected = $('#grad-semester').value;
+        var data = await request('/api/roster/graduate/grades');
         var list = (data && data.grades) || [];
         $('#grad-semester').innerHTML = '<option value="">全部年级</option>' + list.map(function (g) {
-          return '<option value="' + esc(g.grade) + '">' + esc(g.grade) + '</option>';
+          var count = Number(g.archivedCount || 0);
+          return '<option value="' + esc(g.grade) + '">' + esc(g.grade) +
+            (count ? '（归档 ' + count + ' 人）' : '') + '</option>';
         }).join('');
+        if (list.some(function (g) { return String(g.grade) === String(selected); })) {
+          $('#grad-semester').value = selected;
+        }
       } catch (e) { /* 下拉加载失败不影响查询 */ }
     }
 
@@ -2558,6 +2693,8 @@
               '<button class="small danger" data-act="purge" data-id="' + r.id + '">彻底删除</button></td></tr>';
           }, '暂无毕业归档记录：导入毕业名单或手动勾选学生后，这里会保留他们的原始信息') +
           pager(data, function (page) { currentPage = page; load(); });
+        // 归档/恢复会改变年级集合，列表每次刷新都同步一次下拉
+        loadSemesters();
 
         $$('#grad-table [data-act]').forEach(function (btn) {
           btn.onclick = function () {
