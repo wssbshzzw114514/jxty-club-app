@@ -1,5 +1,6 @@
 package fun.wsss.web.roster;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import fun.wsss.web.roster.entity.StudentRoster;
 import fun.wsss.web.roster.mapper.StudentRosterMapper;
 import fun.wsss.web.roster.util.RosterUtils;
@@ -47,6 +48,36 @@ class RosterImportTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.failed").value(2))
                 .andExpect(jsonPath("$.data.errors[0].row").value(4))
                 .andExpect(jsonPath("$.data.errors[0].msg").value("身份证号格式不正确"));
+    }
+
+    @Test
+    void genderIsDerivedFromIdCard() {
+        org.assertj.core.api.Assertions.assertThat(RosterUtils.genderFromIdCard("360101200001010011")).isEqualTo("男");
+        org.assertj.core.api.Assertions.assertThat(RosterUtils.genderFromIdCard("360101200001010022")).isEqualTo("女");
+        org.assertj.core.api.Assertions.assertThat(RosterUtils.genderFromIdCard("110101900101001")).isEqualTo("男");
+        org.assertj.core.api.Assertions.assertThat(RosterUtils.genderFromIdCard("bad")).isEmpty();
+    }
+
+    @Test
+    void importCsvFillsGenderFromIdCard() throws Exception {
+        String csv = "班级,姓名,性别,身份证号,手机号\n"
+                + "计算机2401,张三,女,360101200001010011,13800000001\n"
+                + "计算机2401,李四,男,360101200001010022,13800000002\n";
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "replace")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(2));
+
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda().eq(StudentRoster::getSemester, SEMESTER);
+        java.util.Map<String, String> genderByName = new java.util.HashMap<>();
+        for (StudentRoster row : studentRosterMapper.selectList(query)) {
+            genderByName.put(row.getRealName(), row.getGender());
+        }
+        org.assertj.core.api.Assertions.assertThat(genderByName.get("张三")).isEqualTo("男");
+        org.assertj.core.api.Assertions.assertThat(genderByName.get("李四")).isEqualTo("女");
     }
 
     @Test

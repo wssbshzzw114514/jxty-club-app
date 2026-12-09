@@ -24,13 +24,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 /**
- * 社团成立申请：学生提交、管理员审核、通过后自动建社团并把人设为社长。
+ * 社团成立申请：学生提交、管理员审核（v1.13 起只记审批结果，社团由管理员手动新建）。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -120,7 +121,7 @@ class TeamApplyTest {
     }
 
     @Test
-    void approveCreatesTeamAndMakesApplicantPresident() throws Exception {
+    void approveOnlyRecordsResultWithoutCreatingTeam() throws Exception {
         TeamApply apply = new TeamApply();
         apply.setId(7L);
         apply.setName("飞盘社");
@@ -141,19 +142,25 @@ class TeamApplyTest {
         mockMvc.perform(put("/api/team-apply/7/approve").header("token", token(ADMIN, 1)))
                 .andExpect(jsonPath("$.code").value(200));
 
-        ArgumentCaptor<Team> teamCaptor = ArgumentCaptor.forClass(Team.class);
-        verify(teamService).save(teamCaptor.capture());
-        assertThat(teamCaptor.getValue().getName()).isEqualTo("飞盘社");
-
-        ArgumentCaptor<Member> memberCaptor = ArgumentCaptor.forClass(Member.class);
-        verify(memberService).save(memberCaptor.capture());
-        assertThat(memberCaptor.getValue().getUserId()).isEqualTo(APPLICANT);
-        assertThat(memberCaptor.getValue().getRole()).isEqualTo(2);
-        assertThat(memberCaptor.getValue().getTeamId()).isEqualTo(88L);
-
+        // v1.13：不再自动建社团、不再自动任命社长
+        verify(teamService, never()).save(any(Team.class));
+        verify(memberService, never()).save(any(Member.class));
         assertThat(apply.getStatus()).isEqualTo(1);
-        assertThat(apply.getTeamId()).isEqualTo(88L);
         assertThat(apply.getReviewId()).isEqualTo(ADMIN);
+    }
+
+    @Test
+    void approvedApplicationCanBeDeleted() throws Exception {
+        TeamApply apply = new TeamApply();
+        apply.setId(10L);
+        apply.setStatus(1);
+        given(teamApplyService.getById(10L)).willReturn(apply);
+        given(teamApplyService.removeById(10L)).willReturn(true);
+
+        mockMvc.perform(delete("/api/team-apply/10").header("token", token(ADMIN, 1)))
+                .andExpect(jsonPath("$.code").value(200));
+
+        verify(teamApplyService).removeById(10L);
     }
 
     @Test

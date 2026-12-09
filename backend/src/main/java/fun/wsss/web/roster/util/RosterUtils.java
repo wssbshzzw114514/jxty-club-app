@@ -36,6 +36,32 @@ public final class RosterUtils {
     }
 
     /**
+     * 从身份证号识别性别（v1.13）：18 位看第 17 位、15 位看第 15 位，奇男偶女。
+     *
+     * <p>导入花名册时以身份证为准自动回填性别；格式不合法或无法识别时返回空串，
+     * 保留表格里原有的性别列，不猜、不覆盖。
+     *
+     * @param idCard 身份证号（已去掉空格与分隔符）
+     * @return "男" / "女" / ""
+     */
+    public static String genderFromIdCard(String idCard) {
+        if (idCard == null) {
+            return "";
+        }
+        String value = idCard.trim();
+        if (!value.matches("^\\d{17}[\\dX]$")) {
+            // 早期 15 位身份证
+            if (!value.matches("^\\d{15}$")) {
+                return "";
+            }
+            int digit = value.charAt(14) - '0';
+            return digit % 2 == 1 ? "男" : "女";
+        }
+        int digit = value.charAt(16) - '0';
+        return digit % 2 == 1 ? "男" : "女";
+    }
+
+    /**
      * 当前学年学期，如 2026-2027-1（第一学期）/ 2026-2027-2（第二学期）
      *
      * <p>9 月至次年 1 月为第一学期，2 月至 8 月为第二学期。

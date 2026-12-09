@@ -135,6 +135,116 @@ public class ReportExportService {
         return exportReports(reports);
     }
 
+    /**
+     * v1.13：按「每场出勤」直接导出，不再生成/选择报表快照。
+     *
+     * <p>每个场次一个区块：标题带社团名称与「某年某月某日某时某分出勤」，
+     * 紧跟该场统计（应到/实到/迟到/缺勤/请假/出勤率），再铺平每位成员的出勤状态。
+     * 管理员要交差的就是这份逐场证据，不用先手动生成报表再挑记录导出。
+     *
+     * @param rows {@link ReportService#sessionDetails(Long, Date, Date)} 的结果（可多社团拼在一起）
+     * @return xlsx 字节
+     */
+    public byte[] exportSessionAttendance(List<Map<String, Object>> rows) throws IOException {
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Styles styles = new Styles(workbook);
+            Sheet sheet = workbook.createSheet("出勤明细");
+
+            Map<Object, List<Map<String, Object>>> bySession = new LinkedHashMap<>();
+            for (Map<String, Object> row : rows) {
+                bySession.computeIfAbsent(row.get("sessionId"), k -> new ArrayList<>()).add(row);
+            }
+
+            String[] detailHeader = {"社团名称", "场次时间", "场次名称", "班级", "姓名", "手机号",
+                    "角色", "出勤状态", "签到时间", "签到方式"};
+            int cursor = 0;
+            for (Map.Entry<Object, List<Map<String, Object>>> entry : bySession.entrySet()) {
+                List<Map<String, Object>> details = entry.getValue();
+                if (details.isEmpty()) {
+                    continue;
+                }
+                Map<String, Object> first = details.get(0);
+                String teamName = str(first.get("teamName"));
+                String startTime = str(first.get("startTime"));
+                String sessionTitle = str(first.get("sessionTitle"));
+
+                Row title = sheet.createRow(cursor++);
+                setCell(title, 0, teamName + " " + chineseTime(startTime) + "出勤"
+                        + (sessionTitle.isEmpty() ? "" : "（" + sessionTitle + "）"), styles.header);
+
+                long should = details.size(), attended = 0, late = 0, absent = 0, leave = 0;
+                for (Map<String, Object> detail : details) {
+                    int code = toInt(detail.get("status")) == null ? 0 : toInt(detail.get("status"));
+                    if (code == 1 || code == 2) {
+                        attended++;
+                        if (code == 2) late++;
+                    } else if (code == 3) {
+                        absent++;
+                    } else if (code == 4) {
+                        leave++;
+                    }
+                }
+                Row stats = sheet.createRow(cursor++);
+                int c = 0;
+                setCell(stats, c++, "应到 " + should, styles.body);
+                setCell(stats, c++, "实到 " + attended, styles.body);
+                setCell(stats, c++, "迟到 " + late, styles.body);
+                setCell(stats, c++, "缺勤 " + absent, styles.body);
+                setCell(stats, c++, "请假 " + leave, styles.body);
+                setCell(stats, c, "出勤率 " + rateText(attended, should), styles.body);
+
+                writeHeader(sheet, styles, detailHeader, cursor++);
+                for (Map<String, Object> detail : details) {
+                    Row row = sheet.createRow(cursor++);
+                    CellStyle style = styles.body;
+                    int code = toInt(detail.get("status")) == null ? 0 : toInt(detail.get("status"));
+                    if (code == 3) style = styles.bad;
+                    else if (code == 2 || code == 4) style = styles.warn;
+                    int i = 0;
+                    setCell(row, i++, teamName, style);
+                    setCell(row, i++, chineseTime(startTime), style);
+                    setCell(row, i++, sessionTitle, style);
+                    setCell(row, i++, str(detail.get("className")), style);
+                    setCell(row, i++, str(detail.get("nickName")), style);
+                    setCell(row, i++, str(detail.get("phone")), style);
+                    setCell(row, i++, roleText(detail.get("role")), style);
+                    setCell(row, i++, str(detail.get("statusText")), style);
+                    setCell(row, i++, str(detail.get("checkinTime")), style);
+                    setCell(row, i, str(detail.get("methodText")), style);
+                }
+                cursor++; // 场次之间留一行空行，打印/翻阅时一眼分得清
+            }
+            if (cursor == 0) {
+                setCell(sheet.createRow(0), 0, "所选区间没有考勤场次", styles.body);
+            }
+            autoSize(sheet, detailHeader.length);
+            sheet.setColumnWidth(0, 22 * 256);
+            workbook.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    /** 2026-12-09 16:05:00 → 2026年12月09日16时05分 */
+    private String chineseTime(String value) {
+        if (value == null || value.length() < 16) {
+            return str(value);
+        }
+        String[] day = value.substring(0, 10).split("-");
+        if (day.length != 3) {
+            return value;
+        }
+        return day[0] + "年" + day[1] + "月" + day[2] + "日"
+                + value.substring(11, 13) + "时" + value.substring(14, 16) + "分";
+    }
+
+    private String roleText(Object role) {
+        int code = toInt(role) == null ? 0 : toInt(role);
+        if (code == 2) return "社长";
+        if (code == 3) return "老师";
+        return "成员";
+    }
+
     /* ==================== 内部实现 ==================== */
 
     private byte[] exportReports(List<AttendanceReport> reports) throws IOException {
@@ -358,7 +468,11 @@ public class ReportExportService {
     /* ==================== 表格工具 ==================== */
 
     private void writeHeader(Sheet sheet, Styles styles, String[] header) {
-        Row row = sheet.createRow(0);
+        writeHeader(sheet, styles, header, 0);
+    }
+
+    private void writeHeader(Sheet sheet, Styles styles, String[] header, int rowIndex) {
+        Row row = sheet.createRow(rowIndex);
         for (int i = 0; i < header.length; i++) {
             Cell cell = row.createCell(i);
             cell.setCellValue(header[i]);

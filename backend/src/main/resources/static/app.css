@@ -254,6 +254,11 @@ a:hover { text-decoration: underline; }
   color: #dbe7ff;
   font-weight: 700;
 }
+.avatar-btn { padding: 0; border: 1px solid rgba(169,199,255,.35); cursor: pointer; overflow: hidden; }
+.avatar-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-preview { width: 72px; height: 72px; margin: 12px 0; border-radius: 50%; overflow: hidden;
+  display: grid; place-items: center; background: #293444; color: #dbe7ff; font-size: 26px; font-weight: 700; }
+.avatar-preview img { width: 100%; height: 100%; object-fit: cover; }
 
 .layout { display: flex; min-height: calc(100vh - 62px); }
 
@@ -478,6 +483,32 @@ td.actions button { margin-right: 6px; }
 .badge.warn { background: rgba(210,153,34,.14); color: #e3b341; }
 .badge.bad { background: rgba(248,81,73,.14); color: #ff7b72; }
 .badge.info { background: var(--accent-soft); color: #a9c7ff; }
+
+/* v1.13：角色短名 + 颜色区分，单元格不换行，避免「姓名/班级挤成一团」 */
+.badge.role-member { background: rgba(139,148,158,.16); color: #c6d0da; }
+.badge.role-president { background: rgba(63,185,80,.18); color: #7ee787; }
+.badge.role-teacher { background: rgba(121,143,255,.18); color: #a9b8ff; }
+.role-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+td.cell-nowrap, th.cell-nowrap { white-space: nowrap; overflow-wrap: normal; word-break: keep-all; }
+.modal.team-detail .modal-body table td { white-space: nowrap; }
+.modal.team-detail { width: min(96vw, 960px); }
+
+/* 悬浮解释：鼠标悬停或键盘聚焦时显示白话说明 */
+.help-tip {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; margin-left: 4px;
+  border: 1px solid rgba(169,199,255,.5); border-radius: 50%;
+  color: #a9c7ff; font-size: 11px; font-weight: 700; line-height: 1;
+  cursor: help; vertical-align: middle; position: relative;
+}
+.help-tip::after {
+  content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%); width: max-content; max-width: 260px;
+  padding: 7px 10px; border-radius: 6px; background: #0d1117; color: #dce6f2;
+  border: 1px solid rgba(255,255,255,.16); box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  font-size: 12px; font-weight: 400; line-height: 1.6; white-space: normal;
+  text-align: left; z-index: 20; display: none; pointer-events: none;
+}
+.help-tip:hover::after, .help-tip:focus::after { display: block; }
 
 .empty {
   color: var(--muted);

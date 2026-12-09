@@ -89,9 +89,26 @@
       'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
   }
 
-  // v1.10.1：role=1（旧「社团管理员」）已废除，平台管理员不参与社团活动，
-  // 不再展示「管理员」这个角色，避免成员列表里出现看不懂的脏角色。
-  var ROLE_NAME = { '0': '普通成员', '2': '社长', '3': '指导教师' };
+  // v1.13：角色统一用「成员 / 社长 / 老师」三个短词 + 彩色徽标，不再换行挤成一团。
+  // role=1（旧「社团管理员」）已废除，平台管理员不参与社团活动。
+  var ROLE_NAME = { '0': '成员', '2': '社长', '3': '老师' };
+
+  function roleBadge(role) {
+    var code = Number(role);
+    if (code === 2) return '<span class="badge role-president">社长</span>';
+    if (code === 3) return '<span class="badge role-teacher">老师</span>';
+    return '<span class="badge role-member">成员</span>';
+  }
+
+  /** 悬浮解释：给「看不懂这是干嘛的」按钮/下拉/表头补一句人话（v1.13） */
+  function helpTip(text) {
+    return '<span class="help-tip" tabindex="0" role="note" data-tip="' + esc(text) +
+      '" aria-label="' + esc(text) + '">?</span>';
+  }
+
+  function titleAttr(text) {
+    return ' title="' + esc(text) + '"';
+  }
 
   /* ---------------- helpers ---------------- */
 
@@ -293,7 +310,8 @@
   function fieldHtml(field, value) {
     var v = value === undefined || value === null ? '' : String(value);
     var required = field.required ? ' required' : '';
-    var label = '<span>' + esc(field.label) + (field.required ? ' *' : '') + '</span>';
+    var label = '<span>' + esc(field.label) + (field.required ? ' *' : '') +
+      (field.help ? helpTip(field.help) : '') + '</span>';
     if (field.type === 'textarea') {
       return '<label class="field">' + label + '<textarea name="' + esc(field.name) + '"' + required +
         ' placeholder="' + esc(field.placeholder || '') + '">' + esc(v) + '</textarea></label>';
@@ -789,6 +807,63 @@
     if (mask) mask.remove();
   }
 
+  /** 头像展示：没上传时显示姓名首字 */
+  function avatarHtml(name) {
+    var avatar = state.user && state.user.avatar;
+    return avatar
+      ? '<img src="' + esc(avatar) + '" alt="我的头像">'
+      : esc(String(name || '用').slice(0, 1));
+  }
+
+  /** 登录态里不一定带头像，登录后从 /api/user/info 补一次，不打断页面渲染 */
+  async function loadMyAvatar() {
+    if (!state.token) return;
+    try {
+      var info = await request('/api/user/info');
+      if (!info || !info.avatar || !state.user) return;
+      state.user.avatar = info.avatar;
+      localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+      var box = $('#avatar-btn');
+      if (box) box.innerHTML = avatarHtml(state.user.nickname || state.user.username);
+    } catch (e) { /* 头像读取失败不影响其它功能 */ }
+  }
+
+  /** 管理员上传自己的头像：上传图片 → 保存到当前账号 → 立即刷新顶部头像 */
+  function openAvatarEditor() {
+    var current = state.user && state.user.avatar;
+    openModal('我的头像',
+      '<div class="hint">支持 jpg / png / gif / webp，最大 2MB。上传后立即生效。</div>' +
+      '<div class="avatar-preview">' + avatarHtml(state.user ? (state.user.nickname || state.user.username) : '用') + '</div>' +
+      '<label class="field"><span>选择图片</span><input id="avatar-file" type="file" accept="image/*"></label>' +
+      (current ? '<button type="button" class="small danger" id="avatar-clear">恢复默认头像</button>' : ''),
+      async function (root) {
+        var file = $('#avatar-file', root).files[0];
+        if (!file) { toast('请先选择图片', 'err'); return false; }
+        var fd = new FormData();
+        fd.append('file', file);
+        var uploaded = await request('/api/upload/avatar', { method: 'POST', body: fd });
+        await request('/api/user/avatar', { method: 'PUT', body: { avatar: uploaded } });
+        state.user.avatar = uploaded;
+        localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+        var btn = $('#avatar-btn');
+        if (btn) btn.innerHTML = avatarHtml(state.user.nickname || state.user.username);
+        toast('头像已更新');
+        return true;
+      }, '上传');
+    var clear = $('#avatar-clear');
+    if (clear) clear.onclick = async function () {
+      try {
+        await request('/api/user/avatar', { method: 'PUT', body: { avatar: '' } });
+        state.user.avatar = '';
+        localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+        var btn = $('#avatar-btn');
+        if (btn) btn.innerHTML = avatarHtml(state.user.nickname || state.user.username);
+        closeModal();
+        toast('已恢复默认头像');
+      } catch (e) { toast(e.message, 'err'); }
+    };
+  }
+
   function renderApp() {
     if (!state.token || !state.user) return renderLogin();
 
@@ -806,7 +881,8 @@
         '<div class="brand"><img class="brand-mark" src="school-logo.jpg" alt="校徽" title="江西铜产业高级技工学校">' +
           '<span class="brand-text">社团管理 WebUI</span></div>' +
         '<div class="conn-strip" id="conn-strip"><span class="loading">读取连接地址...</span></div>' +
-        '<div class="user-area"><span class="avatar">' + esc(String(name).slice(0, 1)) + '</span>' +
+        '<div class="user-area"><button class="avatar avatar-btn" id="avatar-btn" title="点击上传自己的头像">' +
+        avatarHtml(name) + '</button>' +
         '<span class="name">' + esc(name) + (isSuper() ? '<em class="tag-super">超管</em>' : '') + '</span>' +
         '<button class="small" id="logout-btn">退出</button></div>' +
       '</header>' +
@@ -817,6 +893,8 @@
       '</div>';
 
     $('#logout-btn').onclick = function () { logout(false); };
+    $('#avatar-btn').onclick = openAvatarEditor;
+    loadMyAvatar();
     $('#menu-toggle').onclick = function () { toggleSidebar(); };
     var mask = $('#sidebar-mask');
     if (mask) mask.onclick = function () { toggleSidebar(false); };
@@ -971,9 +1049,9 @@
     var selectedTeamIds = {};
     main.innerHTML = head('社团管理', '查看、新增、编辑、删除社团，维护成员与推荐位；删错了可在「已删除社团」找回',
       isAdmin()
-        ? '<button id="team-batch">批量新增</button>' +
-          '<button class="danger" id="team-batch-del" disabled>批量删除</button>' +
-          '<button id="team-archived">已删除社团</button>' +
+        ? '<button id="team-batch" title="一次填多份社团资料，批量保存">批量新增</button>' +
+          '<button class="danger" id="team-batch-del" disabled title="先勾选左侧社团，再批量删除（可到已删除社团找回）">批量删除</button>' +
+          '<button id="team-archived"' + titleAttr('查看已删除的社团，误删后可从这里找回') + '>已删除社团</button>' +
           '<button class="primary" id="team-add">新增社团</button>'
         : '') +
       '<div class="card"><div class="toolbar">' +
@@ -991,6 +1069,24 @@
           query: { currentPage: 1, pageSize: 200, keyword: $('#team-name').value.trim() }
         });
         var rows = data.records || [];
+        // v1.13：列表里的学生社长以「社长管理」的实时成员记录为准兜底。
+        // 以前详情能看到社长、列表却是「无」，管理员会以为没保存上。
+        if (isAdmin() && rows.length) {
+          try {
+            var presidents = await request('/api/president/list', { query: { page: 1, size: 200 } });
+            var presidentNames = {};
+            ((presidents && presidents.records) || []).forEach(function (p) {
+              if (!p.name) return;
+              var key = String(p.teamId);
+              presidentNames[key] = presidentNames[key] ? presidentNames[key] + '、' + p.name : p.name;
+            });
+            rows.forEach(function (t) {
+              if (!t.studentLeader && presidentNames[String(t.id)]) {
+                t.studentLeader = presidentNames[String(t.id)];
+              }
+            });
+          } catch (e) { /* 社长列表失败时保留服务端返回的字段 */ }
+        }
         var columns = ['ID', '社团名称', '分类', '学生社长', '指导老师', '地点', '创建时间', '推荐', '操作'];
         if (isAdmin()) columns.unshift('选择');
         $('#team-table').innerHTML = pageTable(
@@ -998,7 +1094,7 @@
             var acts = '<button class="small" data-act="detail" data-id="' + t.id + '">详情/成员</button>';
             if (isAdmin()) {
               acts += '<button class="small" data-act="edit" data-id="' + t.id + '">编辑</button>' +
-                '<button class="small" data-act="top" data-id="' + t.id + '">' +
+                '<button class="small" data-act="top" data-id="' + t.id + '" title="推荐后该社社会出现在首页置顶位置">' +
                 (String(t.hasTop) === '1' ? '取消推荐' : '推荐') + '</button>' +
                 '<button class="small danger" data-act="delete" data-id="' + t.id + '">删除</button>';
             }
@@ -1235,8 +1331,14 @@
           '<div class="member-head"><h3 id="member-count">成员管理</h3>' +
           (isAdmin() ? '<button class="small" id="member-refresh">刷新</button>' +
             '<button class="small primary" id="member-add">添加成员</button>' : '') + '</div>' +
+          '<div class="hint inline role-legend">角色：' +
+            '<span class="badge role-member">成员</span>普通社员 ' +
+            '<span class="badge role-president">社长</span>负责本社团审批与考勤 ' +
+            '<span class="badge role-teacher">老师</span>指导教师，同样可管理本社团' + '</div>' +
           memberHtml,
           function () { return true; }, '关闭');
+        var detailModal = $('.modal', $('#modal-root'));
+        if (detailModal) detailModal.classList.add('team-detail');
 
         async function loadMembers() {
           var rows = await request('/api/team/' + team.id + '/member-rows');
@@ -1254,9 +1356,10 @@
                 (m.role == null ? 0 : m.role) + '">改角色</button>' +
                 '<button class="small danger" data-mact="remove" data-mid="' + m.memberId + '">移除</button>';
             }
-            return '<tr><td>' + esc(m.userName || '-') + '</td><td>' + esc(m.account || '-') + '</td><td>' +
-              esc(m.className || '-') + '</td><td>' + esc(ROLE_NAME[String(m.role)] || m.role) + '</td><td>' +
-              esc(m.phone || '-') + '</td><td>' + esc(m.joinTime || '-') + '</td><td class="actions">' + acts + '</td></tr>';
+            return '<tr><td class="cell-nowrap">' + esc(m.userName || '-') + '</td><td class="cell-nowrap">' +
+              esc(m.account || '-') + '</td><td class="cell-nowrap">' + esc(m.className || '-') + '</td><td>' +
+              roleBadge(m.role) + '</td><td class="cell-nowrap">' + esc(m.phone || '-') + '</td><td class="cell-nowrap">' +
+              esc(m.joinTime || '-') + '</td><td class="actions">' + acts + '</td></tr>';
           }, '暂无成员：点右上角「添加成员」，按班级或姓名从花名册里选人') + '</div>';
 
           $$('#modal-root [data-mact]').forEach(function (btn) {
@@ -1276,8 +1379,8 @@
               var currentRole = btn.getAttribute('data-role');
               openFormModal('调整成员角色', [
                 { name: 'role', label: '角色', type: 'select', options: [
-                  { value: '0', label: '普通成员' },
-                  { value: '2', label: '社长' }, { value: '3', label: '指导教师' }
+                  { value: '0', label: '成员' },
+                  { value: '2', label: '社长' }, { value: '3', label: '老师' }
                 ] }
               ], { role: String(currentRole == null ? 0 : currentRole) }, async function (payload) {
                 await request('/api/team/' + team.id + '/member/' + mid, { method: 'PUT', body: payload });
@@ -1324,7 +1427,7 @@
                   '<span class="hint inline" id="add-count">已选 0 人</span>' +
                 '</div>' +
                 '<label class="field"><span>角色</span><select id="member-role">' +
-                  '<option value="0">普通成员</option>' +
+                  '<option value="0">成员</option>' +
                   '<option value="2">社长</option></select></label>' +
               '</div>',
               async function () {
@@ -1893,12 +1996,15 @@
         '<button id="roster-search">查询</button>' +
         '<span class="spacer"></span>' +
         '<label class="field" style="min-width:190px"><span>Excel / CSV 导入</span><input id="roster-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
-        '<label class="field"><span>导入方式</span><select id="roster-mode">' +
+        '<label class="field"><span>导入方式' + helpTip('决定同名学生怎么处理；不确定时选「增量追加」，先看预览再确认') +
+          '</span><select id="roster-mode">' +
         '<option value="append">增量追加</option><option value="update">按学号更新</option>' +
         '<option value="replace">按学期重建</option></select></label>' +
-        '<button id="roster-import">导入</button>' +
-      '</div><div class="hint">导入支持 .xlsx / .xls / .csv：列顺序不限，会自动识别姓名、班级、学号、手机号、身份证、性别；'
-        + '「每列一个班」的横排名单也能读，合并单元格会自动补全。导入前先预览，确认后才写库。</div>' +
+        '<button id="roster-import" title="先解析预览，确认后才真正写入数据库">导入</button>' +
+      '</div><div class="hint" id="roster-mode-help">增量追加：只新增没见过的学生；已有学生跳过并在预览里提示，不会覆盖原资料。</div>' +
+      '<div class="hint">导入支持 .xlsx / .xls / .csv：列顺序不限，会自动识别姓名、班级、学号、手机号、身份证、性别；' +
+        '有身份证时按证件号自动识别男女（第 17 位奇男偶女），优先于表格手填的性别。' +
+        '「每列一个班」的横排名单也能读，合并单元格会自动补全。导入前先预览，确认后才写库。</div>' +
       '<div id="roster-summary" class="hint inline"></div>' +
       '<div id="roster-table"><div class="loading">加载中...</div></div></div>';
 
@@ -2002,7 +2108,7 @@
     function memberRoleLabel(role) {
       var code = Number(role);
       if (code === 2) return '社长';
-      if (code === 3) return '指导教师';
+      if (code === 3) return '老师';
       return '成员';
     }
 
@@ -2042,7 +2148,7 @@
             }
             openFormModal('调整社团角色', [
               { name: 'role', label: '角色', type: 'select-number', options: [
-                { value: '0', label: '普通成员' },
+                { value: '0', label: '成员' },
                 { value: '2', label: '社长' }
               ] }
             ], { role: String(roleById[memberId] || 0) }, async function (payload) {
@@ -2090,7 +2196,7 @@
                 return { value: t.id, label: t.name };
               }) },
               { name: 'role', label: '角色', type: 'select-number', options: [
-                { value: '0', label: '普通成员' },
+                { value: '0', label: '成员' },
                 { value: '2', label: '社长' }
               ] }
             ], { role: 0 }, async function (payload) {
@@ -2221,6 +2327,12 @@
       loadClasses(initialGrade, row ? row.className : '');
     }
 
+    var MODE_HELP = {
+      append: '增量追加：只新增没见过的学生；已有学生跳过并在预览里提示，不会覆盖原资料。',
+      update: '按学号更新：学号能对上的学生覆盖其班级/姓名/手机号等信息，对不上的新增；适合每学期换一份新名单。',
+      replace: '按学期重建：把该年级现有花名册全部清空后按这份表重建，学生账号与社团成员会级联清除，操作前请先备份。'
+    };
+    $('#roster-mode').onchange = function () { $('#roster-mode-help').textContent = MODE_HELP[this.value] || ''; };
     $('#roster-search').onclick = function () { currentPage = 1; load(); };
     $('#roster-name').onkeydown = function (e) { if (e.key === 'Enter') { currentPage = 1; load(); } };
     $('#roster-semester').onchange = function () { currentPage = 1; loadClasses(); load(); };
@@ -3097,8 +3209,8 @@
   /* ---------------- 申请审批 ---------------- */
 
   async function pageApplications(main) {
-    main.innerHTML = head('申请审批', '入社、建社、退社申请审批；建社申请通过后自动建社团',
-      '<button class="primary" id="apply-new">新建建社申请</button>') +
+    main.innerHTML = head('申请审批', '入社、建社、退社申请审批；建社申请只作记录，社团由管理员在「社团管理」手动新建',
+      '') +
       '<div class="card"><div class="tabs" id="apply-tabs">' +
         '<button class="active" data-kind="join">入社申请</button>' +
         '<button data-kind="team">建社申请</button>' +
@@ -3128,8 +3240,9 @@
             actions = '<span class="badge">已处理</span>';
           }
           if (kind === 'team') {
+            // v1.13：建社申请不再自动建社团，任何状态的记录都可以直接删除。
             actions += '<button class="small" data-act="edit" data-id="' + r.id + '">编辑</button>' +
-              (Number(r.status) === 1 ? '' : '<button class="small danger" data-act="delete" data-id="' + r.id + '">删除</button>');
+              '<button class="small danger" data-act="delete" data-id="' + r.id + '">删除</button>';
           }
           var nameCell = kind === 'team' ? esc(r.name) : esc(r.teamName || r.name || r.teamId || '-');
           var cells = '<tr><td>' + esc(r.id) + '</td><td>' + nameCell + '</td><td>' +
@@ -3154,7 +3267,7 @@
               });
             }
             var label = act === 'approve' ? '通过' : '拒绝';
-            confirmAction('确认' + label + '该申请？' + (act === 'approve' && kind === 'team' ? '通过后会自动创建社团。' : ''), async function () {
+            confirmAction('确认' + label + '该申请？' + (act === 'approve' && kind === 'team' ? '通过后不会自动建社团，请再到「社团管理」手动新建。' : ''), async function () {
               var path = '/api/' + kind + '-apply/' + id + '/' + act;
               await request(path, { method: 'PUT', body: act === 'reject' ? { reason: '后台审核拒绝' } : undefined });
               toast('处理成功');
@@ -3196,7 +3309,6 @@
         load();
       };
     });
-    $('#apply-new').onclick = function () { openApplyForm(null, load); };
     load();
   }
 
@@ -3206,8 +3318,21 @@
     var teams = [];
     try { teams = await getTeams(); } catch (e) { /* 忽略 */ }
 
-    main.innerHTML = head('考勤报表', '手动调取数据、手动生成报表；定时自动生成在「系统配置 → 报表自动生成」里设置') +
-      '<div class="card"><h3>手动生成</h3>' +
+    main.innerHTML = head('考勤报表', '选好时间与社团，直接导出每次出勤的逐人明细（含场次统计），无需手动生成报表') +
+      '<div class="card"><h3>出勤导出' + helpTip('按「社团 × 每场考勤」导出：标题是社团名 + 年月日时分，接着是该场统计，再列每位成员的出勤状态') + '</h3>' +
+        '<div class="toolbar toolbar-wrap">' +
+          '<label class="field"><span>开始日期</span><input id="att-from" type="date"></label>' +
+          '<label class="field"><span>结束日期</span><input id="att-to" type="date"></label>' +
+          '<label class="field"><span>社团' + helpTip('选「全部社团」会按社团、场次依次排在同一个 Excel 里') +
+            '</span><select id="att-team">' +
+            teamOptions(teams, true).map(function (o) {
+              return '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>';
+            }).join('') + '</select></label>' +
+          '<button class="primary" id="att-export" title="直接导出 Excel，不需要先生成报表">导出出勤明细（xlsx）</button>' +
+        '</div>' +
+        '<div id="att-export-hint" class="hint inline">导出内容：社团名称、场次时间（某年某月某日某时某分）、每位成员的成员/社长/老师角色与出勤状态，以及该场应到/实到/迟到/缺勤/请假/出勤率。</div>' +
+      '</div>' +
+      '<div class="card" hidden><h3>手动生成</h3>' +
         '<div class="toolbar toolbar-wrap">' +
           '<label class="field"><span>周期类型</span><select id="report-period">' +
             '<option value="custom">自定义区间</option>' +
@@ -3226,7 +3351,7 @@
         '</div>' +
         '<div id="report-preview-box" class="hint inline">先“调取数据”核对统计，再“生成报表”写库。</div>' +
       '</div>' +
-      '<div class="card"><h3>报表记录</h3><div id="report-table"><div class="loading">加载中...</div></div></div>' +
+      '<div class="card" hidden><h3>报表记录</h3><div id="report-table"><div class="loading">加载中...</div></div></div>' +
       '<div class="card"><h3>个人考勤档案</h3>' +
         '<div class="toolbar toolbar-wrap">' +
           '<label class="field" style="min-width:220px"><span>姓名 / 手机号 / 班级</span>' +
@@ -3255,8 +3380,32 @@
 
     var today = new Date();
     var lastWeek = new Date(today.getTime() - 7 * 24 * 3600 * 1000);
-    $('#report-from').value = ymd(lastWeek, false);
-    $('#report-to').value = ymd(today, false);
+    $('#att-from').value = ymd(lastWeek, false);
+    $('#att-to').value = ymd(today, false);
+    $('#att-export').onclick = function () {
+      var btn = this;
+      btn.disabled = true;
+      toast('正在生成 Excel…');
+      fetch(buildUrl('/api/report/attendance-export', {
+        from: $('#att-from').value, to: $('#att-to').value, teamId: $('#att-team').value
+      }), { headers: { token: state.token } })
+        .then(function (r) {
+          if (!r.ok) throw new Error(httpErrorText(r.status));
+          var disposition = r.headers.get('Content-Disposition') || '';
+          var name = '出勤明细.xlsx';
+          var star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+          var plain = /filename="([^"]+)"/i.exec(disposition);
+          if (star) name = decodeURIComponent(star[1]);
+          else if (plain) name = decodeURIComponent(plain[1]);
+          return r.blob().then(function (blob) { return { blob: blob, name: name }; });
+        })
+        .then(function (result) {
+          saveBlob(result.blob, result.name);
+          toast('已导出 ' + result.name);
+        })
+        .catch(function (e) { toast(e.message, 'err'); })
+        .finally(function () { btn.disabled = false; });
+    };
     // v1.11 个人档案 / 缺勤预警默认近 30 天
     var monthAgo = new Date(today.getTime() - 30 * 24 * 3600 * 1000);
     ['#profile-from', '#warn-from'].forEach(function (sel) { $(sel).value = ymd(monthAgo, false); });
@@ -3544,8 +3693,8 @@
     function roleLabel(role) {
       var code = Number(role);
       if (code === 2) return '社长';
-      if (code === 3) return '指导教师';
-      return '普通成员';
+      if (code === 3) return '老师';
+      return '成员';
     }
 
     /* ---------------- v1.11 报表落地增强 ---------------- */
@@ -4281,8 +4430,8 @@
     async function load() {
       try {
         var rows = await request('/api/admin-account/list');
-        $('#admin-table').innerHTML = pageTable(['ID', '用户名', '姓名', '手机号', '权限', '状态', '操作'], rows || [], function (a) {
-          return '<tr><td>' + esc(a.id || a.userId) + '</td><td>' + esc(a.username) + '</td><td>' + esc(a.realName || '-') +
+        $('#admin-table').innerHTML = pageTable(['ID', '用户名（即登录名）', '手机号', '权限', '状态', '操作'], rows || [], function (a) {
+          return '<tr><td>' + esc(a.id || a.userId) + '</td><td>' + esc(a.username) +
             '</td><td>' + esc(a.phone || '-') + '</td><td>' + permissionChips(a.permissions) + '</td><td>' + badgeForStatus(a.status) +
             '</td><td class="actions">' +
             '<button class="small" data-act="edit" data-id="' + esc(a.id || a.userId) + '">编辑</button>' +
@@ -4317,10 +4466,11 @@
     function openAdminForm(row, done, options) {
       var groups = groupPermissions(options);
       var checked = permissionCheckedMap(row, options);
+      // v1.13：登录名就是用户名，同一个字段；不再让管理员填两遍名字。
       var baseFields = [
-        { name: 'username', label: '登录名', required: !row },
+        { name: 'username', label: '用户名（即登录名）', required: !row,
+          help: '管理员用它在 WebUI 登录；姓名不再单独填写，默认显示这个用户名' },
         { name: 'password', label: row ? '密码（留空表示不修改）' : '密码', type: 'password', required: !row },
-        { name: 'realName', label: '姓名', required: true },
         { name: 'phone', label: '手机号' },
         { name: 'status', label: '状态', type: 'select-number', options: [
           { value: '1', label: '启用' }, { value: '0', label: '禁用' }
@@ -4345,7 +4495,6 @@
         var form = $('#admin-form', root);
         if (!form.reportValidity()) return false;
         var payload = {
-          realName: (form.elements['realName'].value || '').trim(),
           phone: (form.elements['phone'].value || '').trim(),
           permissions: readPermissionSelection(root),
           status: Number(form.elements['status'].value)
@@ -4361,7 +4510,15 @@
         });
         toast('已保存');
         done();
-      }, '保存');
+      }, function (root) {
+        if (row) {
+          var nameInput = $('#admin-form [name=username]', root);
+          if (nameInput) {
+            nameInput.disabled = true;
+            nameInput.title = '用户名即登录名，创建后不可修改';
+          }
+        }
+      });
 
       bindPermissionMatrix(groups);
     }

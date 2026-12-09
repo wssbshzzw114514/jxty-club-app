@@ -160,7 +160,7 @@ class NotificationTest {
                 .andExpect(jsonPath("$.code").value(200));
 
         verify(notificationService).push(eq(USER), eq("apply"), eq("社团申请已通过"),
-                contains("飞盘社"), eq("/mine/manage"));
+                contains("飞盘社"), eq("/club"));
     }
 
     @Test

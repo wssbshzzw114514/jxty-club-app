@@ -144,6 +144,17 @@ class AdminAccountPermissionTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void realNameDefaultsToUsername() throws Exception {
+        String token = tokenOf(newSuper("op_no_real_name"));
+        mockMvc.perform(post(ADMIN_ACCOUNT)
+                        .header("token", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"m_no_name\",\"password\":\"123456\"}"))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.realName").value("m_no_name"));
+    }
+
+    @Test
     void permissionCatalogExposesEightKeys() throws Exception {
         String token = tokenOf(newSuper("op_catalog"));
 

@@ -18,7 +18,9 @@ public class AdminAccountParm {
     /** 密码（仅新建/重置时使用） */
     private String password;
 
-    /** 姓名 */
+    /**
+     * 姓名（v1.13 起可省略：管理员的用户名即姓名，未填时自动取用户名）
+     */
     private String realName;
 
     /** 手机号 */

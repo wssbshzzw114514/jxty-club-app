@@ -345,6 +345,85 @@ public class ReportController {
                 .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
+    /**
+     * v1.13：直接导出「每个社团每次出勤」的 xlsx，跳过手动生成报表/选择快照。
+     *
+     * <p>管理员可空 teamId 导全部社团；社长/教师只能导自己管理的社团。
+     * 文件名与工作簿标题都带社团名称 + 某年某月某日某时某分的出勤。
+     *
+     * @param teamId 社团ID（管理员可空=全部社团）
+     * @param from   开始日期
+     * @param to     结束日期
+     * @param userId 当前用户
+     * @param isAdmin 是否管理员
+     * @return xlsx 文件
+     */
+    @GetMapping("/attendance-export")
+    public org.springframework.http.ResponseEntity<byte[]> attendanceExport(
+            @RequestParam(required = false) Long teamId,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestAttribute(value = "userId", required = false) Long userId,
+            @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+        if (userId == null) {
+            return org.springframework.http.ResponseEntity.status(401).build();
+        }
+        boolean admin = isAdmin(isAdmin);
+        if (teamId != null && !admin && !permissionService.isAttendanceManager(userId, teamId)) {
+            return org.springframework.http.ResponseEntity.status(403).build();
+        }
+        if (teamId == null && !admin) {
+            return org.springframework.http.ResponseEntity.status(403).build();
+        }
+        Date fromDate = parseDate(from, false);
+        Date toDate = parseDate(to, true);
+        if (fromDate == null || toDate == null) {
+            return org.springframework.http.ResponseEntity.badRequest().build();
+        }
+
+        List<fun.wsss.web.team.entity.Team> teams;
+        if (teamId != null) {
+            fun.wsss.web.team.entity.Team team = teamService.getById(teamId);
+            teams = team == null ? List.of() : List.of(team);
+        } else {
+            teams = teamService.list();
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (fun.wsss.web.team.entity.Team team : teams) {
+            rows.addAll(reportService.sessionDetails(team.getId(), fromDate, toDate));
+        }
+
+        byte[] bytes;
+        try {
+            bytes = reportExportService.exportSessionAttendance(rows);
+        } catch (java.io.IOException e) {
+            return org.springframework.http.ResponseEntity.status(500).build();
+        }
+
+        String label = teamId != null ? safeName(teamNameOf(teamId)) : "全部社团";
+        String firstStart = rows.isEmpty() ? "" : str(rows.get(0).get("startTime"));
+        boolean oneSession = !rows.isEmpty() && rows.stream()
+                .allMatch(r -> java.util.Objects.equals(r.get("sessionId"), rows.get(0).get("sessionId")));
+        String fileName = oneSession && firstStart.length() >= 16
+                ? "出勤明细-" + label + "-" + chineseTime(firstStart) + ".xlsx"
+                : "出勤明细-" + label + "-" + ymd(fromDate) + "_" + ymd(toDate) + ".xlsx";
+        String encoded = java.net.URLEncoder.encode(fileName, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + encoded + "\"; filename*=UTF-8''" + encoded)
+                .contentType(org.springframework.http.MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(bytes);
+    }
+
+    /** 2026-12-09 16:05:00 → 2026年12月09日16时05分 */
+    private String chineseTime(String value) {
+        String[] day = value.substring(0, 10).split("-");
+        return day[0] + "年" + day[1] + "月" + day[2] + "日"
+                + value.substring(11, 13) + "时" + value.substring(14, 16) + "分";
+    }
+
     private String roleTextOf(Object role) {
         int code = role == null ? 0 : Integer.parseInt(String.valueOf(role));
         if (code == 2) {

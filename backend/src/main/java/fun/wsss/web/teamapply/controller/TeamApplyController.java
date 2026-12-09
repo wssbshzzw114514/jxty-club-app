@@ -179,42 +179,20 @@ public class TeamApplyController {
             return ResultUtils.error("该申请已处理");
         }
 
-        QueryWrapper<Team> sameName = new QueryWrapper<>();
-        sameName.lambda().eq(Team::getName, apply.getName());
-        if (teamService.count(sameName) > 0) {
-            return ResultUtils.error("已存在同名社团，请驳回后让申请人改名");
-        }
-
-        Team team = new Team();
-        team.setName(apply.getName());
-        team.setCategoryId(apply.getCategoryId());
-        team.setHasTop("0");
-        team.setCreateTime(new Date());
-        if (!teamService.save(team)) {
-            return ResultUtils.error("创建社团失败");
-        }
-
-        // 申请人直接成为社长，省得再手动加一次
-        Member member = new Member();
-        member.setTeamId(team.getId());
-        member.setUserId(apply.getApplicantId());
-        member.setRole(2);
-        member.setStatus(1);
-        member.setJoinTime(new Date());
-        memberService.save(member);
-
+        // v1.13：建社申请只做审批记录，不再自动建社团/自动任命社长。
+        // 每次成立社团都由管理员在「社团管理 → 新增社团」手动建立，
+        // 负责人（学生社长/指导老师）也按成员角色在社团详情里维护。
         apply.setStatus(1);
-        apply.setTeamId(team.getId());
         apply.setReviewId(userId);
         apply.setReviewTime(new Date());
         teamApplyService.updateById(apply);
 
         notificationService.push(apply.getApplicantId(), "apply",
                 "社团申请已通过",
-                "「" + apply.getName() + "」已成立，你现在是社长",
-                "/mine/manage");
+                "「" + apply.getName() + "」已通过审批，请等待管理员在后台创建社团",
+                "/club");
 
-        return ResultUtils.success("已通过，社团已创建");
+        return ResultUtils.success("已通过；请到「社团管理」手动新建社团");
     }
 
     /**
@@ -329,7 +307,7 @@ public class TeamApplyController {
     }
 
     /**
-     * 删除申请记录（管理员，仅待审或已驳回可删）
+     * 删除申请记录（管理员，v1.13 起所有状态均可删）
      *
      * @param id      申请ID
      * @param isAdmin 当前用户是否管理员
@@ -345,9 +323,7 @@ public class TeamApplyController {
         if (apply == null) {
             return ResultUtils.error("申请不存在");
         }
-        if (apply.getStatus() != null && apply.getStatus() == 1) {
-            return ResultUtils.error("已通过的申请不能删除，请直接管理对应社团");
-        }
+        // v1.13：审批通过也不会再自动建社团，因此任何状态的申请记录都能直接删除。
         return teamApplyService.removeById(id)
                 ? ResultUtils.success("已删除")
                 : ResultUtils.error("删除失败");

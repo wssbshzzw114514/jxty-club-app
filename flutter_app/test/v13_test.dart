@@ -80,6 +80,24 @@ void main() {
         true);
   });
 
+  test('v1.11 社长/老师只看到本社团申请，且能筛已处理记录', () async {
+    await login(1002, '李欣');
+    final ds = JoinApplyMockDataSource();
+    final all = await ds.list();
+    expect(all.isNotEmpty, true);
+    final firstTeam = all.first.teamId;
+    final mine = await ds.list(teamId: firstTeam);
+    expect(mine.every((a) => a.teamId == firstTeam), true);
+    final pending = await ds.list(teamId: firstTeam, status: 0);
+    if (pending.isNotEmpty) {
+      await ds.approve(pending.first.id);
+      final processed = (await ds.list(teamId: firstTeam))
+          .where((a) => a.status != 0)
+          .toList();
+      expect(processed.isNotEmpty, true);
+    }
+  });
+
   test('加入申请：重复待审被拒绝', () async {
     await login(1002, '李欣');
     final ds = JoinApplyMockDataSource();

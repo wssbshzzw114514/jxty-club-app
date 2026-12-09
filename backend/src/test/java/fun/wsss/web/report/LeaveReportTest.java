@@ -96,6 +96,21 @@ class LeaveReportTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void attendanceExportIsDirectWithoutReportSnapshot() throws Exception {
+        prepareSessionAndLeave();
+        String day = new SimpleDateFormat("yyyy-MM-dd").format(new Date());
+        String disposition = mockMvc.perform(get("/api/report/attendance-export")
+                        .param("teamId", String.valueOf(teamId))
+                        .param("from", day)
+                        .param("to", day)
+                        .header("token", adminToken()))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getHeader("Content-Disposition");
+        org.assertj.core.api.Assertions.assertThat(java.net.URLDecoder.decode(disposition, java.nio.charset.StandardCharsets.UTF_8))
+                .contains("出勤明细");
+    }
+
+    @Test
     void leaveApplyAndApproveFlow() throws Exception {
         Long sessionId = prepareSessionAndLeave();
 

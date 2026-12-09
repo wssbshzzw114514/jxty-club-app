@@ -94,8 +94,13 @@ public class AdminAccountController {
         String password = parm.getPassword() == null ? "" : parm.getPassword();
         String realName = parm.getRealName() == null ? "" : parm.getRealName().trim();
 
-        if (username.isEmpty() || password.isEmpty() || realName.isEmpty()) {
-            return ResultUtils.error("用户名、密码、姓名不能为空", StatusCode.BAD_REQUEST);
+        if (username.isEmpty() || password.isEmpty()) {
+            return ResultUtils.error("用户名、密码不能为空", StatusCode.BAD_REQUEST);
+        }
+        // v1.13：管理员的「登录名」和「用户名」是同一个字段；姓名不再是必填项，
+        // 未填时直接用用户名，列表与头像旁边显示的名字始终一致。
+        if (realName.isEmpty()) {
+            realName = username;
         }
         if (!username.matches("^[A-Za-z0-9_]{3,20}$")) {
             return ResultUtils.error("用户名只能包含 3-20 位字母、数字和下划线", StatusCode.BAD_REQUEST);

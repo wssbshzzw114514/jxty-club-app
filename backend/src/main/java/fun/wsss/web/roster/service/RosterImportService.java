@@ -196,7 +196,8 @@ public class RosterImportService {
                 sample.put("realName", row.realName);
                 sample.put("className", row.className);
                 sample.put("grade", grade);
-                sample.put("gender", row.gender);
+                String gender = RosterUtils.genderFromIdCard(row.idCard);
+                sample.put("gender", gender.isEmpty() ? row.gender : gender);
                 sample.put("phone", maskPhone(row.phone));
                 sample.put("hasIdCard", !row.idCard.isEmpty());
                 sample.put("status", status);
@@ -489,7 +490,12 @@ public class RosterImportService {
         if (!row.studentNo.isEmpty()) {
             target.setStudentNo(row.studentNo);
         }
-        if (!row.gender.isEmpty()) {
+        // v1.13：身份证里的顺序码（18 位第 17 位 / 15 位第 15 位）奇男偶女，
+        // 比 Excel 手填的性别可靠；识别不出来才保留表格里的性别列。
+        String genderFromCard = RosterUtils.genderFromIdCard(row.idCard);
+        if (!genderFromCard.isEmpty()) {
+            target.setGender(genderFromCard);
+        } else if (!row.gender.isEmpty()) {
             target.setGender(row.gender);
         }
         if (!row.phone.isEmpty()) {
