@@ -697,6 +697,26 @@ class _ProfileTabState extends State<ProfileTab> {
             subtitle: const Text('请假请凭云知校截图联系社团负责人，由负责人手动登记'),
           ),
         ],
+        // v1.10：学生按所属社团联系教师/社长；教师联系管理员；社长自助改号
+        if (!isStaff)
+          ListTile(
+            leading: const Icon(Icons.contact_support_outlined),
+            title: const Text('联系教师 / 社长'),
+            subtitle: const Text('按所属社团自动匹配，未配教师时回落社长'),
+            onTap: () => context.push('/me/contacts'),
+          ),
+        if (auth.userKind == 1)
+          ListTile(
+            leading: const Icon(Icons.admin_panel_settings_outlined),
+            title: const Text('联系管理员'),
+            onTap: () => context.push('/me/contacts/admins'),
+          ),
+        ListTile(
+          leading: const Icon(Icons.badge_outlined),
+          title: const Text('我的社长信息'),
+          subtitle: const Text('查看担任社长的社团、修改联系电话'),
+          onTap: () => context.push('/me/president'),
+        ),
         ListTile(
           leading: const Icon(Icons.lock_outline),
           title: const Text('修改密码'),

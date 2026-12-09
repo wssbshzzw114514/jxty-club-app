@@ -71,6 +71,13 @@ class _ManagerManageTabState extends State<ManagerManageTab> {
                       '审批学生的退团申请', () => context.push('/manager/quit-approvals')),
                   _entry(context, Icons.insights_outlined, '报表查询',
                       '按周期查看出勤报表', () => context.push('/manager/reports')),
+                  // v1.10：多社团场次 / 报表工具
+                  _entry(context, Icons.dashboard_customize_outlined, '多社团考勤',
+                      '跨社团筛选场次、只看进行中',
+                      () => context.push('/manager/multi-sessions')),
+                  _entry(context, Icons.table_chart_outlined, '报表工具',
+                      '逐人明细、个人档案、连续缺勤预警',
+                      () => context.push('/manager/report-tools')),
                 ]),
     );
   }

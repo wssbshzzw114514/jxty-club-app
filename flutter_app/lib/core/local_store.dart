@@ -11,6 +11,13 @@ class LocalStore {
 
   static const _key = 'v1.1_offline_state';
 
+  /// v1.10 新增集合（追平服务端 v1.9~v1.12.2）
+  static const v110ListKeys = <String>[
+    'gradeList', 'classList', 'graduateArchives', 'graduateBatches',
+    'contacts', 'adminContacts', 'presidents', 'teacherTeams',
+    'configSchema', 'sessionDetailRows', 'personProfiles', 'absenceWarnings',
+  ];
+
   SharedPreferences? _sp;
   // 构造时即有种子数据：即使调用方尚未 init()，各数据源也不会读到空集合
   Map<String, dynamic> _state = _seed();
@@ -82,6 +89,22 @@ class LocalStore {
   List<Map<String, dynamic>> get quitApplies => _list('quitApplies');
   /// v1.8 已删除社团归档集合（删除后可找回）
   List<Map<String, dynamic>> get archives => _list('archives');
+  /// v1.10 年级 / 班级名单
+  List<Map<String, dynamic>> get gradeList => _list('gradeList');
+  List<Map<String, dynamic>> get classList => _list('classList');
+  /// v1.10 毕业归档与批次
+  List<Map<String, dynamic>> get graduateArchives => _list('graduateArchives');
+  List<Map<String, dynamic>> get graduateBatches => _list('graduateBatches');
+  /// v1.10 联系方式 / 社长 / 教师多社团
+  List<Map<String, dynamic>> get contacts => _list('contacts');
+  List<Map<String, dynamic>> get adminContacts => _list('adminContacts');
+  List<Map<String, dynamic>> get presidents => _list('presidents');
+  List<Map<String, dynamic>> get teacherTeams => _list('teacherTeams');
+  /// v1.10 配置目录 / 报表明细
+  List<Map<String, dynamic>> get configSchema => _list('configSchema');
+  List<Map<String, dynamic>> get sessionDetailRows => _list('sessionDetailRows');
+  List<Map<String, dynamic>> get personProfiles => _list('personProfiles');
+  List<Map<String, dynamic>> get absences => _list('absenceWarnings');
   Map<String, dynamic> get configs =>
       (_state['configs'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
 
@@ -105,6 +128,7 @@ class LocalStore {
       'sessions', 'records', 'leaves', 'reports', 'categories', 'teachers',
       'teamApplies', 'accounts', 'classes', 'admins',
       'joinApplies', 'quitApplies', 'archives',
+      ...v110ListKeys,
     ];
     for (final k in listKeys) {
       _state.putIfAbsent(k, () => <dynamic>[]);
@@ -168,34 +192,34 @@ class LocalStore {
          'createTime': '2025-09-01 08:00:00'},
       ],
       'roster': <Map<String, dynamic>>[
-        {'id': 1, 'className': '计算机2401', 'realName': '张明',
+        {'id': 1, 'className': '计算机2401', 'realName': '张明', 'studentNo': 'S0001',
          'idCard': '360101200901010011', 'phone': '13800000101', 'userId': 1001,
          'status': 1, 'createTime': t},
-        {'id': 2, 'className': '计算机2401', 'realName': '李欣',
+        {'id': 2, 'className': '计算机2401', 'realName': '李欣', 'studentNo': 'S0002',
          'idCard': '360101200901010012', 'phone': '13800000102', 'userId': 1002,
          'status': 1, 'createTime': t},
-        {'id': 3, 'className': '数控2302', 'realName': '王浩',
+        {'id': 3, 'className': '数控2302', 'realName': '王浩', 'studentNo': 'S0003',
          'idCard': '360101200901010013', 'phone': '13800000103', 'userId': 1003,
          'status': 1, 'createTime': t},
-        {'id': 1101, 'className': '数控2302', 'realName': '陈雨',
+        {'id': 1101, 'className': '数控2302', 'realName': '陈雨', 'studentNo': 'S0004',
          'idCard': '360101200901011015', 'phone': '13800001101', 'userId': 1101,
          'status': 1, 'createTime': t},
-        {'id': 1102, 'className': '计算机2402', 'realName': '刘洋',
+        {'id': 1102, 'className': '计算机2402', 'realName': '刘洋', 'studentNo': 'S0005',
          'idCard': '360101200802022026', 'phone': '13800001102', 'userId': 1102,
          'status': 1, 'createTime': t},
-        {'id': 1103, 'className': '计算机2402', 'realName': '周敏',
+        {'id': 1103, 'className': '计算机2402', 'realName': '周敏', 'studentNo': 'S0006',
          'idCard': '360101200903033031', 'phone': '13800001103', 'userId': 1103,
          'status': 1, 'createTime': t},
-        {'id': 1104, 'className': '会计2401', 'realName': '吴磊',
+        {'id': 1104, 'className': '会计2401', 'realName': '吴磊', 'studentNo': 'S0007',
          'idCard': '360101200704044045', 'phone': '13800001104', 'userId': 1104,
          'status': 1, 'createTime': t},
-        {'id': 1105, 'className': '会计2401', 'realName': '郑爽',
+        {'id': 1105, 'className': '会计2401', 'realName': '郑爽', 'studentNo': 'S0008',
          'idCard': '360101200805055050', 'phone': '13800001105', 'userId': 1105,
          'status': 1, 'createTime': t},
-        {'id': 1106, 'className': '计算机2401', 'realName': '孙浩',
+        {'id': 1106, 'className': '计算机2401', 'realName': '孙浩', 'studentNo': 'S0009',
          'idCard': '360101200906066066', 'phone': '13800001106', 'userId': 1106,
          'status': 0, 'createTime': t},
-        {'id': 1107, 'className': '数控2302', 'realName': '何静',
+        {'id': 1107, 'className': '数控2302', 'realName': '何静', 'studentNo': 'S0010',
          'idCard': '360101201007077073', 'phone': '13800001107', 'userId': 1107,
          'status': 1, 'createTime': t},
       ],
@@ -209,19 +233,19 @@ class LocalStore {
       'teams': <Map<String, dynamic>>[
         {'id': 1, 'teamName': '程序设计社团', 'categoryId': 1, 'categoryName': '学术科技',
          'intro': '面向全校同学的程序设计兴趣社团，定期举办算法训练与项目实战。',
-         'memberCount': 3, 'createTime': '2025-09-10 10:00:00'},
+         'memberCount': 3, 'studentLeader': '张明', 'advisor': '李老师', 'createTime': '2025-09-10 10:00:00'},
         {'id': 2, 'teamName': '篮球协会', 'categoryId': 4, 'categoryName': '体育竞技',
          'intro': '校内篮球爱好者聚集地，每周三、五下午集训。',
-         'memberCount': 1, 'createTime': '2025-09-12 15:00:00'},
+         'memberCount': 1, 'studentLeader': '王浩', 'advisor': '李老师', 'createTime': '2025-09-12 15:00:00'},
         {'id': 3, 'teamName': '吉他社', 'categoryId': 2, 'categoryName': '文化艺术',
          'intro': '弹唱与交流，零基础也能加入。',
-         'memberCount': 1, 'createTime': '2025-09-15 09:30:00'},
+         'memberCount': 1, 'studentLeader': '', 'advisor': '王老师', 'createTime': '2025-09-15 09:30:00'},
         {'id': 11, 'teamName': '摄影社', 'categoryId': 1, 'categoryName': '学术科技',
          'intro': '光影记录校园生活，定期组织外拍与作品交流会。',
-         'memberCount': 1, 'createTime': '2025-09-18 10:00:00'},
+         'memberCount': 1, 'studentLeader': '周敏', 'advisor': '', 'createTime': '2025-09-18 10:00:00'},
         {'id': 12, 'teamName': '青年志愿者协会', 'categoryId': 3, 'categoryName': '公益实践',
          'intro': '参与校园与社区志愿服务，传递青春正能量。',
-         'memberCount': 1, 'createTime': '2025-09-19 10:00:00'},
+         'memberCount': 1, 'studentLeader': '郑爽', 'advisor': '', 'createTime': '2025-09-19 10:00:00'},
         {'id': 13, 'teamName': '辩论社', 'categoryId': 2, 'categoryName': '文化艺术',
          'intro': '以辩会友，锻炼逻辑表达与临场思辨能力。',
          'memberCount': 0, 'createTime': '2025-09-20 10:00:00'},
@@ -319,7 +343,7 @@ class LocalStore {
         {'id': 101, 'teamId': 1, 'teamName': '程序设计社团', 'title': '第 7 周例行考勤',
          'code': '483920', 'qrToken': 'offline-101-2026-11-25T19:15:00',
          'serverTime': '2026-11-25 19:00:00', 'startTime': '2026-11-25 19:00:00',
-         'expireTime': '2026-11-25 19:15:00', 'lateMinutes': 5, 'status': 0},
+         'expireTime': '2026-11-25 19:15:00', 'lateMinutes': 5, 'status': 1},
         {'id': 102, 'teamId': 1, 'teamName': '程序设计社团', 'title': '第 8 周例行考勤',
          'code': '112233', 'qrToken': 'offline-102-2026-11-27T19:30:00',
          'serverTime': '2026-11-27 19:00:00', 'startTime': '2026-11-27 19:00:00',
@@ -384,6 +408,78 @@ class LocalStore {
            {'userId': 1003, 'nickName': '王浩', 'shouldAttend': 2, 'attended': 1,
             'absent': 1, 'late': 0, 'leave': 1, 'rate': 50.0},
          ]},
+      ],
+      // ---- v1.10 种子：追平服务端 v1.9~v1.12.2 ----
+      'gradeList': <Map<String, dynamic>>[
+        {'grade': '25级', 'classCount': 2, 'studentCount': 4, 'source': 'roster'},
+        {'grade': '24级', 'classCount': 2, 'studentCount': 4, 'source': 'roster'},
+        {'grade': '23级', 'classCount': 1, 'studentCount': 3, 'source': 'roster'},
+      ],
+      'classList': <Map<String, dynamic>>[
+        {'id': 1, 'grade': '24级', 'name': '计算机2401', 'studentCount': 3},
+        {'id': 2, 'grade': '24级', 'name': '计算机2402', 'studentCount': 2},
+        {'id': 3, 'grade': '23级', 'name': '数控2302', 'studentCount': 3},
+        {'id': 4, 'grade': '24级', 'name': '会计2401', 'studentCount': 2},
+      ],
+      'graduateArchives': <Map<String, dynamic>>[],
+      'graduateBatches': <Map<String, dynamic>>[],
+      'contacts': <Map<String, dynamic>>[
+        {'teamId': 1, 'realName': '李老师', 'phone': '13800000001',
+         'role': '指导教师', 'teamName': '程序设计社团',
+         'tip': '如有考勤或社团问题，请联系指导教师。'},
+      ],
+      'adminContacts': <Map<String, dynamic>>[
+        {'realName': '系统管理员', 'phone': '13800000000', 'role': '管理员'},
+      ],
+      'presidents': <Map<String, dynamic>>[
+        {'memberId': 2, 'userId': 1001, 'realName': '张明', 'username': 'stu_1',
+         'phone': '13800000101', 'className': '计算机2401',
+         'teamNames': '程序设计社团、吉他社', 'createTime': t},
+        {'memberId': 4, 'userId': 1003, 'realName': '王浩', 'username': 'stu_3',
+         'phone': '13800000103', 'className': '数控2302',
+         'teamNames': '篮球协会', 'createTime': t},
+      ],
+      'teacherTeams': <Map<String, dynamic>>[
+        {'memberId': 1, 'teacherId': 301, 'username': 'teacher', 'teamId': 1, 'teamName': '程序设计社团'},
+        {'memberId': 6, 'teacherId': 2101, 'username': 'teacher_wang', 'teamId': 3, 'teamName': '吉他社'},
+        {'memberId': 7, 'teacherId': 2101, 'username': 'teacher_wang', 'teamId': 4, 'teamName': '摄影社'},
+        {'memberId': 8, 'teacherId': 2102, 'username': 'teacher_zhao', 'teamId': 5, 'teamName': '青年志愿者协会'},
+        {'memberId': 9, 'teacherId': 2103, 'username': 'teacher_li', 'teamId': 2, 'teamName': '篮球协会'},
+      ],
+      'configSchema': <Map<String, dynamic>>[
+        {'key': 'home.welcome', 'name': '首页欢迎语', 'group': '首页与公告',
+         'type': 'textarea', 'value': '欢迎回来，愿社团生活丰富多彩！'},
+        {'key': 'notice.marquee', 'name': '公告跑马灯', 'group': '首页与公告',
+         'type': 'text', 'value': '12 月社团文化节即将开幕，欢迎踊跃报名。'},
+        {'key': 'report.enabled', 'name': '启用自动报表', 'group': '业务开关',
+         'type': 'switch', 'value': true},
+        {'key': 'report.periodType', 'name': '生成周期', 'group': '业务开关',
+         'type': 'select', 'value': 'daily',
+         'options': [
+           {'value': 'daily', 'label': '每天'},
+           {'value': 'weekly', 'label': '每周'},
+           {'value': 'monthly', 'label': '每月'},
+         ]},
+      ],
+      'sessionDetailRows': <Map<String, dynamic>>[
+        {'sessionId': 101, 'sessionNo': 'S101', 'teamName': '程序设计社团',
+         'sessionName': '第 7 周例行考勤', 'startTime': '2026-11-25 19:00:00',
+         'className': '计算机2401', 'realName': '张明', 'phone': '13800000101',
+         'role': '社长', 'status': 1, 'checkinTime': '2026-11-25 19:02:11', 'method': 'qr'},
+        {'sessionId': 101, 'sessionNo': 'S101', 'teamName': '程序设计社团',
+         'sessionName': '第 7 周例行考勤', 'startTime': '2026-11-25 19:00:00',
+         'className': '计算机2401', 'realName': '李欣', 'phone': '13800000102',
+         'role': '成员', 'status': 2, 'checkinTime': '2026-11-25 19:08:40', 'method': 'code'},
+        {'sessionId': 101, 'sessionNo': 'S101', 'teamName': '程序设计社团',
+         'sessionName': '第 7 周例行考勤', 'startTime': '2026-11-25 19:00:00',
+         'className': '数控2302', 'realName': '王浩', 'phone': '13800000103',
+         'role': '成员', 'status': 4},
+      ],
+      'personProfiles': <Map<String, dynamic>>[],
+      'absenceWarnings': <Map<String, dynamic>>[
+        {'realName': '王浩', 'className': '数控2302', 'phone': '13800000103',
+         'role': '成员', 'streak': 3, 'lastAttend': '2026-11-18 19:01:00',
+         'totalSessions': 4},
       ],
       'configs': <String, dynamic>{
         'carousel.0': _carouselPlaceholder,

@@ -12,6 +12,7 @@ import '../datasources/admin_account_datasource.dart';
 import '../datasources/apply_datasources.dart';
 import '../datasources/browse_datasources.dart';
 import '../datasources/manage_datasources.dart';
+import '../datasources/v110_datasources.dart';
 
 /// 后端探测结果：成功时带服务端版本，失败时带可读原因
 class ProbeResult {
@@ -63,6 +64,13 @@ class Repos {
   /// v1.3 加入/退出社团申请
   static late JoinApplyDataSource joinApply;
   static late QuitApplyDataSource quitApply;
+
+  /// v1.10 追平服务端 v1.9~v1.12.2 的能力
+  static late RosterV110DataSource rosterV110;
+  static late OrgV110DataSource orgV110;
+  static late AttendanceV110DataSource attendanceV110;
+  static late ReportV110DataSource reportV110;
+  static late ConfigV110DataSource configV110;
 
   /// 当前实际生效的数据源是否为离线内置测试数据
   static bool isOffline = false;
@@ -201,6 +209,11 @@ class Repos {
     adminAccount = AdminAccountMockDataSource();
     joinApply = JoinApplyMockDataSource();
     quitApply = QuitApplyMockDataSource();
+    rosterV110 = RosterV110MockDataSource(LocalStore.instance);
+    orgV110 = OrgV110MockDataSource(LocalStore.instance);
+    attendanceV110 = AttendanceV110MockDataSource(LocalStore.instance);
+    reportV110 = ReportV110MockDataSource(LocalStore.instance);
+    configV110 = ConfigV110MockDataSource(LocalStore.instance);
   }
 
   /// 当前使用的 API 客户端（离线模式下为 null）。
@@ -228,5 +241,10 @@ class Repos {
     adminAccount = AdminAccountApiDataSource(api);
     joinApply = JoinApplyApiDataSource(api);
     quitApply = QuitApplyApiDataSource(api);
+    rosterV110 = RosterV110ApiDataSource(api);
+    orgV110 = OrgV110ApiDataSource(api);
+    attendanceV110 = AttendanceV110ApiDataSource(api);
+    reportV110 = ReportV110ApiDataSource(api);
+    configV110 = ConfigV110ApiDataSource(api);
   }
 }

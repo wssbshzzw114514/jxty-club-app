@@ -650,8 +650,11 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
                                 onSelected: (v) {
                                   if (v == 'edit') _edit(t);
                                   if (v == 'delete') _delete(t);
+                                  if (v == 'teams') context.push(
+                                      '/admin/teacher-teams/${t.id}?name=${Uri.encodeComponent(t.realName)}');
                                 },
                                 itemBuilder: (_) => const [
+                                  PopupMenuItem(value: 'teams', child: Text('绑定社团')),
                                   PopupMenuItem(value: 'edit', child: Text('编辑信息')),
                                   PopupMenuItem(value: 'delete', child: Text('删除')),
                                 ],
@@ -1374,6 +1377,25 @@ class AdminMoreTab extends StatelessWidget {
       if (Session.hasPermission('config'))
         _entry(context, Icons.schedule_outlined, '报表周期配置', 'cron 与周期类型',
             '/admin/report-schedule'),
+      // v1.10：追平服务端 v1.9~v1.12.2 的新增能力
+      if (Session.hasPermission('roster'))
+        _entry(context, Icons.class_outlined, '班级名单', '按年级维护班级、批量删除与导入',
+            '/admin/class-list'),
+      if (Session.hasPermission('roster'))
+        _entry(context, Icons.archive_outlined, '毕业归档', '批量归档、批次恢复、导出与彻底删除',
+            '/admin/graduate'),
+      if (Session.hasPermission('roster'))
+        _entry(context, Icons.healing_outlined, '孤儿数据体检', '清理花名册遗留的账号/成员/签到',
+            '/admin/orphans'),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.category_outlined, '社团分类管理', '自由增删分类，重名拦截',
+            '/admin/categories'),
+      if (Session.hasPermission('team'))
+        _entry(context, Icons.manage_accounts_outlined, '社长管理', '任命、调岗、免职与自助改号',
+            '/admin/presidents'),
+      if (Session.hasPermission('config'))
+        _entry(context, Icons.tune_outlined, '系统配置（图形化）', '按配置目录渲染控件，立即生成报表',
+            '/admin/config-schema'),
     ];
     return Scaffold(
       appBar: AppBar(title: const Text('更多')),

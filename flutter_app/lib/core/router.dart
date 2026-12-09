@@ -13,6 +13,7 @@ import '../views/manager/manager_tabs.dart';
 import '../views/shells.dart';
 import '../views/student/student_subpages.dart';
 import '../views/student/student_tabs.dart';
+import '../views/v110/v110_pages.dart';
 import 'session.dart';
 
 /// 管理端路径 → 所需权限 key（未列入的路径不做模块级校验）
@@ -23,6 +24,12 @@ String? adminModuleFor(String loc) {
   // 报表周期配置归 config，需先于 /admin/report 前缀判断
   if (loc == '/admin/config' || loc == '/admin/report-schedule') return 'config';
   if (loc.startsWith('/admin/report')) return 'report';
+  // v1.10 新页面权限映射
+  if (loc == '/admin/class-list' || loc == '/admin/graduate' ||
+      loc == '/admin/orphans') return 'roster';
+  if (loc == '/admin/categories' || loc == '/admin/presidents' ||
+      loc.startsWith('/admin/teacher-teams/')) return 'team';
+  if (loc == '/admin/config-schema') return 'config';
   return null;
 }
 
@@ -191,8 +198,24 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         ),
         // v1.4：场次报表（每次开课的签到情况）
         GoRoute(
-            path: '/manager/sessions',
-            builder: (_, __) => const SessionReportPage()),
+          path: '/manager/sessions',
+          builder: (_, __) => const SessionReportPage()),
+        // v1.10：多社团场次 / 报表工具 / 联系方式 / 社长自助
+        GoRoute(
+            path: '/manager/multi-sessions',
+            builder: (_, __) => const MultiSessionPage()),
+        GoRoute(
+            path: '/manager/report-tools',
+            builder: (_, __) => const ReportToolsPage()),
+        GoRoute(
+            path: '/me/contacts',
+            builder: (_, __) => const ContactPage()),
+        GoRoute(
+            path: '/me/contacts/admins',
+            builder: (_, __) => const ContactPage(adminMode: true)),
+        GoRoute(
+            path: '/me/president',
+            builder: (_, __) => const MyPresidentPage()),
         GoRoute(
           path: '/report/session/:id',
           builder: (_, s) => SessionDetailReportPage(
@@ -219,6 +242,32 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
           builder: (_, s) =>
               ReportDetailPage(reportId: int.parse(s.pathParameters['id']!)),
         ),
+        // v1.10：班级名单 / 毕业归档 / 分类 / 社长 / 教师多社团 / 配置目录 / 孤儿体检
+        GoRoute(
+            path: '/admin/class-list',
+            builder: (_, __) => const ClassListPage()),
+        GoRoute(
+            path: '/admin/graduate',
+            builder: (_, __) => const GraduateArchivePage()),
+        GoRoute(
+            path: '/admin/categories',
+            builder: (_, __) => const CategoryManagePage()),
+        GoRoute(
+            path: '/admin/presidents',
+            builder: (_, __) => const PresidentManagePage()),
+        GoRoute(
+          path: '/admin/teacher-teams/:id',
+          builder: (_, s) => TeacherTeamsPage(
+            teacherId: int.parse(s.pathParameters['id']!),
+            teacherName: s.uri.queryParameters['name'] ?? '教师',
+          ),
+        ),
+        GoRoute(
+            path: '/admin/config-schema',
+            builder: (_, __) => const ConfigSchemaPage()),
+        GoRoute(
+            path: '/admin/orphans',
+            builder: (_, __) => const OrphanCheckPage()),
       ],
       errorBuilder: (_, __) => const Scaffold(
         body: Center(child: Text('页面不存在')),

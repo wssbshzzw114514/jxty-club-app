@@ -13,6 +13,7 @@ import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
 import '../../viewmodels/student_viewmodels.dart';
 import '../widgets/common.dart';
+import '../v110/v110_pages.dart' show markdownBody;
 
 /// 社团详情
 class ClubDetailPage extends StatefulWidget {
@@ -99,6 +100,10 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
                                       _team!.categoryName ?? '未分类')),
                             ]),
                             Text('${_team!.memberCount} 名成员 · 创建于 ${_team!.createTime ?? '-'}',
+                                style: Theme.of(context).textTheme.bodySmall),
+                            // v1.10：服务端 v1.11.1 起按 member.role 实时反查
+                            const SizedBox(height: 4),
+                            Text('学生社长：${_team!.studentLeader ?? '无'} · 指导老师：${_team!.advisor ?? '无'}',
                                 style: Theme.of(context).textTheme.bodySmall),
                             const SizedBox(height: 12),
                             Text(_team!.intro ?? '暂无简介'),
@@ -306,7 +311,7 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
                             '${n.startTime ?? '-'} ~ ${n.endTime ?? '-'}'),
                         _infoRow(Icons.place_outlined, '地点', n.location ?? '-'),
                         const Divider(height: 24),
-                        Text(n.content ?? '暂无详情'),
+                        markdownBody(context, n.content),
                       ],
                     ),
                   ),

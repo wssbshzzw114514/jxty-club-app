@@ -1,4 +1,5 @@
 // 数据模型：契约 §1 基座 + §2 新增接口的 fromJson 建模
+part 'models_v110.dart';
 /// 通用分页结构（基座）：{records,total,size,current,pages}
 class PageData<T> {
   final List<T> records;
@@ -223,6 +224,9 @@ class Team {
   final String? intro;
   final int memberCount;
   final String? createTime;
+  /// v1.10：服务端 v1.11.1 起按 member.role 实时反查（2 学生社长 / 3 指导教师）
+  final String? studentLeader;
+  final String? advisor;
 
   Team({
     required this.id,
@@ -233,6 +237,8 @@ class Team {
     this.intro,
     this.memberCount = 0,
     this.createTime,
+    this.studentLeader,
+    this.advisor,
   });
 
   factory Team.fromJson(Map<String, dynamic> json) => Team(
@@ -244,6 +250,8 @@ class Team {
         intro: json['intro']?.toString(),
         memberCount: json['memberCount'] as int? ?? 0,
         createTime: json['createTime']?.toString(),
+        studentLeader: json['studentLeader']?.toString(),
+        advisor: json['advisor']?.toString(),
       );
 }
 
@@ -387,6 +395,8 @@ class RosterStudent {
   final int id;
   final String className;
   final String realName;
+  /// v1.9 服务端新增学号字段
+  final String? studentNo;
   final String? phone;
   final int status; // 1 启用 / 0 停用
   final String? createTime;
@@ -400,6 +410,7 @@ class RosterStudent {
     required this.id,
     required this.className,
     required this.realName,
+    this.studentNo,
     this.phone,
     this.status = 1,
     this.createTime,
@@ -413,6 +424,7 @@ class RosterStudent {
         id: json['id'] as int? ?? 0,
         className: (json['className'] ?? '').toString(),
         realName: (json['realName'] ?? '').toString(),
+        studentNo: json['studentNo']?.toString(),
         phone: json['phone']?.toString(),
         status: json['status'] as int? ?? 1,
         createTime: json['createTime']?.toString(),
