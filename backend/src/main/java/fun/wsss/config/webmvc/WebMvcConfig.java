@@ -158,9 +158,13 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/api/report/**",
                         "/api/config/**",
                         "/api/audit/**",
-                        "/api/admin-account/**"
+                        "/api/admin-account/**",
+                        // v1.14 P0-01：数据管理接口此前未纳入本拦截器，导致「仅超管」形同虚设。
+                        // access-info 是公开的部署诊断接口，保持排除。
+                        "/api/webui/**"
                 )
-                .excludePathPatterns("/api/user/login", "/api/user/register");
+                .excludePathPatterns("/api/user/login", "/api/user/register",
+                        "/api/webui/access-info");
     }
 
     @Override

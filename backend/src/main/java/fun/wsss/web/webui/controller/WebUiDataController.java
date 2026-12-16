@@ -3,6 +3,7 @@ package fun.wsss.web.webui.controller;
 import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
+import fun.wsss.web.permission.PermissionCatalog;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.service.UserService;
 import fun.wsss.web.webui.service.DangerTokenService;
@@ -53,8 +54,9 @@ public class WebUiDataController {
      * 数据模块清单（管理员）：前端渲染“要导出/导入/重置哪些数据”的勾选项
      */
     @GetMapping("/data-modules")
-    public ResultVo modules(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+    public ResultVo modules(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                            @RequestAttribute(value = "userId", required = false) Long userId) {
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
@@ -65,8 +67,9 @@ public class WebUiDataController {
      * 当前业务数据概览（管理员）：重置前先看清楚会被清掉什么
      */
     @GetMapping("/data-overview")
-    public ResultVo overview(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+    public ResultVo overview(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                             @RequestAttribute(value = "userId", required = false) Long userId) {
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
@@ -80,8 +83,9 @@ public class WebUiDataController {
      */
     @GetMapping("/data-export")
     public ResultVo export(@RequestParam(value = "modules", required = false) String modules,
-                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                           @RequestAttribute(value = "userId", required = false) Long userId) {
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
@@ -101,12 +105,19 @@ public class WebUiDataController {
     public ResultVo dangerToken(@RequestBody(required = false) Map<String, String> body,
                                 @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
                                 @RequestAttribute(value = "userId", required = false) Long userId) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
         String action = body == null ? null : body.get("action");
         String phrase = body == null ? null : body.get("phrase");
+        // v1.14 P1-03：必须携带 verify-password 成功后签发的一次性密码凭据。
+        // 只有固定口令 + 管理员 token 是不够的（那两者都可被绕过/复用）。
+        String proof = body == null ? null : body.get("proof");
+        if (proof == null || proof.isBlank()
+                || !dangerTokenService.consumePasswordProof(proof.trim(), userId)) {
+            return ResultUtils.error("请先在上方完成管理员密码校验", StatusCode.FORBIDDEN);
+        }
         if (action == null || action.isBlank()) {
             return ResultUtils.error("缺少操作类型", StatusCode.BAD_REQUEST);
         }
@@ -138,7 +149,7 @@ public class WebUiDataController {
     public ResultVo reset(@RequestBody(required = false) Map<String, Object> body,
                           @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
                           @RequestAttribute(value = "userId", required = false) Long userId) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
@@ -167,7 +178,7 @@ public class WebUiDataController {
     public ResultVo importData(@RequestBody(required = false) Map<String, Object> body,
                                @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
                                @RequestAttribute(value = "userId", required = false) Long userId) {
-        ResultVo forbidden = checkAdmin(isAdmin);
+        ResultVo forbidden = checkAdmin(isAdmin, userId);
         if (forbidden != null) {
             return forbidden;
         }
@@ -225,9 +236,17 @@ public class WebUiDataController {
         return list;
     }
 
-    private ResultVo checkAdmin(Integer isAdmin) {
-        if (isAdmin == null || isAdmin != 1) {
+    /**
+     * 数据管理接口统一收口到超级管理员：token 里的 isAdmin 只做第一道粗筛，
+     * 真正以数据库中的 is_super 为准（普通管理员 isAdmin=1 也必须被拒）。
+     */
+    private ResultVo checkAdmin(Integer isAdmin, Long userId) {
+        if (isAdmin == null || isAdmin != 1 || userId == null) {
             return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
+        }
+        User current = userService.getById(userId);
+        if (current == null || !PermissionCatalog.isSuper(current)) {
+            return ResultUtils.error("数据管理仅超级管理员可执行", StatusCode.FORBIDDEN);
         }
         return null;
     }

@@ -518,6 +518,16 @@ public class ReportService {
      * @return {persons:[{userId, nickName, className, phone}], records:[场次逐人明细]}
      */
     public Map<String, Object> personProfile(String keyword, Date from, Date to, int limit) {
+        return personProfile(keyword, from, to, limit, null);
+    }
+
+    /**
+     * v1.14 P1-04：带社团数据范围限制的重载。
+     *
+     * @param allowedTeamIds 可见社团集合；null 表示管理员可见全部
+     */
+    public Map<String, Object> personProfile(String keyword, Date from, Date to, int limit,
+                                             Set<Long> allowedTeamIds) {
         Map<String, Object> result = new LinkedHashMap<>();
         List<Map<String, Object>> persons = new ArrayList<>();
         List<Map<String, Object>> records = new ArrayList<>();
@@ -562,7 +572,28 @@ public class ReportService {
         List<Long> userIds = new ArrayList<>(uniqueUsers.keySet());
         QueryWrapper<Member> memberQuery = new QueryWrapper<>();
         memberQuery.lambda().in(Member::getUserId, userIds).eq(Member::getStatus, 1);
+        if (allowedTeamIds != null) {
+            if (allowedTeamIds.isEmpty()) {
+                result.put("summary", new LinkedHashMap<String, Object>());
+                return result;
+            }
+            // v1.14 P1-04：非管理员只能看自己管理的社团，member / 场次 / 请假都按此收窄。
+            memberQuery.lambda().in(Member::getTeamId, allowedTeamIds);
+        }
         List<Member> memberships = memberService.list(memberQuery);
+        if (allowedTeamIds != null) {
+            memberships = memberships.stream()
+                    .filter(m -> m.getTeamId() != null && allowedTeamIds.contains(m.getTeamId()))
+                    .collect(Collectors.toList());
+            Set<Long> visibleUserIds = memberships.stream()
+                    .map(Member::getUserId).collect(Collectors.toSet());
+            uniqueUsers.keySet().retainAll(visibleUserIds);
+            if (uniqueUsers.isEmpty()) {
+                result.put("summary", new LinkedHashMap<String, Object>());
+                return result;
+            }
+            userIds = new ArrayList<>(uniqueUsers.keySet());
+        }
 
         Map<Long, String[]> identityCache = new HashMap<>();
         Map<Long, String> nameCache = new HashMap<>();

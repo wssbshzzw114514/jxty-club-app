@@ -36,10 +36,23 @@ public class DangerTokenService {
     public static final String ACTION_IMPORT_DATA = "import-data";
     public static final String ACTION_DELETE_TEAM = "delete-team";
 
+    /** 密码二次确认凭据的动作名（不对外暴露为可签发动作，仅供 verify-password 成功后内部签发） */
+    public static final String ACTION_PASSWORD_VERIFY = "password-verify";
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
     private final Map<String, Entry> tokens = new ConcurrentHashMap<>();
+
+    /**
+     * 最近一次「密码二次确认成功」的时间戳（按用户）。
+     *
+     * <p>用于删除社团 / 彻底删归档这类高危但无需一次性令牌的接口：
+     * 前端 confirmDanger 已统一先调 verify-password，服务端据此认定调用者刚刚校验过密码；
+     * 纯 API 绕过则没有这个时间戳，直接被拒。窗口 120 秒，够用户完成一次弹窗操作。
+     */
+    private final Map<Long, Long> passwordVerifiedAt = new ConcurrentHashMap<>();
+    private static final long PASSWORD_WINDOW_MILLIS = 120_000L;
 
     private static final class Entry {
         final String action;
@@ -107,5 +120,33 @@ public class DangerTokenService {
     public int size() {
         cleanup();
         return tokens.size();
+    }
+
+    /**
+     * 密码校验成功后签发一次性凭据（P1-03）。
+     *
+     * <p>仅由 {@code /api/user/verify-password} 在密码匹配后调用；客户端拿到后必须在
+     * {@code /api/webui/danger-token} 请求里原样带回，服务端核对并消费后才能签出高危令牌。
+     * 这样「拿到管理员 token 就跳过密码确认」的路径被堵死。
+     */
+    public String issuePasswordProof(Long userId) {
+        if (userId != null) {
+            passwordVerifiedAt.put(userId, System.currentTimeMillis());
+        }
+        return issue(ACTION_PASSWORD_VERIFY, userId);
+    }
+
+    /** 该用户最近 120 秒内是否成功校验过密码（高危删除的服务端确认） */
+    public boolean recentlyPasswordVerified(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        Long at = passwordVerifiedAt.get(userId);
+        return at != null && System.currentTimeMillis() - at <= PASSWORD_WINDOW_MILLIS;
+    }
+
+    /** 校验并消费密码凭据；action 固定为 password-verify */
+    public boolean consumePasswordProof(String proof, Long userId) {
+        return consume(proof, ACTION_PASSWORD_VERIFY, userId);
     }
 }

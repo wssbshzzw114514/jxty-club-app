@@ -44,9 +44,48 @@ public abstract class AbstractIntegrationTest {
         return jwtUtils.generateToken(userId, "u" + userId, isAdmin);
     }
 
-    /** 管理员 token（admin 校验只看 token 里的 isAdmin，无需库中存在该用户） */
+    /**
+     * 超级管理员 token（v1.14 起数据管理 / 高危接口按 DB 校验 isSuper，
+     * 这里确保测试库里真实存在一个超管用户，而不是只靠 token 里的 isAdmin 声明）
+     */
     protected String adminToken() {
+        User superAdmin = userService.getById(1L);
+        if (superAdmin == null) {
+            superAdmin = new User();
+            superAdmin.setUserId(1L);
+            superAdmin.setUsername("admin");
+            superAdmin.setNickname("系统管理员");
+            superAdmin.setPassword("123456");
+            superAdmin.setStatus(1);
+            superAdmin.setIsAdmin(1);
+            superAdmin.setIsSuper(1);
+            superAdmin.setUserKind(2);
+            superAdmin.setPermissions("*");
+            userService.save(superAdmin);
+        } else {
+            superAdmin.setIsAdmin(1);
+            superAdmin.setIsSuper(1);
+            superAdmin.setUserKind(2);
+            superAdmin.setStatus(1);
+            superAdmin.setPermissions("*");
+            userService.updateById(superAdmin);
+        }
         return jwtUtils.generateToken(1L, "admin", 1);
+    }
+
+    /** v1.14 P1-06：高危删除前先走密码确认（服务端记 120 秒窗口） */
+    protected void confirmAdminPassword() {
+        try {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .post("/api/user/verify-password")
+                            .header("token", adminToken())
+                            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                            .content("{\"password\":\"123456\"}"))
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                            .jsonPath("$.code").value(200));
+        } catch (Exception e) {
+            throw new IllegalStateException("确认管理员密码失败", e);
+        }
     }
 
     protected User newUser(String username, String nickname) {

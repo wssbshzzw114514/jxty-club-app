@@ -179,6 +179,13 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
           builder: (_, s) =>
               SessionPage(sessionId: int.parse(s.pathParameters['id']!)),
         ),
+        // v1.12 BUG-01：学生请假申请入口（LeaveApplyPage 此前是死代码，无路由）
+        GoRoute(
+            path: '/leave/apply',
+            builder: (_, __) => const LeaveApplyPage()),
+        GoRoute(
+            path: '/leave/mine',
+            builder: (_, __) => const MyLeaveRecordsPage()),
         GoRoute(
             path: '/manager/approvals',
             builder: (_, __) => const LeaveApprovalPage()),

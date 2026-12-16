@@ -48,7 +48,7 @@ public final class RosterUtils {
         if (idCard == null) {
             return "";
         }
-        String value = idCard.trim();
+        String value = idCard.trim().toUpperCase(java.util.Locale.ROOT);
         if (!value.matches("^\\d{17}[\\dX]$")) {
             // 早期 15 位身份证
             if (!value.matches("^\\d{15}$")) {

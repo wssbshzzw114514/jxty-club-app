@@ -460,8 +460,11 @@
         toast('请输入管理员密码', 'err');
         return false;
       }
-      await request('/api/user/verify-password', { method: 'POST', body: { password: pwd } });
-      await opts.action();
+      // v1.14 P1-03：密码校验成功后服务端返回一次性凭据，后续高危动作必须携带
+      state.passwordProof = (await request('/api/user/verify-password', {
+        method: 'POST', body: { password: pwd }
+      })).proof || '';
+      await opts.action(state.passwordProof);
       return true;
     }, opts.confirmText || '确认执行');
 
@@ -4857,10 +4860,10 @@
             '本次将清空并重建所选模块：' + esc(moduleNames(keys)) + '。此操作不可撤销，超管账号会被保留。',
           requireText: '导入数据',
           confirmText: '校验密码并继续',
-          action: async function () {
+          action: async function (proof) {
             var danger = await request('/api/webui/danger-token', {
               method: 'POST',
-              body: { action: 'import-data', phrase: '重置数据' }
+              body: { action: 'import-data', phrase: '重置数据', proof: proof }
             });
             await request('/api/webui/data-import', {
               method: 'POST',
@@ -4885,10 +4888,10 @@
           '如需留底请先「导出所选」。',
         requireText: '重置数据',
         confirmText: '校验密码并继续',
-        action: async function () {
+        action: async function (proof) {
           var danger = await request('/api/webui/danger-token', {
             method: 'POST',
-            body: { action: 'reset-data', phrase: '重置数据' }
+            body: { action: 'reset-data', phrase: '重置数据', proof: proof }
           });
           await request('/api/webui/data-reset', {
             method: 'POST',

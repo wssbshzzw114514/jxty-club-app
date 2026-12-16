@@ -341,9 +341,17 @@ class _ManualTab extends StatelessWidget {
             subtitle: Text(m.checked ? '已签（${m.checkinTime ?? ''}）' : '未签到'),
             trailing: m.checked
                 ? Chip(
-                    label: Text(m.status == 2 ? '迟到' : '出勤'),
+                    label: Text(m.status == 3
+                        ? '请假'
+                        : m.status == 2
+                            ? '迟到'
+                            : '出勤'),
                     labelStyle: TextStyle(
-                        color: m.status == 2 ? Colors.orange : Colors.green),
+                        color: m.status == 3
+                            ? Colors.purple
+                            : m.status == 2
+                                ? Colors.orange
+                                : Colors.green),
                   )
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     TextButton(
@@ -353,6 +361,11 @@ class _ManualTab extends StatelessWidget {
                     TextButton(
                       onPressed: () => vm.manualMark(m.userId, 2),
                       child: const Text('迟到'),
+                    ),
+                    // v1.12 BUG-01：手动点名补上「请假」，与 attendanceBadge 3 对齐
+                    TextButton(
+                      onPressed: () => vm.manualMark(m.userId, 3),
+                      child: const Text('请假'),
                     ),
                   ]),
           );

@@ -403,6 +403,26 @@ public class ReportExportService {
                     .orderByAsc(AttendanceReportItem::getId);
             List<AttendanceReportItem> items = reportItemMapper.selectList(query);
             Map<Long, Integer> roles = rolesOf(report.getTeamId());
+            // v1.14 P2-11：成员汇总数字从当前逐人明细实时重算，不读 summary_json 快照。
+            // 与「社团汇总 / 场次汇总 / 场次明细」三张表保持同一口径。
+            List<Map<String, Object>> details = sessionDetailsOf(report);
+            Map<Long, long[]> recomputed = new LinkedHashMap<>();
+            for (Map<String, Object> d : details) {
+                long uidRaw = num(d.get("userId"));
+                if (uidRaw <= 0) continue;
+                Long uid = uidRaw;
+                long[] counts = recomputed.computeIfAbsent(uid, k -> new long[5]);
+                counts[0]++; // shouldAttend
+                int status = toInt(d.get("status")) == null ? 0 : toInt(d.get("status"));
+                if (status == 1 || status == 2) {
+                    counts[1]++; // attended
+                    if (status == 2) counts[3]++; // late
+                } else if (status == 3) {
+                    counts[2]++; // absent
+                } else if (status == 4) {
+                    counts[4]++; // leave
+                }
+            }
             for (AttendanceReportItem item : items) {
                 Row row = sheet.createRow(rowIndex++);
                 int c = 0;
@@ -413,12 +433,18 @@ public class ReportExportService {
                 setCell(row, c++, item.getNickName(), styles.body);
                 setCell(row, c++, item.getPhone(), styles.body);
                 setCell(row, c++, ReportService.roleText(roles.get(item.getUserId())), styles.body);
-                setCell(row, c++, value(item.getShouldAttend()), styles.body);
-                setCell(row, c++, value(item.getAttended()), styles.body);
-                setCell(row, c++, value(item.getAbsent()), styles.body);
-                setCell(row, c++, value(item.getLate()), styles.body);
-                setCell(row, c++, value(item.getLeave()), styles.body);
-                setCell(row, c, item.getRate() == null ? "0.0%" : rateText(item.getRate()), styles.body);
+                long[] counts = recomputed.get(item.getUserId());
+                long should = counts == null ? value(item.getShouldAttend()) : counts[0];
+                long attended = counts == null ? value(item.getAttended()) : counts[1];
+                long absent = counts == null ? value(item.getAbsent()) : counts[2];
+                long late = counts == null ? value(item.getLate()) : counts[3];
+                long leave = counts == null ? value(item.getLeave()) : counts[4];
+                setCell(row, c++, should, styles.body);
+                setCell(row, c++, attended, styles.body);
+                setCell(row, c++, absent, styles.body);
+                setCell(row, c++, late, styles.body);
+                setCell(row, c++, leave, styles.body);
+                setCell(row, c, should == 0 ? "0.0%" : rateText(attended, should), styles.body);
             }
         }
         autoSize(sheet, header.length);

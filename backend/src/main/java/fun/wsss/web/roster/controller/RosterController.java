@@ -387,6 +387,11 @@ public class RosterController {
         String idCard = trim(body.get("idCard"));
         String phone = trim(body.get("phone"));
         String semester = trim(body.get("semester"));
+        // v1.14 P2-10：与批量导入口径一致——有合法身份证时按第 17 位回填性别
+        String genderFromCard = RosterUtils.genderFromIdCard(idCard);
+        if (!genderFromCard.isEmpty()) {
+            gender = genderFromCard;
+        }
 
         if (className.isEmpty() || realName.isEmpty()) {
             return ResultUtils.error("班级、姓名不能为空");
@@ -473,6 +478,11 @@ public class RosterController {
         String idCard = trim(body.get("idCard"));
         String phone = trim(body.get("phone"));
         String semester = trim(body.get("semester"));
+        // v1.14 P2-10：编辑时如带身份证，同样按身份证回填性别（与补录/批量导入一致）
+        String genderFromCard = RosterUtils.genderFromIdCard(idCard);
+        if (!genderFromCard.isEmpty()) {
+            gender = genderFromCard;
+        }
         if (className.isEmpty() || realName.isEmpty()) {
             return ResultUtils.error("班级、姓名不能为空");
         }

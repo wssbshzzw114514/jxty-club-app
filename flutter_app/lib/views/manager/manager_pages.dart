@@ -380,11 +380,9 @@ class _SignupListPageState extends State<SignupListPage> {
               leading: CircleAvatar(child: Text(m.nickName.characters.first)),
               title: Text(m.nickName),
               subtitle: Text(m.joinTime ?? ''),
-              trailing: FilledButton.tonal(
-                onPressed: () =>
-                    showTip(context, '已核销 ${m.nickName}（联调期接入）'),
-                child: const Text('核销'),
-              ),
+              // BUG-05 / D12：核销需报名记录 ID，当前名单模型未携带；
+              // 在接口契约补齐前下线假按钮，避免给用户「已核销」的错误反馈。
+              trailing: const Icon(Icons.check_circle_outline, size: 18),
             );
           },
         ),
@@ -590,11 +588,20 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
   }
 
   Future<void> _exportCsv(ReportDetail d) async {
-    final buf = StringBuffer();
-    buf.writeln('姓名,应到,实到,缺勤,迟到,请假,出勤率');
+    // BUG-16：UTF-8 BOM + CSV 字段转义，避免 Excel 打开中文乱码 / 逗号列错位
+    String cell(String v) =>
+        '"${v.replaceAll('"', '""')}"';
+    final buf = StringBuffer('\uFEFF姓名,应到,实到,缺勤,迟到,请假,出勤率\r\n');
     for (final it in d.items) {
-      buf.writeln(
-          '${it.nickName},${it.shouldAttend},${it.attended},${it.absent},${it.late},${it.leave},${it.rate}%');
+      buf.writeln([
+        cell(it.nickName),
+        it.shouldAttend,
+        it.attended,
+        it.absent,
+        it.late,
+        it.leave,
+        '${it.rate}%',
+      ].join(','));
     }
     try {
       final dir = await getTemporaryDirectory();
@@ -614,8 +621,8 @@ class _ReportDetailPageState extends State<ReportDetailPage> {
     final d = vm.detail;
     return Scaffold(
       appBar: AppBar(title: const Text('报表明细')),
-      // v1.4：导出仅平台管理员可见（学生/社长不显示导出）
-      floatingActionButton: (d == null || Session.userKind != 2)
+      // BUG-19：社长/教师也可导出本人社团报表（服务端按 managedTeamIds 收窄）
+      floatingActionButton: d == null
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _exportCsv(d),
@@ -969,10 +976,10 @@ class _BatchAddMemberSheetState extends State<_BatchAddMemberSheet> {
               const SizedBox(width: 12),
               Expanded(
                 child: SegmentedButton<int>(
+                  // BUG-03：批量添加的是花名册学生，role=3 是教师专属（服务端会 400 拒绝）
                   segments: const [
                     ButtonSegment(value: 0, label: Text('普通成员')),
                     ButtonSegment(value: 2, label: Text('社长')),
-                    ButtonSegment(value: 3, label: Text('指导教师')),
                   ],
                   selected: {_role},
                   onSelectionChanged: (v) => setState(() => _role = v.first),

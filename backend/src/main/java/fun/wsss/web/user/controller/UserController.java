@@ -12,6 +12,7 @@ import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.permission.PermissionCatalog;
+import fun.wsss.web.webui.service.DangerTokenService;
 import fun.wsss.web.user.entity.*;
 import fun.wsss.web.user.service.UserService;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -41,17 +42,20 @@ public class UserController {
     private final PasswordEncoder passwordEncoder;
     private final TokenBlacklist tokenBlacklist;
     private final LoginAttemptService loginAttemptService;
+    private final DangerTokenService dangerTokenService;
 
     public UserController(UserService userService,
                           JwtUtils jwtUtils,
                           PasswordEncoder passwordEncoder,
                           TokenBlacklist tokenBlacklist,
-                          LoginAttemptService loginAttemptService) {
+                          LoginAttemptService loginAttemptService,
+                          DangerTokenService dangerTokenService) {
         this.userService = userService;
         this.jwtUtils = jwtUtils;
         this.passwordEncoder = passwordEncoder;
         this.tokenBlacklist = tokenBlacklist;
         this.loginAttemptService = loginAttemptService;
+        this.dangerTokenService = dangerTokenService;
     }
 
     private static boolean isBcrypt(String password) {
@@ -212,8 +216,24 @@ public class UserController {
         if (user == null) {
             return ResultUtils.error("用户不存在");
         }
-        user.setPassword(null);
-        return ResultUtils.success("查询成功", user);
+        // v1.14 P2-15：只下发前端展示需要的字段，密码哈希 / 密保答案 / 权限集合不下发
+        Map<String, Object> vo = new HashMap<>();
+        vo.put("userId", user.getUserId());
+        vo.put("username", user.getUsername());
+        vo.put("nickname", user.getNickname());
+        vo.put("sex", user.getSex());
+        vo.put("phone", user.getPhone());
+        vo.put("avatar", user.getAvatar());
+        vo.put("status", user.getStatus());
+        vo.put("isAdmin", user.getIsAdmin());
+        int kind = UserKindUtils.resolve(user);
+        vo.put("userKind", kind);
+        vo.put("isSuper", PermissionCatalog.isSuper(user) ? 1 : 0);
+        vo.put("permissions", PermissionCatalog.loginPermissions(user));
+        vo.put("securityQuestion", user.getSecurityQuestion());
+        vo.put("bindStatus", user.getBindStatus());
+        vo.put("mustChangePwd", user.getMustChangePwd());
+        return ResultUtils.success("查询成功", vo);
     }
 
     /**
@@ -227,9 +247,15 @@ public class UserController {
         if (StringUtils.isEmpty(user.getPassword())) {
             return ResultUtils.error("密码不能为空");
         }
-        if (user.getUserKind() == null) {
-            user.setUserKind(UserKindUtils.KIND_STUDENT);
-        }
+        // v1.14 P0-02：此接口只允许建学生账号；管理员/教师账号走各自专用入口，
+        // 杜绝通过 body 夹带 isSuper/permissions 直接建出超管。
+        user.setUserKind(UserKindUtils.KIND_STUDENT);
+        user.setIsAdmin(0);
+        user.setIsSuper(0);
+        user.setStatus(1);
+        user.setPermissions(null);
+        user.setSecurityQuestion(null);
+        user.setSecurityAnswerHash(null);
         // v1.10.2：只在同类型账号内判重（同名教师与管理员可共存）
         QueryWrapper<User> duplicate = new QueryWrapper<>();
         duplicate.lambda().eq(User::getUsername, user.getUsername())
@@ -538,6 +564,9 @@ public class UserController {
         loginAttemptService.onSuccess(attemptKey);
         Map<String, Object> data = new HashMap<>();
         data.put("ok", true);
+        // v1.14 P1-03：签发一次性密码凭据。danger-token 必须携带它，
+        // 否则「拿到管理员 token 就等于通过密码确认」的绕过路径依然成立。
+        data.put("proof", dangerTokenService.issuePasswordProof(userId));
         return ResultUtils.success("校验通过", data);
     }
 
@@ -549,11 +578,23 @@ public class UserController {
      */
     @PutMapping
     public ResultVo edit(@RequestBody User user) {
-        // 留空表示不修改密码；只有明文新密码才需要重新加密
-        if (StringUtils.isNotEmpty(user.getPassword()) && !isBcrypt(user.getPassword())) {
-            user.setPassword(passwordEncoder.encode(user.getPassword()));
+        // v1.14 P0-02：白名单更新。调用方可传任意字段，但只有以下字段会真正落库；
+        // isSuper / permissions / userKind / status / isAdmin 等提权字段一律丢弃。
+        // 全局 update-strategy=not_empty，未赋值的字段不会被写入，越权字段自然失效。
+        if (user == null || user.getUserId() == null) {
+            return ResultUtils.error("缺少用户ID", StatusCode.BAD_REQUEST);
         }
-        if (userService.updateById(user)) {
+        User safe = new User();
+        safe.setUserId(user.getUserId());
+        safe.setNickname(user.getNickname());
+        safe.setPhone(user.getPhone());
+        safe.setSex(user.getSex());
+        String password = user.getPassword();
+        if (StringUtils.isNotEmpty(password) && !isBcrypt(password)) {
+            password = passwordEncoder.encode(password);
+        }
+        safe.setPassword(password);
+        if (userService.updateById(safe)) {
             return ResultUtils.success("编辑成功");
         }
         return ResultUtils.error("编辑失败");
@@ -566,7 +607,19 @@ public class UserController {
      * @return 状态
      */
     @DeleteMapping("/{userId}")
-    public ResultVo delete(@PathVariable("userId") Long userId) {
+    public ResultVo delete(@PathVariable("userId") Long userId,
+                           @RequestAttribute(value = "userId", required = false) Long operatorId) {
+        // v1.14 P0-02：管理员账号（尤其超管）不得通过普通用户接口删除，
+        // 必须走 /api/admin-account/** 的专用流程（那里有超管与自删保护）。
+        User target = userService.getById(userId);
+        if (target == null) {
+            return ResultUtils.error("用户不存在");
+        }
+        int kind = UserKindUtils.resolve(target);
+        if (kind == UserKindUtils.KIND_TEACHER || kind == UserKindUtils.KIND_ADMIN) {
+            return ResultUtils.error("教师与管理员账号请到「教师管理 / 管理员账号」中删除",
+                    StatusCode.FORBIDDEN);
+        }
         if (userService.removeById(userId)) {
             return ResultUtils.success("删除成功");
         }

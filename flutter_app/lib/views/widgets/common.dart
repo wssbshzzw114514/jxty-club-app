@@ -17,7 +17,28 @@ class LoadingView extends StatelessWidget {
       ]));
 }
 
-/// 错误/空态视图，带重试
+/// 空态视图（BUG-11/D7）：与错误态视觉区分，不显示重试按钮
+class EmptyView extends StatelessWidget {
+  final String message;
+  final IconData icon;
+  const EmptyView({super.key, required this.message, this.icon = Icons.inbox_outlined});
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 48, color: Theme.of(context).colorScheme.outline),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(message,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ]),
+      );
+}
+
+/// 错误视图，带重试
 class ErrorView extends StatelessWidget {
   final String message;
   final VoidCallback? onRetry;

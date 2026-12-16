@@ -59,6 +59,7 @@ public class TeamController {
     private final StudentRosterMapper studentRosterMapper;
     private final StudentAccountService studentAccountService;
     private final fun.wsss.web.user.mapper.UserMapper userMapper;
+    private final fun.wsss.web.webui.service.DangerTokenService dangerTokenService;
 
     public TeamController(TeamService teamService, TeamMapper teamMapper,
                           TeamArchiveService teamArchiveService,
@@ -66,7 +67,8 @@ public class TeamController {
                           MemberMapper memberMapper,
                           StudentRosterMapper studentRosterMapper,
                           StudentAccountService studentAccountService,
-                          fun.wsss.web.user.mapper.UserMapper userMapper) {
+                          fun.wsss.web.user.mapper.UserMapper userMapper,
+                          fun.wsss.web.webui.service.DangerTokenService dangerTokenService) {
         this.teamService = teamService;
         this.teamMapper = teamMapper;
         this.teamArchiveService = teamArchiveService;
@@ -75,6 +77,20 @@ public class TeamController {
         this.studentRosterMapper = studentRosterMapper;
         this.studentAccountService = studentAccountService;
         this.userMapper = userMapper;
+        this.dangerTokenService = dangerTokenService;
+    }
+
+    /**
+     * v1.14 P1-06：高危删除的服务端二次确认。
+     *
+     * <p>WebUI/APP 的 confirmDanger 统一先调 verify-password，服务端记录 120 秒窗口；
+     * 纯 API 绕过（只拿 token、没校验密码）在这里被拦下。
+     */
+    private ResultVo requireRecentPassword(Long userId) {
+        if (!dangerTokenService.recentlyPasswordVerified(userId)) {
+            return ResultUtils.error("请先完成管理员密码二次确认", StatusCode.FORBIDDEN);
+        }
+        return null;
     }
 
     /**
@@ -165,6 +181,10 @@ public class TeamController {
         if (team == null) {
             return ResultUtils.error("社团不存在");
         }
+        ResultVo forbidden = requireRecentPassword(userId);
+        if (forbidden != null) {
+            return forbidden;
+        }
         Map<String, Object> counts = teamArchiveService.archiveAndPurge(id, userId);
         return ResultUtils.success("已删除社团「" + team.getName() + "」（可在已删除社团中找回）", counts);
     }
@@ -231,10 +251,15 @@ public class TeamController {
      * @return 结果
      */
     @DeleteMapping("/archive/{archiveId}")
-    public ResultVo purgeArchive(@PathVariable("archiveId") Long archiveId) {
+    public ResultVo purgeArchive(@PathVariable("archiveId") Long archiveId,
+                                 @RequestAttribute(value = "userId", required = false) Long userId) {
         TeamArchive archive = teamArchiveMapper.selectById(archiveId);
         if (archive == null) {
             return ResultUtils.error("归档记录不存在");
+        }
+        ResultVo forbidden = requireRecentPassword(userId);
+        if (forbidden != null) {
+            return forbidden;
         }
         return teamArchiveService.purgeArchive(archiveId)
                 ? ResultUtils.success("归档记录已彻底删除")
@@ -254,6 +279,10 @@ public class TeamController {
         List<Integer> ids = body == null ? null : body.get("ids");
         if (ids == null || ids.isEmpty()) {
             return ResultUtils.error("请选择要删除的社团");
+        }
+        ResultVo forbidden = requireRecentPassword(userId);
+        if (forbidden != null) {
+            return forbidden;
         }
         int deleted = 0;
         for (Integer rawId : ids) {

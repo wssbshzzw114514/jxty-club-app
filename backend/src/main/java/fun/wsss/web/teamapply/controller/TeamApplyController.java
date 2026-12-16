@@ -99,7 +99,11 @@ public class TeamApplyController {
         apply.setName(name);
         Object categoryId = body.get("categoryId");
         if (categoryId != null && !String.valueOf(categoryId).isBlank()) {
-            apply.setCategoryId(Long.valueOf(String.valueOf(categoryId)));
+            try {
+                apply.setCategoryId(Long.valueOf(String.valueOf(categoryId).trim()));
+            } catch (NumberFormatException e) {
+                return ResultUtils.error("社团分类格式不正确", StatusCode.BAD_REQUEST);
+            }
         }
         apply.setReason(body.get("reason") == null ? null : String.valueOf(body.get("reason")));
         apply.setApplicantId(userId);

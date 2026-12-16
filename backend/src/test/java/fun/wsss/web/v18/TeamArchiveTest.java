@@ -70,6 +70,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
         session.setCreateTime(new Date());
         sessionMapper.insert(session);
 
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200));
 
@@ -104,6 +105,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
         User user = newUser("res_u1", "恢复成员");
         newMember(team.getId(), user.getUserId(), 0);
 
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200));
 
@@ -131,6 +133,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
     @Test
     void archivedListIsVisibleForAdminOnly() throws Exception {
         Team team = newTeam("待恢复社");
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200));
 
@@ -147,6 +150,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
         Team t1 = newTeam("批量归档A");
         Team t2 = newTeam("批量归档B");
 
+        confirmAdminPassword();
         mockMvc.perform(post("/api/team/batch-delete")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -161,6 +165,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
     @Test
     void restoreTwiceIsRejected() throws Exception {
         Team team = newTeam("只可恢复一次");
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()));
         TeamArchive archive = teamArchiveMapper.selectOne(
                 new QueryWrapper<TeamArchive>().lambda().eq(TeamArchive::getTeamId, team.getId()));
@@ -180,6 +185,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
     @Test
     void restoreWithDuplicateNameIsRejected() throws Exception {
         Team team = newTeam("重名冲突社");
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()));
         TeamArchive archive = teamArchiveMapper.selectOne(
                 new QueryWrapper<TeamArchive>().lambda().eq(TeamArchive::getTeamId, team.getId()));
@@ -206,6 +212,7 @@ class TeamArchiveTest extends AbstractIntegrationTest {
         report.setPeriodType("custom");
         reportMapper.insert(report);
 
+        confirmAdminPassword();
         mockMvc.perform(delete("/api/team/" + team.getId()).header("token", adminToken()));
         TeamArchive archive = teamArchiveMapper.selectOne(
                 new QueryWrapper<TeamArchive>().lambda().eq(TeamArchive::getTeamId, team.getId()));

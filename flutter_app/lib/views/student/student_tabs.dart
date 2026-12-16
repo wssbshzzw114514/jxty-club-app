@@ -624,11 +624,23 @@ class _ProfileTabState extends State<ProfileTab> {
       ),
     );
     if (ok == true && mounted) {
+      if (newCtrl.text.trim().length < 8) {
+        showTip(context, '新密码至少 8 位', error: true);
+        return;
+      }
       try {
-        // 基座 /api/user/password（PUT），body 为新旧密码
-        showTip(context, '密码修改接口将在联调期启用');
+        final api = Repos.apiClient;
+        if (api == null) {
+          showTip(context, '离线演示模式不支持修改密码', error: true);
+          return;
+        }
+        await api.put('/api/user/password', data: {
+          'oldPassword': oldCtrl.text,
+          'newPassword': newCtrl.text.trim(),
+        });
+        if (mounted) showTip(context, '密码已修改');
       } catch (e) {
-        showTip(context, e.toString(), error: true);
+        if (mounted) showTip(context, e.toString(), error: true);
       }
     }
   }
@@ -690,11 +702,17 @@ class _ProfileTabState extends State<ProfileTab> {
             title: const Text('我的考勤记录'),
             onTap: () => context.push('/me/attendance'),
           ),
-          // v1.3：移除内置请假申请，改为引导截图联系社团负责人
+          // v1.12 BUG-01：恢复请假申请入口（服务端接口完整，v1.3 隐藏后链路断裂）
           ListTile(
             leading: const Icon(Icons.event_busy_outlined),
-            title: const Text('请假说明'),
-            subtitle: const Text('请假请凭云知校截图联系社团负责人，由负责人手动登记'),
+            title: const Text('请假申请'),
+            subtitle: const Text('提交后由社长 / 指导教师审批'),
+            onTap: () => context.push('/leave/apply'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.history_edu_outlined),
+            title: const Text('我的请假记录'),
+            onTap: () => context.push('/leave/mine'),
           ),
         ],
         // v1.10：学生按所属社团联系教师/社长；教师联系管理员；社长自助改号
@@ -711,12 +729,14 @@ class _ProfileTabState extends State<ProfileTab> {
             title: const Text('联系管理员'),
             onTap: () => context.push('/me/contacts/admins'),
           ),
-        ListTile(
-          leading: const Icon(Icons.badge_outlined),
-          title: const Text('我的社长信息'),
-          subtitle: const Text('查看担任社长的社团、修改联系电话'),
-          onTap: () => context.push('/me/president'),
-        ),
+        // BUG-15：仅学生身份且确实管理社团时显示「我的社长信息」
+        if (auth.userKind == 0 && vm.myTeams.isNotEmpty)
+          ListTile(
+            leading: const Icon(Icons.badge_outlined),
+            title: const Text('我的社长信息'),
+            subtitle: const Text('查看担任社长的社团、修改联系电话'),
+            onTap: () => context.push('/me/president'),
+          ),
         ListTile(
           leading: const Icon(Icons.lock_outline),
           title: const Text('修改密码'),

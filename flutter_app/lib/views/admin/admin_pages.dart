@@ -95,7 +95,7 @@ class _AdminWorkbenchTabState extends State<AdminWorkbenchTab> {
                             FilledButton(
                                 onPressed: () async {
                                   await vm.approve(a.id);
-                                  if (context.mounted) showTip(context, '已通过');
+                                  if (context.mounted) showTip(context, '审批已通过，请到「社团管理」手动新建社团');
                                 },
                                 child: const Text('通过')),
                           ]),
@@ -537,22 +537,15 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
   }
 
   Future<void> _delete(Teacher t) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除教师'),
-        content: Text('确定删除「${t.realName}」吗？删除后该账号将无法登录。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除')),
-        ],
-      ),
+    // BUG-04：删除教师与删除社团采用同一档防护（输入姓名 + 密码）
+    final ok = await confirmDanger(
+      context,
+      title: '删除教师',
+      message: '即将删除「${t.realName}」，该账号将无法登录，关联的社团指导关系也会解除。',
+      requireText: t.realName,
+      confirmLabel: '校验密码并删除',
     );
-    if (ok == true && mounted) {
+    if (ok && mounted) {
       final vm = context.read<TeacherViewModel>();
       final err = await vm.remove(t.id);
       if (mounted) showTip(context, err ?? '已删除', error: err != null);
@@ -561,22 +554,14 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
 
   Future<void> _deleteSelected() async {
     if (_selected.isEmpty) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('批量删除教师'),
-        content: Text('确定删除选中的 ${_selected.length} 位教师吗？'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除')),
-        ],
-      ),
+    final ok = await confirmDanger(
+      context,
+      title: '批量删除教师',
+      message: '即将删除选中的 ${_selected.length} 位教师，账号将无法登录。',
+      requireText: '删除${_selected.length}位教师',
+      confirmLabel: '校验密码并删除',
     );
-    if (ok == true && mounted) {
+    if (ok && mounted) {
       final vm = context.read<TeacherViewModel>();
       final err = await vm.batchRemove(_selected.toList());
       if (mounted) {
@@ -818,22 +803,15 @@ class _RosterPageState extends State<RosterPage> {
   }
 
   Future<void> _deleteStudent(RosterStudent s) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除学生'),
-        content: Text('确定删除「${s.className} · ${s.realName}」吗？删除后该生无法再核验登录。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('取消')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除')),
-        ],
-      ),
+    // BUG-04：删除学生统一走高危确认（输入姓名 + 密码）
+    final ok = await confirmDanger(
+      context,
+      title: '删除学生',
+      message: '即将删除「${s.className} · ${s.realName}」，该生账号与社团成员关系会被一并清理。',
+      requireText: s.realName,
+      confirmLabel: '校验密码并删除',
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     final err = await context.read<RosterViewModel>().deleteStudent(s.id);
     if (mounted) showTip(context, err ?? '已删除', error: err != null);
   }
@@ -896,8 +874,21 @@ class _RosterPageState extends State<RosterPage> {
   }
 
   Future<void> _downloadTemplate() async {
-    // 模板下载走 /api/roster/template（浏览器/下载器打开）
-    showTip(context, '模板下载：/api/roster/template（联调期接入下载）');
+    // BUG-07：复用服务端 /api/roster/template，下载后交给系统分享/保存
+    final api = Repos.apiClient;
+    if (api == null) {
+      showTip(context, '离线演示模式不支持下载模板', error: true);
+      return;
+    }
+    try {
+      final bytes = await api.download('/api/roster/template');
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/花名册导入模板.xlsx');
+      await file.writeAsBytes(bytes, flush: true);
+      await Share.shareXFiles([XFile(file.path)], text: '花名册导入模板');
+    } catch (e) {
+      if (mounted) showTip(context, '模板下载失败：$e', error: true);
+    }
   }
 
   Future<void> _addStudent() async {
@@ -1660,7 +1651,7 @@ class _TeamApplyListPageState extends State<TeamApplyListPage> {
                                     onPressed: () async {
                                       await vm.approve(a.id);
                                       if (context.mounted) {
-                                        showTip(context, '已通过');
+                                        showTip(context, '审批已通过，请到「社团管理」手动新建社团');
                                       }
                                     },
                                     child: const Text('通过')),

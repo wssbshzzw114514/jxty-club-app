@@ -50,10 +50,11 @@ public class PermissionService {
                 .eq(Member::getUserId, userId)
                 .eq(Member::getTeamId, teamId)
                 .eq(Member::getStatus, 1)
+                // v1.14 P2-12：同一 (team,user) 可能同时留下 role=0 与 role=2 两行 status=1，
+                // LIMIT 1 取到 role=0 会误判无权限。由 DB 过滤管理角色再取任一行。
+                .in(Member::getRole, 2, 3)
                 .last("LIMIT 1");
         Member member = memberService.getOne(query);
-        // 角色过滤放在 Java 侧：member 同一 (team,user) 可能有多行历史记录，
-        // 且便于复用基座 ClubAuthService 的语义
         return member != null && member.getRole() != null
                 && (member.getRole() == 2 || member.getRole() == 3);
     }
@@ -81,6 +82,7 @@ public class PermissionService {
                 .eq(Member::getUserId, userId)
                 .eq(Member::getTeamId, teamId)
                 .eq(Member::getStatus, 1)
+                .in(Member::getRole, 2, 3)
                 .last("LIMIT 1");
         Member member = memberService.getOne(query);
         return member != null && member.getRole() != null

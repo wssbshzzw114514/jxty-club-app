@@ -220,6 +220,11 @@ public class ReportController {
         if (!admin && managed.isEmpty()) {
             return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
         }
+        if (!admin && teamId == null) {
+            // v1.14 P1-04：不传 teamId 时原实现会返回全校成员的逐人明细。
+            // 非管理员强制收窄到本人管理的社团，避免越权查看姓名/班级/手机号。
+            return ResultUtils.error("请指定要查询的社团", StatusCode.BAD_REQUEST);
+        }
         if (teamId != null && !admin && !managed.contains(teamId)) {
             return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
         }
@@ -462,7 +467,8 @@ public class ReportController {
             return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
         }
         boolean admin = isAdmin(isAdmin);
-        if (!admin && managedTeamIds(userId).isEmpty()) {
+        Set<Long> managed = admin ? null : managedTeamIds(userId);
+        if (!admin && managed.isEmpty()) {
             return ResultUtils.error("没有权限执行该操作", StatusCode.FORBIDDEN);
         }
         if (StringUtils.isEmpty(keyword) || keyword.trim().length() < 1) {
@@ -482,7 +488,7 @@ public class ReportController {
             return ResultUtils.error("时间范围不正确");
         }
         return ResultUtils.success("查询成功",
-                reportService.personProfile(keyword, fromDate, toDate, 500));
+                reportService.personProfile(keyword, fromDate, toDate, 500, managed));
     }
 
     /**

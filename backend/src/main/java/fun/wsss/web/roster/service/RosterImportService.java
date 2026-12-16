@@ -39,7 +39,7 @@ import java.util.regex.Pattern;
 public class RosterImportService {
 
     /** 身份证号：18 位（末位可为 X）或早期 15 位 */
-    private static final Pattern ID_CARD_18 = Pattern.compile("^\\d{17}[\\dX]$");
+    private static final Pattern ID_CARD_18 = Pattern.compile("^\\d{17}[\\dXx]$");
     private static final Pattern ID_CARD_15 = Pattern.compile("^\\d{15}$");
 
     /** 手机号：11 位，1 开头 */

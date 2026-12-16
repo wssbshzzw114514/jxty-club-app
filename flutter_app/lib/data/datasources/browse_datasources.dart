@@ -244,6 +244,9 @@ class HomeMockDataSource implements HomeDataSource {
 /// 社团浏览与我的社团（§1.2）
 abstract class ClubDataSource {
   Future<List<Team>> myTeams();
+  /// v1.12 BUG-23：我加入的所有社团（含 role=0 普通成员）。
+  /// `/api/club/my` 只返回 role>=2 的「我管理的」，学生查看我的社团/退社必须用本方法。
+  Future<List<Team>> joinedTeams();
   Future<PageData<Team>> teamList({int currentPage = 1, int? categoryId, String? keyword});
   Future<Team> teamDetail(int id);
   Future<List<Category>> categories();
@@ -288,6 +291,26 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
     final data = await api.get('/api/club/my');
     return (data as List<dynamic>)
         .map((e) => Team.fromJson((e as Map).cast<String, dynamic>()))
+        .toList();
+  }
+
+  @override
+  Future<List<Team>> joinedTeams() async {
+    // MemberController.list 强制 userId=当前用户、无 role 过滤；分页默认 10，显式放大。
+    final data = await api.get('/api/member/list', query: {
+      'currentPage': 1,
+      'pageSize': 100,
+    });
+    final page = PageData<Map<String, dynamic>>.fromJson(
+      (data as Map).cast<String, dynamic>(),
+      (json) => (json as Map).cast<String, dynamic>(),
+    );
+    return page.records
+        .where((m) => m['status'] == null || m['status'] == 1)
+        .map((m) => Team(
+              id: m['teamId'] as int? ?? 0,
+              teamName: (m['teamName'] ?? '').toString(),
+            ))
         .toList();
   }
 
@@ -439,6 +462,12 @@ class ClubMockDataSource implements ClubDataSource {
         .where((t) => ids.contains(t['id']))
         .map((t) => Team.fromJson(_teamJson(t)))
         .toList();
+  }
+
+  @override
+  Future<List<Team>> joinedTeams() async {
+    // 离线数据源语义与线上保持一致：返回全部在册社团（含 role=0）
+    return myTeams();
   }
 
   @override

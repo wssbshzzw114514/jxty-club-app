@@ -206,7 +206,8 @@ class ProfileViewModel extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      myTeams = await Repos.club.myTeams();
+      // BUG-23：学生「我的社团」必须用「我加入的」接口，不能用管理语义的 myTeams
+      myTeams = await Repos.club.joinedTeams();
     } on ApiException {
       myTeams = [];
     }

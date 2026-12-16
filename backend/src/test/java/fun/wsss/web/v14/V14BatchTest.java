@@ -36,6 +36,8 @@ class V14BatchTest extends AbstractIntegrationTest {
         admin.setIsSuper(1);
         admin.setPermissions("*");
         admin.setUserKind(2);
+        // v1.14 P1-06：高危删除前需校验密码，这里给测试超管一个明文密码
+        admin.setPassword("init1234");
         userService.updateById(admin);
         return token(admin.getUserId(), 1);
     }
@@ -97,6 +99,12 @@ class V14BatchTest extends AbstractIntegrationTest {
         Team ta = teamService.lambdaQuery().eq(Team::getName, "批量社A").one();
         org.junit.jupiter.api.Assertions.assertNotNull(ta);
 
+        // v1.14 P1-06：批量删除需先对当前超管账号做密码二次确认
+        mockMvc.perform(post("/api/user/verify-password")
+                        .header("token", st)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"init1234\"}"))
+                .andExpect(jsonPath("$.code").value(200));
         mockMvc.perform(post("/api/team/batch-delete")
                         .header("token", st)
                         .contentType(MediaType.APPLICATION_JSON)

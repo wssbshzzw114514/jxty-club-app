@@ -189,9 +189,11 @@ class _ClubDetailPageState extends State<ClubDetailPage> {
 
   /// 申请加入：提交班级/姓名/联系方式/身份证号，等待社长审核
   Future<void> _showJoinDialog() async {
+    // BUG-09/D14：登录已核验过姓名与手机号，直接带出，减少重复采集身份证
     final classNameCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
+    final nameCtrl = TextEditingController(text: Session.nickname);
+    final phoneCtrl = TextEditingController(
+        text: (Session.profile['phone'] ?? '').toString());
     final idCardCtrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -471,6 +473,11 @@ class _LeaveApplyPageState extends State<LeaveApplyPage> {
       showTip(context, '请完整填写请假信息', error: true);
       return;
     }
+    // BUG-10：结束时间必须晚于开始时间
+    if (!_end!.isAfter(_start!)) {
+      showTip(context, '结束时间必须晚于开始时间', error: true);
+      return;
+    }
     setState(() => _submitting = true);
     try {
       await Repos.leave.apply(
@@ -683,7 +690,7 @@ class _MyClubsPageState extends State<MyClubsPage> {
     try {
       _teams = _isPlatformAdmin
           ? (await Repos.club.teamList(currentPage: 1)).records
-          : await Repos.club.myTeams();
+          : await Repos.club.joinedTeams();
     } catch (_) {
       _teams = [];
     }
@@ -811,6 +818,67 @@ class _ClubMembersPageState extends State<ClubMembersPage> {
                     },
                   ),
                 ),
+    );
+  }
+}
+
+/// v1.12 BUG-01：我的请假记录（复用 /api/leave/my）
+class MyLeaveRecordsPage extends StatefulWidget {
+  const MyLeaveRecordsPage({super.key});
+
+  @override
+  State<MyLeaveRecordsPage> createState() => _MyLeaveRecordsPageState();
+}
+
+class _MyLeaveRecordsPageState extends State<MyLeaveRecordsPage> {
+  List<LeaveRequest> _rows = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await Repos.leave.my();
+      if (mounted) setState(() => _rows = rows);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('我的请假记录')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => context.push('/leave/apply'),
+        tooltip: '发起请假',
+        child: const Icon(Icons.add),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text('加载失败：$_error'))
+              : _rows.isEmpty
+                  ? const Center(child: Text('暂无请假记录'))
+                  : ListView.builder(
+                      itemCount: _rows.length,
+                      itemBuilder: (_, i) {
+                        final r = _rows[i];
+                        return ListTile(
+                          title: Text('${r.teamName ?? '社团'} · ${r.statusLabel}'),
+                          subtitle: Text('${r.startTime} 至 ${r.endTime}\n${r.reason}'
+                              '${r.comment == null || r.comment!.isEmpty ? '' : '\n审批意见：${r.comment}'}'),
+                          isThreeLine: true,
+                        );
+                      },
+                    ),
     );
   }
 }

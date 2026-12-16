@@ -99,7 +99,9 @@ public class AdminInterceptor implements HandlerInterceptor {
      */
     private static final List<String> DANGER_DATA_PATHS = List.of(
             "/api/webui/data-reset",
-            "/api/webui/data-import"
+            "/api/webui/data-import",
+            // v1.14：签发高危令牌本身也是「仅超管」动作，普通管理员持 CONFIG 权限也不能签
+            "/api/webui/danger-token"
     );
 
     private final ObjectMapper objectMapper;

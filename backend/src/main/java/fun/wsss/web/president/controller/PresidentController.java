@@ -245,6 +245,11 @@ public class PresidentController {
         }
         Long role = parseLong(body == null ? null : body.get("role"));
         if (role != null) {
+            // v1.14 P1-05：学生成员仅允许 0（普通成员）/ 2（社长）。
+            // role=3 是教师专属，只能由教师管理接口绑定；role=1 已废除。
+            if (role != 0 && role != 2) {
+                return ResultUtils.error("社长管理仅支持普通成员(0)与社长(2)角色", StatusCode.BAD_REQUEST);
+            }
             UpdateWrapper<Member> updateRole = new UpdateWrapper<>();
             updateRole.lambda().eq(Member::getId, memberId).set(Member::getRole, role.intValue());
             memberService.update(updateRole);

@@ -25,6 +25,17 @@ class DataManagementTest extends AbstractIntegrationTest {
     @Autowired
     private DangerTokenService dangerTokenService;
 
+    /** v1.14 P1-03：危险令牌必须先通过密码确认拿到一次性 proof */
+    private String passwordProof() throws Exception {
+        String response = mockMvc.perform(post("/api/user/verify-password")
+                        .header("token", adminToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"123456\"}"))
+                .andExpect(jsonPath("$.data.proof").isString())
+                .andReturn().getResponse().getContentAsString();
+        return com.jayway.jsonpath.JsonPath.read(response, "$.data.proof");
+    }
+
     @Test
     void resetRequiresDangerToken() throws Exception {
         mockMvc.perform(post("/api/webui/data-reset")
@@ -50,14 +61,14 @@ class DataManagementTest extends AbstractIntegrationTest {
         mockMvc.perform(post("/api/webui/danger-token")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"reset-data\",\"phrase\":\"随便写\"}"))
+                        .content("{\"action\":\"reset-data\",\"phrase\":\"随便写\",\"proof\":\"" + passwordProof() + "\"}"))
                 .andExpect(jsonPath("$.code").value(400));
 
         // 动作名不合法
         mockMvc.perform(post("/api/webui/danger-token")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"drop-database\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\"}"))
+                        .content("{\"action\":\"drop-database\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\",\"proof\":\"" + passwordProof() + "\"}"))
                 .andExpect(jsonPath("$.code").value(400));
     }
 
@@ -70,7 +81,7 @@ class DataManagementTest extends AbstractIntegrationTest {
         String response = mockMvc.perform(post("/api/webui/danger-token")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"reset-data\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\"}"))
+                        .content("{\"action\":\"reset-data\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\",\"proof\":\"" + passwordProof() + "\"}"))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.token").isString())
                 .andReturn().getResponse().getContentAsString();
@@ -96,7 +107,7 @@ class DataManagementTest extends AbstractIntegrationTest {
         String response = mockMvc.perform(post("/api/webui/danger-token")
                         .header("token", adminToken())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"action\":\"reset-data\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\"}"))
+                        .content("{\"action\":\"reset-data\",\"phrase\":\"" + WebUiDataController.CONFIRM_PHRASE + "\",\"proof\":\"" + passwordProof() + "\"}"))
                 .andExpect(jsonPath("$.code").value(200))
                 .andReturn().getResponse().getContentAsString();
         String token = com.jayway.jsonpath.JsonPath.read(response, "$.data.token");
