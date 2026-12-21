@@ -113,16 +113,22 @@ class _AdminWorkbenchTabState extends State<AdminWorkbenchTab> {
           BuildContext context, String label, int value, IconData icon) =>
       Card(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          // v2.1.1：收紧内边距，避免小屏 13px 底部溢出
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon,
-                  size: 20, color: Theme.of(context).colorScheme.primary),
-              const Spacer(),
-              Text('$value', style: Theme.of(context).textTheme.headlineSmall),
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
+                  size: 18, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 2),
+              Text('$value',
+                  style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 1),
+              Text(label,
+                  style: Theme.of(context).textTheme.bodySmall,
+                  overflow: TextOverflow.ellipsis),
             ],
           ),
         ),

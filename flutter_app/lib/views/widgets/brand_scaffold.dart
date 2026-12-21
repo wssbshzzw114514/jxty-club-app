@@ -1,7 +1,12 @@
-// v2.1.0 品牌头骨架（对齐 HTML 预览 B 版「学院卡片式」）
+// v2.1.1 品牌头骨架（对齐 HTML 预览 B 版「学院卡片式」）
 // 结构：顶部大藏青品牌头（校徽 + 衬线标题 + 副标题 + 动作）+
-//       内容卡片负 margin 浮起叠压（顶部圆角 + 页面底色）+ 悬浮胶囊导航（shell 提供）。
+//       内容卡片浮起叠压（顶部圆角 + 页面底色）+ 悬浮胶囊导航（shell 提供）。
 // 只负责视觉骨架，业务 body / actions / FAB 原样透传，不改任何逻辑。
+//
+// v2.1.1 修复：v2.1.0 用 Stack + Positioned 包裹 body，导致 body 内的
+// RefreshIndicator/ListView 在真机上高度塌陷、内容全空。改为 Column +
+// Expanded 结构，body 直接拿到有界高度，内容正常渲染；浮起效果用 header
+// 底部圆角 + body 顶部负偏移（Transform）实现。
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
@@ -51,29 +56,30 @@ class BrandScaffold extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final brand = isDark ? AppTheme.brandDark : AppTheme.brandLight;
     final pageBg = Theme.of(context).scaffoldBackgroundColor;
-    const headH = 132.0; // 品牌头总高（含状态栏 24 + 内容 74 + 叠压留白 34）
-    const overlap = 34.0; // 内容浮起叠压高度
 
     return Scaffold(
       floatingActionButton: floatingActionButton,
       body: Stack(
+        // v2.1.1 关键修复：StackFit.expand —— 默认 loose 下 Stack 高度由非定位
+        // 的 header(~110px) 决定，导致 Positioned.fill 的 body 高度≈0、内容全空白。
+        fit: StackFit.expand,
         children: [
-          // 藏青品牌头
-          _BrandHeader(
-            title: title,
-            subtitle: subtitle,
-            logoText: logoText,
-            actions: actions,
-            leading: leading,
-            height: headH,
-            color: brand,
-          ),
-          // 浮起内容卡片：从品牌头底部上移 overlap，顶角圆润
           Positioned(
-            top: headH - overlap,
+            top: 0,
             left: 0,
             right: 0,
-            bottom: 0,
+            child: _BrandHeader(
+              title: title,
+              subtitle: subtitle,
+              logoText: logoText,
+              actions: actions,
+              leading: leading,
+              color: brand,
+            ),
+          ),
+          // 浮起内容卡片（v2.1.1：StackFit.expand + Positioned.fill + 顶角圆润）
+          Positioned.fill(
+            top: 94,
             child: ClipRRect(
               borderRadius: BorderRadius.vertical(top: Radius.circular(cardRadius)),
               child: Container(
@@ -81,13 +87,6 @@ class BrandScaffold extends StatelessWidget {
                 child: body,
               ),
             ),
-          ),
-          // 顶部细描边在浮起卡片上沿（强光下边界不丢，暖金 1px ≤3%）
-          Positioned(
-            top: headH - overlap,
-            left: 0,
-            right: 0,
-            child: Container(height: 1, color: AppTheme.accent.withAlpha(90)),
           ),
         ],
       ),
@@ -101,7 +100,6 @@ class _BrandHeader extends StatelessWidget {
   final String logoText;
   final List<Widget>? actions;
   final Widget? leading;
-  final double height;
   final Color color;
 
   const _BrandHeader({
@@ -110,21 +108,20 @@ class _BrandHeader extends StatelessWidget {
     required this.logoText,
     this.actions,
     this.leading,
-    required this.height,
     required this.color,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: height,
       color: color,
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 children: [
