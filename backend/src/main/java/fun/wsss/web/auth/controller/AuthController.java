@@ -12,6 +12,8 @@ import fun.wsss.web.user.entity.LoginVO;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.entity.UserKindUtils;
 import fun.wsss.web.user.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,6 +39,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final StudentBindService studentBindService;
     private final UserService userService;
@@ -157,15 +161,30 @@ public class AuthController {
         }
         User user = studentBindService.findAccountByPhone(phone.trim(), null);
         if (user == null || user.getUserKind() == null || user.getUserKind() != UserKindUtils.KIND_STUDENT) {
+            log.warn("学生登录失败 phone={} 原因=账号不存在或未绑定", maskPhone(phone));
             return ResultUtils.error("手机号或密码错误");
         }
         if (!passwordEncoder.matches(password, user.getPassword())) {
+            log.warn("学生登录失败 phone={} 原因=密码错误", maskPhone(phone));
             return ResultUtils.error("手机号或密码错误");
         }
         if (user.getStatus() != null && user.getStatus() == 0) {
+            log.warn("学生登录被拒 phone={} 原因=账号已禁用", maskPhone(phone));
             return ResultUtils.error("账号已被禁用");
         }
+        log.info("学生登录成功 userId={} username={}", user.getUserId(), user.getUsername());
         return ResultUtils.success("登录成功", buildLoginVO(user));
+    }
+
+    /**
+     * 手机号脱敏（日志不落完整号码）
+     */
+    private static String maskPhone(String phone) {
+        if (phone == null) {
+            return "***";
+        }
+        String p = phone.trim();
+        return p.length() >= 7 ? p.substring(0, 3) + "****" + p.substring(p.length() - 4) : "***";
     }
 
     /**

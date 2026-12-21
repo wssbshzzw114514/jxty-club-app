@@ -1,7 +1,11 @@
-// 应用入口：初始化会话与仓储，装配 provider 与路由
+// 应用入口：初始化日志、会话与仓储，装配 provider 与路由
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/app_log.dart';
+import 'core/config.dart';
 import 'core/router.dart';
 import 'core/session.dart';
 import 'core/theme.dart';
@@ -12,11 +16,20 @@ import 'viewmodels/student_viewmodels.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Session.init();
-  await Repos.init();
-  final auth = AuthViewModel();
-  await auth.restore();
-  runApp(ClubApp(auth: auth));
+  // v2.2.0：先就绪本地日志与全局异常捕获，保证启动阶段的问题也能落盘
+  await AppLog.init();
+  AppLog.installErrorHandlers();
+  runZonedGuarded(() async {
+    await Session.init();
+    await Repos.init();
+    final auth = AuthViewModel();
+    await auth.restore();
+    AppLog.i('App',
+        '应用启动完成 version=${AppConfig.appVersion} apiBase=${Session.apiBase} mode=${Session.dataMode} offline=${Repos.isOffline}');
+    runApp(ClubApp(auth: auth));
+  }, (error, stack) {
+    AppLog.e('Zone', '未捕获异常', error, stack);
+  });
 }
 
 class ClubApp extends StatelessWidget {

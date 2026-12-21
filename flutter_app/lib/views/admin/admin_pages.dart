@@ -1392,6 +1392,8 @@ class AdminMoreTab extends StatelessWidget {
       if (Session.hasPermission('config'))
         _entry(context, Icons.tune_outlined, '系统配置（图形化）', '按配置目录渲染控件，立即生成报表',
             '/admin/config-schema'),
+      _entry(context, Icons.receipt_long_outlined, '诊断日志', '查看与导出本机运行日志，便于反馈故障',
+          '/logs'),
     ];
     return BrandScaffold(
       title: '更多',

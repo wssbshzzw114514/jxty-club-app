@@ -81,6 +81,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
 
         String key = clientIp(request) + "|" + group;
         if (!allow(key, limit)) {
+            AuditContext.markResult(request, StatusCode.TOO_MANY_REQUESTS, "请求过于频繁，请稍后再试");
             response.setContentType("application/json;charset=UTF-8");
             response.setStatus(200);
             response.getWriter().write(objectMapper.writeValueAsString(

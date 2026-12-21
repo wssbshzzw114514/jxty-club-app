@@ -752,6 +752,13 @@ class _ProfileTabState extends State<ProfileTab> {
           subtitle: const Text('修改后端 API 地址，切换局域网/云端服务器'),
           onTap: () => showServerSettings(context),
         ),
+        // v2.2.0：本机运行日志查看与导出
+        ListTile(
+          leading: const Icon(Icons.receipt_long_outlined),
+          title: const Text('诊断日志'),
+          subtitle: const Text('查看与导出运行日志，连接或操作失败时便于排查'),
+          onTap: () => context.push('/logs'),
+        ),
         const SizedBox(height: 16),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),

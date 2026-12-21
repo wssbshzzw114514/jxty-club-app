@@ -6,6 +6,7 @@ import '../viewmodels/auth_view_model.dart';
 import '../views/admin/admin_accounts_page.dart';
 import '../views/admin/admin_pages.dart';
 import '../views/login/login_page.dart';
+import '../views/logs/diagnostic_page.dart';
 import '../views/manager/manager_approvals.dart';
 import '../views/manager/manager_attendance.dart';
 import '../views/manager/manager_pages.dart';
@@ -70,6 +71,8 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
       },
       routes: [
         GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+        // v2.2.0：诊断日志（所有已登录角色可看本机日志）
+        GoRoute(path: '/logs', builder: (_, __) => const DiagnosticLogsPage()),
 
         // 学生 Shell
         StatefulShellRoute.indexedStack(

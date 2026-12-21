@@ -15,6 +15,8 @@ import fun.wsss.web.permission.PermissionCatalog;
 import fun.wsss.web.webui.service.DangerTokenService;
 import fun.wsss.web.user.entity.*;
 import fun.wsss.web.user.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -33,6 +35,8 @@ import java.util.regex.Pattern;
 @RestController
 @RequestMapping("/api/user")
 public class UserController {
+
+    private static final Logger log = LoggerFactory.getLogger(UserController.class);
 
     /** BCrypt 哈希形如 $2a$10$... 共 60 位 */
     private static final Pattern BCRYPT_PATTERN = Pattern.compile("^\\$2[aby]\\$\\d{2}\\$.{53}$");
@@ -77,6 +81,7 @@ public class UserController {
         long lockedSeconds = loginAttemptService.lockedSeconds(loginDTO.getUsername());
         if (lockedSeconds > 0) {
             long minutes = Math.max(1, (lockedSeconds + 59) / 60);
+            log.warn("登录被拒 username={} 原因=失败次数过多，锁定剩余 {} 秒", loginDTO.getUsername(), lockedSeconds);
             return ResultUtils.error("登录失败次数过多，请 " + minutes + " 分钟后再试");
         }
 
@@ -89,6 +94,7 @@ public class UserController {
         if (candidates.isEmpty()) {
             // 统一文案，避免通过"用户不存在/密码错误"猜账号
             loginAttemptService.onFailure(loginDTO.getUsername());
+            log.warn("登录失败 username={} 原因=账号不存在", loginDTO.getUsername());
             return ResultUtils.error("用户名或密码错误");
         }
 
@@ -100,6 +106,7 @@ public class UserController {
         }
         if (matched.isEmpty()) {
             loginAttemptService.onFailure(loginDTO.getUsername());
+            log.warn("登录失败 username={} 原因=密码错误", loginDTO.getUsername());
             return ResultUtils.error("用户名或密码错误");
         }
 
@@ -123,10 +130,13 @@ public class UserController {
         }
 
         if (user.getStatus() != null && user.getStatus() == 0) {
+            log.warn("登录被拒 username={} 原因=账号已禁用", loginDTO.getUsername());
             return ResultUtils.error("账号已被禁用");
         }
 
         loginAttemptService.onSuccess(loginDTO.getUsername());
+        log.info("登录成功 userId={} username={} userKind={}", user.getUserId(), user.getUsername(),
+                UserKindUtils.resolve(user));
 
         String token = jwtUtils.generateToken(user.getUserId(), user.getUsername(), user.getIsAdmin());
         LoginVO loginVO = new LoginVO(token, user.getUserId(), user.getUsername(), user.getNickname(),

@@ -90,7 +90,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 if (tokenBlacklist.isRevoked(jti)) {
                     // 已登出的 token：公开接口按游客处理，其余接口直接拒绝
                     if (!publicPath) {
-                        writeError(response, "登录已失效，请重新登录", StatusCode.UNAUTHORIZED);
+                        writeError(request, response, "登录已失效，请重新登录", StatusCode.UNAUTHORIZED);
                         return false;
                     }
                     return true;
@@ -104,7 +104,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 return true;
             }
             if (!publicPath) {
-                writeError(response, "登录已过期，请重新登录", StatusCode.UNAUTHORIZED);
+                writeError(request, response, "登录已过期，请重新登录", StatusCode.UNAUTHORIZED);
                 return false;
             }
             // 公开接口上带了失效 token：按游客处理
@@ -115,7 +115,7 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        writeError(response, "未登录，请先登录", StatusCode.UNAUTHORIZED);
+        writeError(request, response, "未登录，请先登录", StatusCode.UNAUTHORIZED);
         return false;
     }
 
@@ -130,7 +130,8 @@ public class AuthInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private void writeError(HttpServletResponse response, String msg, int code) throws Exception {
+    private void writeError(HttpServletRequest request, HttpServletResponse response, String msg, int code) throws Exception {
+        AuditContext.markResult(request, code, msg);
         response.setContentType("application/json;charset=UTF-8");
         response.setStatus(200);
         response.getWriter().write(objectMapper.writeValueAsString(ResultUtils.error(msg, code)));

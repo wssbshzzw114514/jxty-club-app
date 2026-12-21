@@ -787,3 +787,20 @@ label.switch input:focus-visible + i { box-shadow: var(--focus-ring); }
   .kv { grid-template-columns: 96px minmax(0, 1fr); font-size: var(--font-caption); }
   th, td { padding: var(--space-sm); }
 }
+
+/* v2.1 操作日志页：服务器运行日志预览 */
+.log-view {
+  margin: 0;
+  padding: var(--space-md);
+  max-height: 420px;
+  overflow: auto;
+  background: var(--fill-base);
+  border: 1px solid var(--border-split);
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-family: Consolas, "SFMono-Regular", Menlo, "Courier New", monospace;
+  font-size: var(--font-caption);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

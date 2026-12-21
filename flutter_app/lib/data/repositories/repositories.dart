@@ -6,6 +6,7 @@
 import 'package:dio/dio.dart';
 
 import '../../core/api_client.dart';
+import '../../core/app_log.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
 import '../datasources/admin_account_datasource.dart';
@@ -101,6 +102,7 @@ class Repos {
       lastProbe = probe;
       isOffline = false;
       _installApi();
+      AppLog.i('Repos', '数据源已装配 mode=online apiBase=$apiBase 探测=${probe.ok ? '成功 v${probe.version ?? '-'}' : '失败 ${probe.error}'}');
       return probe;
     }
 
@@ -112,6 +114,7 @@ class Repos {
       lastProbe = probe;
       isOffline = true;
       _installMock();
+      AppLog.i('Repos', '数据源已装配 mode=offline apiBase=$apiBase（内置演示数据）');
       return probe;
     }
 
@@ -123,6 +126,7 @@ class Repos {
     } else {
       _installMock();
     }
+    AppLog.i('Repos', '数据源已装配 mode=auto apiBase=$apiBase 实际=${isOffline ? '离线演示' : '联网'} 探测=${probe.ok ? '成功 v${probe.version ?? '-'}' : '失败 ${probe.error}'}');
     return probe;
   }
 
@@ -156,15 +160,19 @@ class Repos {
         final v = (data['data'] as Map)['version'];
         if (v != null) version = v.toString();
       }
+      AppLog.i('Repos', '探测后端成功 base=$base 服务端版本=${version ?? '未知'}');
       return ProbeResult(ok: true, apiBase: base, statusCode: code, version: version);
     } on DioException catch (e) {
+      final reason = _describeDioError(e);
+      AppLog.w('Repos', '探测后端失败 base=$base 原因=$reason type=${e.type.name} status=${e.response?.statusCode ?? '-'}');
       return ProbeResult(
         ok: false,
         apiBase: base,
         statusCode: e.response?.statusCode,
-        error: _describeDioError(e),
+        error: reason,
       );
     } catch (e) {
+      AppLog.w('Repos', '探测后端失败 base=$base 原因=$e');
       return ProbeResult(ok: false, apiBase: base, error: '连接失败：$e');
     }
   }

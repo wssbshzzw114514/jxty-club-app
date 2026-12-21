@@ -1,6 +1,7 @@
 // 认证视图模型：登录/退出、角色判定、登录态持久化
 import 'package:flutter/foundation.dart';
 
+import '../../core/app_log.dart';
 import '../../core/session.dart';
 import '../data/models/models.dart';
 import '../data/repositories/repositories.dart';
@@ -35,12 +36,14 @@ class AuthViewModel extends ChangeNotifier {
     if (!isLoggedIn) return;
     try {
       _myTeams = await Repos.club.myTeams();
-    } catch (_) {
+    } catch (e) {
+      AppLog.w('Auth', '恢复会话拉取「我加入的社团」失败：$e');
       _myTeams = [];
     }
     try {
       _managedTeams = await Repos.club.myManaged();
-    } catch (_) {
+    } catch (e) {
+      AppLog.w('Auth', '恢复会话拉取「我管理的社团」失败：$e');
       _managedTeams = [];
     }
     notifyListeners();
@@ -90,11 +93,13 @@ class AuthViewModel extends ChangeNotifier {
               : (result.isAdmin ? 2 : 1),
           profile: result.profile);
       await restore();
+      AppLog.i('Auth', '登录成功 userKind=${Session.userKind} userId=${Session.userId}');
       _loading = false;
       notifyListeners();
       return true;
     } catch (e) {
       _error = e.toString();
+      AppLog.w('Auth', '登录失败：$_error');
       _loading = false;
       notifyListeners();
       return false;
@@ -102,6 +107,7 @@ class AuthViewModel extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    AppLog.i('Auth', '退出登录 userId=${Session.userId}');
     await Session.clear();
     _myTeams = [];
     _managedTeams = [];

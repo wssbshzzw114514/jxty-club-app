@@ -48,7 +48,10 @@ public class AdminInterceptor implements HandlerInterceptor {
     private static final Set<String> ADMIN_ONLY_READ_PATHS = Set.of(
             "/api/user/list",
             "/api/stats/overview",
-            "/api/audit/list"
+            "/api/audit/list",
+            // v2.1：日志文件与诊断包含运行日志，同样只给管理员看
+            "/api/audit/logs",
+            "/api/audit/diagnostic"
     );
 
     /**
@@ -132,7 +135,7 @@ public class AdminInterceptor implements HandlerInterceptor {
             if (snapshot != null && snapshot.superAdmin()) {
                 return true;
             }
-            writeError(response, "仅超级管理员可管理管理员账号", StatusCode.FORBIDDEN);
+            writeError(request, response, "仅超级管理员可管理管理员账号", StatusCode.FORBIDDEN);
             return false;
         }
 
@@ -142,7 +145,7 @@ public class AdminInterceptor implements HandlerInterceptor {
             if (snapshot != null && snapshot.superAdmin()) {
                 return true;
             }
-            writeError(response, "数据重置与导入仅超级管理员可执行", StatusCode.FORBIDDEN);
+            writeError(request, response, "数据重置与导入仅超级管理员可执行", StatusCode.FORBIDDEN);
             return false;
         }
 
@@ -167,7 +170,7 @@ public class AdminInterceptor implements HandlerInterceptor {
             List<String> required = requiredPermissions(uri, adminOnlyRead);
             for (String key : required) {
                 if (!PermissionCatalog.contains(snapshot.permissions(), key)) {
-                    writeError(response, "没有该模块的操作权限", StatusCode.FORBIDDEN);
+                    writeError(request, response, "没有该模块的操作权限", StatusCode.FORBIDDEN);
                     return false;
                 }
             }
@@ -178,7 +181,7 @@ public class AdminInterceptor implements HandlerInterceptor {
         //    但如果库里明确已不是管理员（被删除/降权），旧 token 不能继续当管理员用。
         if (tokenIsAdmin != null && tokenIsAdmin == 1) {
             if (snapshot != null && !snapshot.normalAdmin() && !snapshot.superAdmin()) {
-                writeError(response, "没有权限执行该操作", StatusCode.FORBIDDEN);
+                writeError(request, response, "没有权限执行该操作", StatusCode.FORBIDDEN);
                 return false;
             }
             return true;
@@ -194,7 +197,7 @@ public class AdminInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        writeError(response, "没有权限执行该操作", StatusCode.FORBIDDEN);
+        writeError(request, response, "没有权限执行该操作", StatusCode.FORBIDDEN);
         return false;
     }
 
@@ -286,7 +289,8 @@ public class AdminInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private void writeError(HttpServletResponse response, String msg, int code) throws Exception {
+    private void writeError(HttpServletRequest request, HttpServletResponse response, String msg, int code) throws Exception {
+        AuditContext.markResult(request, code, msg);
         response.setContentType("application/json;charset=UTF-8");
         response.setStatus(200);
         response.getWriter().write(objectMapper.writeValueAsString(ResultUtils.error(msg, code)));

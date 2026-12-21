@@ -1,10 +1,12 @@
 package fun.wsss.config.exception;
 
+import fun.wsss.config.interceptor.AuditContext;
 import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -100,8 +102,9 @@ public class GlobalExceptionHandler {
      * 数据完整性：必填未填 / 关联数据不存在
      */
     @ExceptionHandler(DataIntegrityViolationException.class)
-    public ResultVo handleIntegrity(DataIntegrityViolationException e) {
+    public ResultVo handleIntegrity(DataIntegrityViolationException e, HttpServletRequest request) {
         log.warn("数据完整性校验失败", e);
+        AuditContext.markError(request, e);
         return ResultUtils.error("数据不完整或与已有数据冲突，请检查必填项后重试", StatusCode.BAD_REQUEST);
     }
 
@@ -128,8 +131,10 @@ public class GlobalExceptionHandler {
      * 兜底：任何未预料的异常都不把英文细节暴露给用户
      */
     @ExceptionHandler(Exception.class)
-    public ResultVo handleException(Exception e) {
-        log.error("未处理的异常", e);
+    public ResultVo handleException(Exception e, HttpServletRequest request) {
+        // 完整堆栈写入服务端日志文件（含 logs/club-server.log）；审计表只存一行摘要
+        log.error("未处理的异常 {} {}：{}", request.getMethod(), request.getRequestURI(), e.toString(), e);
+        AuditContext.markError(request, e);
         return ResultUtils.error("服务器处理失败，请稍后重试；若持续失败请联系管理员", StatusCode.ERROR);
     }
 }

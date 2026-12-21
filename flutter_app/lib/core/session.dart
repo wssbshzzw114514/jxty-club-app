@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_log.dart';
 import 'config.dart';
 
 class Session {
@@ -21,6 +22,7 @@ class Session {
     final v = value.trim().replaceAll(RegExp(r'/+$'), '');
     if (v.isEmpty) return;
     await _sp?.setString(_kApiBase, v);
+    AppLog.i('Session', '服务器地址已保存：$v');
   }
 
   /// 数据模式：auto（探测后端）/ offline（内置测试数据）/ online（仅联网）
@@ -28,6 +30,7 @@ class Session {
 
   static Future<void> setDataMode(String mode) async {
     await _sp?.setString(_kMode, mode);
+    AppLog.i('Session', '数据模式切换为：$mode');
   }
 
   static String? get token => _sp?.getString('token');

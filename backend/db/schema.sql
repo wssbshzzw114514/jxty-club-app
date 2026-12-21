@@ -112,21 +112,28 @@ CREATE TABLE IF NOT EXISTS `team_apply` (
 CREATE INDEX IF NOT EXISTS `idx_team_apply_status` ON `team_apply` (`status`);
 CREATE INDEX IF NOT EXISTS `idx_team_apply_applicant` ON `team_apply` (`applicant_id`);
 
--- 操作审计日志：只记方法/路径/用户/IP/耗时，不记请求体
+-- 操作审计日志：记录写操作与失败的读操作，不记请求体（查询串脱敏后保存）
 CREATE TABLE IF NOT EXISTS `audit_log` (
-  `id`          bigint       NOT NULL AUTO_INCREMENT,
-  `user_id`     bigint       DEFAULT NULL,
-  `username`    varchar(50)  DEFAULT NULL,
-  `method`      varchar(10)  NOT NULL,
-  `path`        varchar(200) NOT NULL,
-  `ip`          varchar(64)  DEFAULT NULL,
-  `status`      int          DEFAULT NULL,
-  `duration_ms` int          DEFAULT NULL,
-  `create_time` datetime     DEFAULT NULL,
+  `id`           bigint       NOT NULL AUTO_INCREMENT,
+  `user_id`      bigint       DEFAULT NULL,
+  `username`     varchar(50)  DEFAULT NULL,
+  `method`       varchar(10)  NOT NULL,
+  `path`         varchar(200) NOT NULL,
+  `ip`           varchar(64)  DEFAULT NULL,
+  `status`       int          DEFAULT NULL,
+  `duration_ms`  int          DEFAULT NULL,
+  `action`       varchar(100) DEFAULT NULL,
+  `biz_code`     int          DEFAULT NULL,
+  `result_msg`   varchar(255) DEFAULT NULL,
+  `error_detail` varchar(500) DEFAULT NULL,
+  `client_info`  varchar(100) DEFAULT NULL,
+  `query_string` varchar(300) DEFAULT NULL,
+  `create_time`  datetime     DEFAULT NULL,
   PRIMARY KEY (`id`)
 );
 CREATE INDEX IF NOT EXISTS `idx_audit_time` ON `audit_log` (`create_time`);
 CREATE INDEX IF NOT EXISTS `idx_audit_user` ON `audit_log` (`user_id`);
+CREATE INDEX IF NOT EXISTS `idx_audit_biz_code` ON `audit_log` (`biz_code`);
 
 -- 站内通知：报名、审核结果、新成员等事件
 CREATE TABLE IF NOT EXISTS `notification` (

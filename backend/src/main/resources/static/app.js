@@ -4455,17 +4455,136 @@
   /* ---------------- 操作日志 / 管理员 / 连接设置 ---------------- */
 
   async function pageAudit(main) {
-    main.innerHTML = head('操作日志', '最近的管理员与接口操作记录') +
-      '<div class="card"><div id="audit-table"><div class="loading">加载中...</div></div></div>';
-    try {
-      var data = await request('/api/audit/list', { query: { currentPage: 1, pageSize: 100 } });
+    main.innerHTML = head('操作日志', '写操作全量记录，读操作仅在失败时记录；含业务结果与失败原因',
+      '<button class="small" id="audit-refresh">刷新</button>' +
+      '<button class="small" id="audit-download">下载诊断包</button>') +
+      '<div class="card">' +
+        '<div class="toolbar toolbar-wrap">' +
+          '<label class="field"><span>关键字</span><input id="audit-keyword" placeholder="账号 / 路径 / 动作 / 失败原因"></label>' +
+          '<label class="field"><span>方法</span><select id="audit-method">' +
+            '<option value="">全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option>' +
+          '</select></label>' +
+          '<label class="field"><span>结果</span><select id="audit-result">' +
+            '<option value="">全部</option><option value="fail">失败</option><option value="success">成功</option>' +
+          '</select></label>' +
+          '<button id="audit-search">查询</button>' +
+        '</div>' +
+        '<div id="audit-table"><div class="loading">加载中...</div></div>' +
+        '<div id="audit-pager"></div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="toolbar toolbar-wrap"><h3>服务器运行日志（最近 200 行）</h3><span class="spacer"></span>' +
+          '<button class="small" id="audit-log-refresh">刷新日志</button>' +
+        '</div>' +
+        '<div id="audit-log-meta" class="hint"></div>' +
+        '<pre class="log-view" id="audit-log-view">加载中...</pre>' +
+      '</div>';
+
+    var page = 1;
+    var pageSize = 100;
+
+    function resultCell(r) {
+      var code = (r.bizCode === null || r.bizCode === undefined) ? (r.status || '-') : r.bizCode;
+      var failed = Number(code) !== 200 || Number(r.status || 200) >= 400;
+      var extra = '';
+      if (r.resultMsg) extra += ' ' + r.resultMsg;
+      if (r.errorDetail) extra += '（' + r.errorDetail + '）';
+      var title = [r.resultMsg, r.errorDetail].filter(Boolean).join(' | ');
+      return '<span class="badge ' + (failed ? 'bad' : 'good') + '"' + titleAttr(title) + '>' +
+        (failed ? '失败' : '成功') + ' ' + esc(code) + '</span>' +
+        (extra ? '<div class="hint">' + esc(extra.trim()) + '</div>' : '');
+    }
+
+    function renderRows(data) {
       var rows = data.records || [];
-      $('#audit-table').innerHTML = pageTable(['ID', '操作人', '方法', '路径', 'IP', '结果', '时间'], rows, function (r) {
-        return '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.username || r.userId || '-') + '</td><td>' + esc(r.method) +
-          '</td><td>' + esc(r.path || r.uri || r.url || '-') + '</td><td>' + esc(r.ip || '-') + '</td><td>' +
-          esc(r.status !== undefined ? r.status : r.result || '-') + '</td><td>' + esc(fmt(r.createTime)) + '</td></tr>';
-      }, '暂无日志');
-    } catch (e) { $('#audit-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
+      $('#audit-table').innerHTML = pageTable(
+        ['ID', '时间', '操作人', '操作', '请求', '结果', '耗时', 'IP / 客户端'], rows, function (r) {
+          var req = '<div>' + esc(r.method) + ' ' + esc(r.path || '-') + '</div>' +
+            (r.queryString ? '<div class="hint">?' + esc(r.queryString) + '</div>' : '');
+          var dur = (r.durationMs === null || r.durationMs === undefined) ? '-' : esc(r.durationMs) + 'ms';
+          var net = '<div>' + esc(r.ip || '-') + '</div>' +
+            (r.clientInfo ? '<div class="hint">' + esc(r.clientInfo) + '</div>' : '');
+          return '<tr><td>' + esc(r.id) + '</td><td>' + esc(fmt(r.createTime)) + '</td><td>' +
+            esc(r.username || r.userId || '-') + '</td><td>' + esc(r.action || '-') + '</td><td>' + req +
+            '</td><td>' + resultCell(r) + '</td><td>' + dur + '</td><td>' + net + '</td></tr>';
+        }, '暂无操作记录');
+      var pagerBox = $('#audit-pager');
+      if (!pagerBox) return;
+      pagerBox.innerHTML = data.total > pageSize
+        ? pager(data, function (next) { page = next; loadList(); })
+        : '';
+    }
+
+    async function loadList() {
+      var box = $('#audit-table');
+      if (!box) return;
+      box.innerHTML = '<div class="loading">加载中...</div>';
+      try {
+        var data = await request('/api/audit/list', {
+          query: {
+            currentPage: page,
+            pageSize: pageSize,
+            keyword: $('#audit-keyword') ? $('#audit-keyword').value.trim() : '',
+            method: $('#audit-method') ? $('#audit-method').value : '',
+            result: $('#audit-result') ? $('#audit-result').value : ''
+          }
+        });
+        renderRows(data || {});
+      } catch (e) {
+        box.innerHTML = '<div class="empty">' + esc(e.message) + '</div>';
+        var pagerBox = $('#audit-pager');
+        if (pagerBox) pagerBox.innerHTML = '';
+      }
+    }
+
+    async function loadServerLogs() {
+      var view = $('#audit-log-view');
+      var meta = $('#audit-log-meta');
+      if (!view) return;
+      view.textContent = '加载中...';
+      try {
+        var data = await request('/api/audit/logs', { query: { lines: 200 } });
+        if (!data.exists) {
+          meta.textContent = '日志文件：' + (data.file || '-') + '（尚未生成）';
+          view.textContent = '日志文件尚未生成，服务端产生日志后这里会自动出现。';
+          return;
+        }
+        meta.textContent = '日志文件：' + data.file + ' · ' + Math.max(1, Math.ceil(num(data.size) / 1024)) + ' KB';
+        var lines = data.lines || [];
+        view.textContent = lines.length ? lines.join('\n') : '（日志文件为空）';
+        view.scrollTop = view.scrollHeight;
+      } catch (e) {
+        meta.textContent = '';
+        view.textContent = '加载日志失败：' + (e.message || e);
+      }
+    }
+
+    async function downloadDiagnostic() {
+      try {
+        var response = await fetch(buildUrl('/api/audit/diagnostic'), { headers: { token: state.token } });
+        if (!response.ok) throw new Error(httpErrorText(response.status));
+        var type = response.headers.get('content-type') || '';
+        if (type.indexOf('application/zip') < 0) {
+          var json = await response.json();
+          throw new Error(json.msg || '下载诊断包失败');
+        }
+        var blob = await response.blob();
+        saveBlob(blob, '诊断包-' + ymd(new Date(), true).replace(/[: ]/g, '-') + '.zip');
+        toast('诊断包已下载');
+      } catch (e) {
+        toast(e.message || '下载诊断包失败', 'err');
+      }
+    }
+
+    $('#audit-search').onclick = function () { page = 1; loadList(); };
+    $('#audit-keyword').onkeydown = function (e) {
+      if (e.key === 'Enter') { page = 1; loadList(); }
+    };
+    $('#audit-refresh').onclick = function () { loadList(); loadServerLogs(); };
+    $('#audit-log-refresh').onclick = loadServerLogs;
+    $('#audit-download').onclick = downloadDiagnostic;
+    loadList();
+    loadServerLogs();
   }
 
   async function pageAdmins(main) {
