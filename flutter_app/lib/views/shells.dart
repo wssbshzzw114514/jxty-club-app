@@ -1,6 +1,9 @@
-// 三角色底部导航 Shell（v2.0 · 方案 C 圆润版 B 学院卡片式）
+// 三角色底部导航 Shell（v2.1.2 · 方案 C 圆润版 B 学院卡片式）
 // 悬浮胶囊导航：999px 胶囊 + 悬浮 + 44px 热区 + 金色激活点。
-// 注意：goBranch 下标 / 权限过滤逻辑一律保持原样，只改视觉呈现。
+// v2.1.2 卡顿修复：① 点击节流 60ms（防抖动，不吞正常快速连点）；
+//   ② RepaintBoundary 隔离导航重绘；③ 导航项
+//   去掉多层 Stack/Positioned，减为单层 GestureDetector+Column；④ 阴影 blur 16→8。
+// goBranch 下标 / 权限过滤逻辑一律保持原样。
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,7 +12,7 @@ import '../core/theme.dart';
 
 /// 悬浮胶囊导航（B 学院卡片式）：居中悬浮、999px 胶囊、金色激活点。
 /// 与 NavigationBar 行为一致（selectedIndex / onDestinationSelected），可无缝替换。
-class _CapsuleNav extends StatelessWidget {
+class _CapsuleNav extends StatefulWidget {
   final int selected;
   final ValueChanged<int> onSelected;
   final List<NavigationDestination> destinations;
@@ -21,35 +24,55 @@ class _CapsuleNav extends StatelessWidget {
   });
 
   @override
+  State<_CapsuleNav> createState() => _CapsuleNavState();
+}
+
+class _CapsuleNavState extends State<_CapsuleNav> {
+  DateTime? _lastTapAt;
+
+  /// 节流：60ms 内的重复点击忽略（只拦截真抖动，不吞正常快速连点）。
+  void _handleTap(int i) {
+    final now = DateTime.now();
+    if (_lastTapAt != null &&
+        now.difference(_lastTapAt!).inMilliseconds < 60) {
+      return;
+    }
+    _lastTapAt = now;
+    widget.onSelected(i);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 悬浮容器：底部留白，避免贴边，胶囊圆角 999
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Container(
-        height: 62,
-        decoration: BoxDecoration(
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: scheme.outlineVariant.withAlpha(90)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withAlpha(28),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            for (var i = 0; i < destinations.length; i++)
-              _CapsuleItem(
-                destination: destinations[i],
-                active: i == selected,
-                onTap: () => onSelected(i),
+    // 重绘隔离：导航条独立于页面 body，切 Tab 页面重建不带动导航重绘
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Container(
+          height: 62,
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: scheme.outlineVariant.withAlpha(90)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(24),
+                blurRadius: 8,
+                offset: const Offset(0, 4),
               ),
-          ],
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              for (var i = 0; i < widget.destinations.length; i++)
+                _CapsuleItem(
+                  destination: widget.destinations[i],
+                  active: i == widget.selected,
+                  onTap: () => _handleTap(i),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -57,6 +80,8 @@ class _CapsuleNav extends StatelessWidget {
 }
 
 /// 单个胶囊导航项：44px 热区、激活态藏青底 + 金色指示点。
+/// v2.1.2：去掉 Stack + Positioned.fill 多层，单层 GestureDetector+Column，
+/// 减少每次导航重绘的 widget 层数。
 class _CapsuleItem extends StatelessWidget {
   final NavigationDestination destination;
   final bool active;
@@ -71,48 +96,36 @@ class _CapsuleItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final color = active ? scheme.primary : scheme.onSurfaceVariant;
     return SizedBox(
       width: 56,
       height: 44,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          // 透明热区（≥44px）：v2.1.0 用 GestureDetector 替代 Material+InkWell，
-          // 避免切 Tab 时每项重建 ripple/splash 层（配合移除 InkSparkle 消除卡顿）。
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconTheme(
+              data: IconThemeData(size: 21, color: color),
+              child: active
+                  ? (destination.selectedIcon ?? destination.icon ?? const SizedBox())
+                  : (destination.icon ?? const SizedBox()),
             ),
-          ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconTheme(
-                data: IconThemeData(
-                  size: 21,
-                  color: active ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-                child: active
-                    ? (destination.selectedIcon ?? destination.icon ?? const SizedBox())
-                    : (destination.icon ?? const SizedBox()),
+            const SizedBox(height: 2),
+            Text(
+              destination.label,
+              style: TextStyle(
+                fontSize: 11,
+                color: color,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
-              const SizedBox(height: 2),
-              Text(
-                destination.label,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: active ? scheme.primary : scheme.onSurfaceVariant,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ],
-          ),
-          // 金色激活点（暖金仅此一处点缀，≤3%）
-          if (active)
-            Positioned(
-              bottom: 0,
-              child: Container(
+            ),
+            // 金色激活点（暖金仅此一处点缀，≤3%）
+            if (active)
+              Container(
+                margin: const EdgeInsets.only(top: 2),
                 width: 12,
                 height: 3,
                 decoration: BoxDecoration(
@@ -120,8 +133,8 @@ class _CapsuleItem extends StatelessWidget {
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

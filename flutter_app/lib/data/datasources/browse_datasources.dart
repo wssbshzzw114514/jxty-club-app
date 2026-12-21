@@ -987,9 +987,14 @@ class TeamApplyApiDataSource extends ApiDataSource implements TeamApplyDataSourc
   TeamApplyApiDataSource(super.api);
 
   @override
-  Future<List<TeamApply>> list() async => (await api.get('/api/team-apply/list') as List)
-      .map((e) => TeamApply.fromJson((e as Map).cast<String, dynamic>()))
-      .toList();
+  Future<List<TeamApply>> list() async {
+    // 服务端 v2 起 /api/team-apply/list 返回分页对象 {records:[...]}；
+    // 兼容旧版直接返回数组。此前硬转 List 抛 TypeError 逃逸 VM 的 ApiException
+    // 捕获，导致 AdminHomeViewModel.load 卡在 loading=true。
+    final data = await api.get('/api/team-apply/list');
+    final list = data is Map ? (data['records'] as List? ?? []) : (data as List? ?? []);
+    return list.map((e) => TeamApply.fromJson((e as Map).cast<String, dynamic>())).toList();
+  }
 
   @override
   Future<void> approve(int id) => api.put('/api/team-apply/$id/approve');
