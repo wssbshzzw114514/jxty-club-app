@@ -1,8 +1,133 @@
-// 三角色底部导航 Shell
+// 三角色底部导航 Shell（v2.0 · 方案 C 圆润版 B 学院卡片式）
+// 悬浮胶囊导航：999px 胶囊 + 悬浮 + 44px 热区 + 金色激活点。
+// 注意：goBranch 下标 / 权限过滤逻辑一律保持原样，只改视觉呈现。
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/session.dart';
+import '../core/theme.dart';
+
+/// 悬浮胶囊导航（B 学院卡片式）：居中悬浮、999px 胶囊、金色激活点。
+/// 与 NavigationBar 行为一致（selectedIndex / onDestinationSelected），可无缝替换。
+class _CapsuleNav extends StatelessWidget {
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final List<NavigationDestination> destinations;
+
+  const _CapsuleNav({
+    required this.selected,
+    required this.onSelected,
+    required this.destinations,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    // 悬浮容器：底部留白，避免贴边，胶囊圆角 999
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Container(
+        height: 62,
+        decoration: BoxDecoration(
+          color: scheme.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: scheme.outlineVariant.withAlpha(90)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(28),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            for (var i = 0; i < destinations.length; i++)
+              _CapsuleItem(
+                destination: destinations[i],
+                active: i == selected,
+                onTap: () => onSelected(i),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 单个胶囊导航项：44px 热区、激活态藏青底 + 金色指示点。
+class _CapsuleItem extends StatelessWidget {
+  final NavigationDestination destination;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _CapsuleItem({
+    required this.destination,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 56,
+      height: 44,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // 透明热区（≥44px）
+          Positioned.fill(
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: onTap,
+              ),
+            ),
+          ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconTheme(
+                data: IconThemeData(
+                  size: 21,
+                  color: active ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                child: active
+                    ? (destination.selectedIcon ?? destination.icon ?? const SizedBox())
+                    : (destination.icon ?? const SizedBox()),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                destination.label,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: active ? scheme.primary : scheme.onSurfaceVariant,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+          // 金色激活点（暖金仅此一处点缀，≤3%）
+          if (active)
+            Positioned(
+              bottom: 0,
+              child: Container(
+                width: 12,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: AppTheme.accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 /// 学生 Shell：首页 / 社团 / 活动 / 消息 / 我的
 class StudentShell extends StatelessWidget {
@@ -12,9 +137,9 @@ class StudentShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         body: shell,
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: shell.currentIndex,
-          onDestinationSelected: (i) => shell.goBranch(i),
+        bottomNavigationBar: _CapsuleNav(
+          selected: shell.currentIndex,
+          onSelected: (i) => shell.goBranch(i),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: '首页'),
             NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: '社团'),
@@ -34,9 +159,9 @@ class ManagerShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
         body: shell,
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: shell.currentIndex,
-          onDestinationSelected: (i) => shell.goBranch(i),
+        bottomNavigationBar: _CapsuleNav(
+          selected: shell.currentIndex,
+          onSelected: (i) => shell.goBranch(i),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: '首页'),
             NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: '社团'),
@@ -118,9 +243,9 @@ class AdminShell extends StatelessWidget {
     final selected = tabs.indexWhere((t) => t.branchIndex == shell.currentIndex);
     return Scaffold(
       body: shell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selected < 0 ? 0 : selected,
-        onDestinationSelected: (i) => shell.goBranch(tabs[i].branchIndex),
+      bottomNavigationBar: _CapsuleNav(
+        selected: selected < 0 ? 0 : selected,
+        onSelected: (i) => shell.goBranch(tabs[i].branchIndex),
         destinations: [
           for (final t in tabs)
             NavigationDestination(

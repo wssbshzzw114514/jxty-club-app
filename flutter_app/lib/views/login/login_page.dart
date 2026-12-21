@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
@@ -47,13 +48,53 @@ class _LoginPageState extends State<LoginPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.groups_rounded,
-                      size: 64, color: Theme.of(context).colorScheme.primary),
-                  const SizedBox(height: 8),
-                  Text('校园社团管理',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 8),
+                  // v2.0 · 方案 C 圆润版 B 学院品牌头：藏青大块 + 圆形校徽 + 衬线校名 + 校训
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: AppTheme.seed,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppTheme.accent, width: 1),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(Icons.groups_rounded,
+                              size: 28, color: AppTheme.seed),
+                        ),
+                        const SizedBox(height: 12),
+                        const Text('校园社团管理',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: 'serif',
+                              fontSize: 24,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFF4F0E6),
+                            )),
+                        const SizedBox(height: 4),
+                        const Text('江西铜产业高级技工学校',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12, color: Color(0xFFC8A45C))),
+                        const SizedBox(height: 12),
+                        const Text('厚德笃学 · 强技立身',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: 'serif',
+                              fontSize: 12,
+                              letterSpacing: 2,
+                              color: Color(0xB3F4F0E6),
+                            )),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   Align(
                     child: InkWell(
                       onTap: () async {
