@@ -8,6 +8,58 @@
   var TOKEN_KEY = 'club_webui_token';
   var USER_KEY = 'club_webui_user';
 
+  /* ---------------- 明暗双主题（方案 C，见 08 §5 / 09 §3） ----------------
+   * 只改根元素 data-theme 与按钮当前态，不重建 DOM、不改任何业务数据。
+   * 首帧主题由 index.html <head> 内的同步脚本设定（防闪烁），这里读取同一记忆值。
+   */
+  var THEME_KEY = 'club-theme';
+
+  function currentTheme() {
+    var t = 'light';
+    try { t = localStorage.getItem(THEME_KEY) || 'light'; } catch (e) {}
+    return t === 'dark' ? 'dark' : 'light';
+  }
+
+  function applyTheme(theme) {
+    var t = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#0C1725' : '#F7F4ED');
+  }
+
+  /** 外观分段控件：文案「外观：浅色 | 深色」，高亮当前态（09 §3 S3/S4） */
+  function themeSwitchHtml() {
+    return '<div class="theme-seg" role="group" aria-label="外观主题切换">' +
+      '<span class="tl">外观</span>' +
+      '<button type="button" data-theme-set="light" aria-pressed="true">浅色</button>' +
+      '<button type="button" data-theme-set="dark" aria-pressed="false">深色</button>' +
+      '</div>';
+  }
+
+  /** 刷新所有外观控件的当前态（renderLogin / renderApp 重建 DOM 后都要调用） */
+  function refreshThemeControls() {
+    var cur = currentTheme();
+    $$('[data-theme-set]').forEach(function (btn) {
+      var on = btn.getAttribute('data-theme-set') === cur;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  /** 在 renderLogin / renderApp 内部绑定，事件跟随重建后的 DOM */
+  function bindThemeSwitch() {
+    $$('[data-theme-set]').forEach(function (btn) {
+      btn.onclick = function () {
+        var t = btn.getAttribute('data-theme-set') === 'dark' ? 'dark' : 'light';
+        applyTheme(t);
+        try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+        refreshThemeControls();
+        toast('已切换到' + (t === 'dark' ? '深色' : '浅色') + '主题');
+      };
+    });
+    refreshThemeControls();
+  }
+
   var state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: readJson(localStorage.getItem(USER_KEY), null),
@@ -18,44 +70,46 @@
   };
 
   /**
-   * 侧边栏菜单（v1.11 重新编排）
+   * 侧边栏菜单（v2.0 · 按用户任务重排，见 02-体验与信息架构规范 §1.3/§1.4）
    *
-   * <p>v1.11 之前是「工作台 / 管理 / 系统」三组大杂烩，15 个菜单全平铺，
-   * 分组语义重复（社团、新闻、考勤都在「工作台」，花名册却在「管理」），
-   * 管理员每天要用的一级菜单找不到。
-   *
-   * <p>现在按<b>管理员的一天</b>编排：
+   * <p>五组任务导向分组，高频前置、运维下沉：工作台 / 社团运营 / 学生与考勤 /
+   * 人员与权限 / 系统与运维。所有 route id 一律保持不变（兼容旧书签与测试）。
    * <ul>
-   *   <li>概览 —— 我只想知道现在什么情况</li>
-   *   <li>社团运营 —— 社团、内容、申请，日常运营三件事</li>
-   *   <li>学生与考勤 —— 人从哪来（花名册）、怎么签到（考勤）、怎么交差（报表）</li>
+   *   <li>工作台 —— 概览、待办审批（从社团运营提升）、消息通知（原「我的通知」）</li>
+   *   <li>社团运营 —— 社团管理、新闻活动（编辑内容为 hidden 子态）</li>
+   *   <li>学生与考勤 —— 考勤管理（提到首位）、花名册、毕业归档、考勤报表</li>
    *   <li>人员与权限 —— 教师、社长、管理员</li>
-   *   <li>系统 —— 配置、数据、日志、连接</li>
+   *   <li>系统与运维 —— 系统配置、连接设置、操作日志、数据管理（下沉末位）</li>
    * </ul>
    * 分组可折叠（记忆在 localStorage），当前页所在分组恒展开。
    */
   var NAV = [
-    { id: 'dashboard', label: '概览', icon: 'grid', group: '概览' },
-    { id: 'notifications', label: '我的通知', icon: 'bell', group: '概览' },
+    // ① 工作台：审批与通知同组，高频审批前置
+    { id: 'dashboard', label: '概览', icon: 'grid', group: '工作台' },
+    { id: 'applications', label: '待办审批', icon: 'inbox', group: '工作台', admin: true },
+    { id: 'notifications', label: '消息通知', icon: 'bell', group: '工作台' },
 
+    // ② 社团运营：编辑内容保持 hidden，作为 news 子态
     { id: 'teams', label: '社团管理', icon: 'flag', group: '社团运营' },
     { id: 'news', label: '新闻活动', icon: 'news', group: '社团运营' },
     { id: 'news-editor', label: '编辑内容', icon: 'news', group: '社团运营', hidden: true, admin: true },
-    { id: 'applications', label: '申请审批', icon: 'inbox', group: '社团运营', admin: true },
 
+    // ③ 学生与考勤：考勤管理提到首位
+    { id: 'attendance', label: '考勤管理', icon: 'check', group: '学生与考勤' },
     { id: 'roster', label: '学生花名册', icon: 'users', group: '学生与考勤', admin: true },
     { id: 'graduates', label: '毕业归档', icon: 'archive', group: '学生与考勤', admin: true },
-    { id: 'attendance', label: '考勤管理', icon: 'check', group: '学生与考勤' },
     { id: 'reports', label: '考勤报表', icon: 'chart', group: '学生与考勤', admin: true },
 
+    // ④ 人员与权限
     { id: 'teachers', label: '教师管理', icon: 'teacher', group: '人员与权限', admin: true },
     { id: 'presidents', label: '社长管理', icon: 'star', group: '人员与权限', admin: true },
     { id: 'admins', label: '管理员账号', icon: 'shield', group: '人员与权限', superOnly: true },
 
-    { id: 'config', label: '系统配置', icon: 'sliders', group: '系统', admin: true },
-    { id: 'data', label: '数据管理', icon: 'database', group: '系统', admin: true },
-    { id: 'audit', label: '操作日志', icon: 'clock', group: '系统', admin: true },
-    { id: 'access', label: '连接设置', icon: 'plug', group: '系统' }
+    // ⑤ 系统与运维：连接设置前移、数据管理下沉末位
+    { id: 'config', label: '系统配置', icon: 'sliders', group: '系统与运维', admin: true },
+    { id: 'access', label: '连接设置', icon: 'plug', group: '系统与运维' },
+    { id: 'audit', label: '操作日志', icon: 'clock', group: '系统与运维', admin: true },
+    { id: 'data', label: '数据管理', icon: 'database', group: '系统与运维', admin: true }
   ];
 
   /** 侧边栏图标（16x16 线性 SVG，跟随文字颜色，不依赖图标字体/CDN） */
@@ -645,9 +699,11 @@
           '<img class="login-logo" src="school-logo.jpg" alt="江西铜产业高级技工学校校徽">' +
           '<h1>校园社团管理</h1>' +
           '<p class="login-school">江西铜产业高级技工学校 · 服务端管理后台</p>' +
+          '<p class="login-motto">厚德笃学 · 强技立身</p>' +
           '<div id="login-access"><div class="loading">正在读取服务连接地址...</div></div>' +
         '</div>' +
         '<div class="login-card">' +
+          '<div class="login-theme">' + themeSwitchHtml() + '</div>' +
           '<div class="login-title">管理员登录</div>' +
           '<form id="login-form" autocomplete="off">' +
             '<label class="field"><span>用户名</span><input name="username" autocomplete="off" required></label>' +
@@ -657,6 +713,8 @@
           '<div class="hint">本后台仅供管理员使用；学生请使用手机客户端登录。首次登录后建议立即修改密码。</div>' +
         '</div>' +
       '</div></div>';
+
+    bindThemeSwitch();
 
     var form = $('#login-form');
     form.onsubmit = async function (e) {
@@ -884,7 +942,8 @@
         '<div class="brand"><img class="brand-mark" src="school-logo.jpg" alt="校徽" title="江西铜产业高级技工学校">' +
           '<span class="brand-text">社团管理 WebUI</span></div>' +
         '<div class="conn-strip" id="conn-strip"><span class="loading">读取连接地址...</span></div>' +
-        '<div class="user-area"><button class="avatar avatar-btn" id="avatar-btn" title="点击上传自己的头像">' +
+        '<div class="user-area">' + themeSwitchHtml() +
+        '<button class="avatar avatar-btn" id="avatar-btn" title="点击上传自己的头像">' +
         avatarHtml(name) + '</button>' +
         '<span class="name">' + esc(name) + (isSuper() ? '<em class="tag-super">超管</em>' : '') + '</span>' +
         '<button class="small" id="logout-btn">退出</button></div>' +
@@ -897,6 +956,7 @@
 
     $('#logout-btn').onclick = function () { logout(false); };
     $('#avatar-btn').onclick = openAvatarEditor;
+    bindThemeSwitch();
     loadMyAvatar();
     $('#menu-toggle').onclick = function () { toggleSidebar(); };
     var mask = $('#sidebar-mask');
@@ -5083,5 +5143,6 @@
   });
 
   window.addEventListener('hashchange', function () { renderApp(); });
+  applyTheme(currentTheme());
   renderApp();
 })();

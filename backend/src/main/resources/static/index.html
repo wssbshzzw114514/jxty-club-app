@@ -3,11 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0e1116">
+  <meta name="theme-color" content="#F7F4ED">
   <title>校园社团管理 · WebUI</title>
   <link rel="icon" type="image/jpeg" href="school-logo.jpg">
   <link rel="apple-touch-icon" href="school-logo.jpg">
   <link rel="preload" as="image" href="school-logo.jpg">
+  <!-- 首屏防闪烁（FOUC）：必须在任何 CSS 之前同步定主题，保证首帧即正确（08 §5 / 09 §3 S1） -->
+  <script>
+  (function () {
+    var t = 'light';
+    try { t = localStorage.getItem('club-theme') || 'light'; } catch (e) {}
+    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
+  })();
+  </script>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
