@@ -12,6 +12,9 @@ class AppTheme {
   // 暖米白页面底（Light）/ 深藏青（Dark）
   static const Color bgLight = Color(0xFFF7F4ED);
   static const Color bgDark = Color(0xFF0C1725);
+  // 品牌头藏青块：Light 用方案 C 主色，Dark 用深色变体（与 WebUI C 深色同源）
+  static const Color brandLight = Color(0xFF1E3A5F);
+  static const Color brandDark = Color(0xFF162E4B);
 
   static ThemeData light() => _base(Brightness.light);
   static ThemeData dark() => _base(Brightness.dark);
@@ -126,7 +129,8 @@ class AppTheme {
         elevation: 0,
       ),
       snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
-      splashFactory: InkSparkle.splashFactory,
+      // v2.1.0：移除 InkSparkle —— 水波纹 shader 在模拟器/低端机首次编译有明显卡顿，
+      // 切 Tab 时导航项重建会反复触发；回退 Material 默认 InkRipple，零 shader 开销。
     );
 
     // 卡片阴影通过 CardTheme 的 shape 无法承载弥散影，包一层 cardTheme copy with shadow

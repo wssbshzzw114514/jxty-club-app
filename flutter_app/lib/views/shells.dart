@@ -77,14 +77,12 @@ class _CapsuleItem extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // 透明热区（≥44px）
+          // 透明热区（≥44px）：v2.1.0 用 GestureDetector 替代 Material+InkWell，
+          // 避免切 Tab 时每项重建 ripple/splash 层（配合移除 InkSparkle 消除卡顿）。
           Positioned.fill(
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: onTap,
-              ),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
             ),
           ),
           Column(

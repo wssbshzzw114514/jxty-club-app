@@ -11,6 +11,7 @@ import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/student_viewmodels.dart';
+import '../widgets/brand_scaffold.dart';
 import '../widgets/common.dart';
 import '../widgets/server_settings.dart';
 
@@ -35,8 +36,9 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
   Widget build(BuildContext context) {
     final vm = context.watch<HomeViewModel>();
     final data = vm.data;
-    return Scaffold(
-      appBar: AppBar(title: const Text('首页')),
+    return BrandScaffold(
+      title: '首页',
+      subtitle: '校园社团管理 · 发现你的热爱',
       body: _buildBody(context, vm, data),
     );
   }
@@ -351,8 +353,9 @@ class _ClubsTabState extends State<ClubsTab> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<ClubBrowseViewModel>();
-    return Scaffold(
-      appBar: AppBar(title: const Text('社团')),
+    return BrandScaffold(
+      title: '社团',
+      subtitle: '探索社团 · 找到志同道合的伙伴',
       // v1.4：申请成立社团改为联系管理员（弹管理员联系方式）
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _applyFound,
@@ -474,8 +477,9 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<ActivityViewModel>();
-    return Scaffold(
-      appBar: AppBar(title: const Text('活动')),
+    return BrandScaffold(
+      title: '活动',
+      subtitle: '最新活动 · 报名参与校园社团活动',
       body: vm.loading
           ? const LoadingView()
           : vm.error != null && vm.activities.isEmpty
@@ -532,16 +536,15 @@ class _MessagesTabState extends State<MessagesTab> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<NotificationViewModel>();
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('消息'),
-        actions: [
-          TextButton(
-            onPressed: vm.items.any((n) => !n.read) ? vm.readAll : null,
-            child: const Text('全部已读'),
-          ),
-        ],
-      ),
+    return BrandScaffold(
+      title: '消息',
+      subtitle: '通知与提醒',
+      actions: [
+        TextButton(
+          onPressed: vm.items.any((n) => !n.read) ? vm.readAll : null,
+          child: const Text('全部已读'),
+        ),
+      ],
       body: vm.loading
           ? const LoadingView()
           : vm.items.isEmpty
@@ -654,8 +657,9 @@ class _ProfileTabState extends State<ProfileTab> {
     // v1.8（需求 8）：教师与管理员账号不需要扫码签到、我的报名、请假说明。
     // 学生社长仍是学生身份（userKind=0），这些入口要保留 —— 否则社长无法参加别的社团活动。
     final isStaff = auth.userKind == 1 || auth.userKind == 2;
-    return Scaffold(
-      appBar: AppBar(title: const Text('我的')),
+    return BrandScaffold(
+      title: '我的',
+      subtitle: '个人中心 · 账号与设置',
       body: ListView(children: [
         const SizedBox(height: 16),
         CircleAvatar(

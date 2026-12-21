@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../viewmodels/manager_admin_viewmodels.dart';
+import '../widgets/brand_scaffold.dart';
 import '../widgets/common.dart';
 
 class ManagerManageTab extends StatefulWidget {
@@ -25,8 +26,9 @@ class _ManagerManageTabState extends State<ManagerManageTab> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<ManagerViewModel>();
-    return Scaffold(
-      appBar: AppBar(title: const Text('社团管理')),
+    return BrandScaffold(
+      title: '社团管理',
+      subtitle: '选择社团 · 进入成员、活动、考勤与审批',
       body: vm.loading
           ? const LoadingView()
           : vm.myTeams.isEmpty

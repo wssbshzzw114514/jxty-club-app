@@ -13,6 +13,7 @@ import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/auth_view_model.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
+import '../widgets/brand_scaffold.dart';
 import '../widgets/common.dart';
 import '../widgets/confirm_danger.dart';
 
@@ -37,8 +38,9 @@ class _AdminWorkbenchTabState extends State<AdminWorkbenchTab> {
   Widget build(BuildContext context) {
     final vm = context.watch<AdminHomeViewModel>();
     final s = vm.stats;
-    return Scaffold(
-      appBar: AppBar(title: const Text('工作台')),
+    return BrandScaffold(
+      title: '工作台',
+      subtitle: '社团管理总览 · 数据与服务入口',
       body: RefreshIndicator(
         onRefresh: vm.load,
         child: ListView(padding: const EdgeInsets.all(12), children: [
@@ -333,29 +335,28 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_selectMode ? '已选 ${_selected.length} 个' : '社团管理'),
-        actions: [
-          if (_selectMode)
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              onPressed: _selected.isEmpty ? null : _batchDelete,
-            ),
+    return BrandScaffold(
+      title: _selectMode ? '已选 ${_selected.length} 个' : '社团管理',
+      subtitle: '社团台账 · 批量新增与归档恢复',
+      actions: [
+        if (_selectMode)
           IconButton(
-            icon: const Icon(Icons.restore_from_trash_outlined),
-            tooltip: '已删除社团',
-            onPressed: _showArchived,
+            icon: const Icon(Icons.delete_outline),
+            onPressed: _selected.isEmpty ? null : _batchDelete,
           ),
-          TextButton(
-            onPressed: () => setState(() {
-              _selectMode = !_selectMode;
-              _selected.clear();
-            }),
-            child: Text(_selectMode ? '取消' : '多选'),
-          ),
-        ],
-      ),
+        IconButton(
+          icon: const Icon(Icons.restore_from_trash_outlined),
+          tooltip: '已删除社团',
+          onPressed: _showArchived,
+        ),
+        TextButton(
+          onPressed: () => setState(() {
+            _selectMode = !_selectMode;
+            _selected.clear();
+          }),
+          child: Text(_selectMode ? '取消' : '多选'),
+        ),
+      ],
       floatingActionButton: _selectMode
           ? null
           : FloatingActionButton.extended(
@@ -577,25 +578,24 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TeacherViewModel>();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_selectMode ? '已选 ${_selected.length} 位' : '教师管理'),
-        actions: [
-          if (_selectMode)
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              tooltip: '批量删除',
-              onPressed: _selected.isEmpty ? null : _deleteSelected,
-            ),
-          TextButton(
-            onPressed: () => setState(() {
-              _selectMode = !_selectMode;
-              _selected.clear();
-            }),
-            child: Text(_selectMode ? '取消' : '多选'),
+    return BrandScaffold(
+      title: _selectMode ? '已选 ${_selected.length} 位' : '教师管理',
+      subtitle: '教师账号 · 社团指导与绑定',
+      actions: [
+        if (_selectMode)
+          IconButton(
+            icon: const Icon(Icons.delete_outline),
+            tooltip: '批量删除',
+            onPressed: _selected.isEmpty ? null : _deleteSelected,
           ),
-        ],
-      ),
+        TextButton(
+          onPressed: () => setState(() {
+            _selectMode = !_selectMode;
+            _selected.clear();
+          }),
+          child: Text(_selectMode ? '取消' : '多选'),
+        ),
+      ],
       floatingActionButton: _selectMode
           ? null
           : FloatingActionButton(
@@ -933,38 +933,37 @@ class _RosterPageState extends State<RosterPage> {
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<RosterViewModel>();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_selectMode ? '已选 ${_selected.length} 人' : '花名册'),
-        actions: [
-          if (_selectMode) ...[
-            IconButton(
-              tooltip: '批量删除',
-              onPressed: _selected.isEmpty ? null : _batchDelete,
-              icon: const Icon(Icons.delete_outline),
-            ),
-            IconButton(
-              tooltip: '取消选择',
-              onPressed: () => setState(() {
-                _selectMode = false;
-                _selected.clear();
-              }),
-              icon: const Icon(Icons.close),
-            ),
-          ] else ...[
-            IconButton(
-              tooltip: '导出 CSV',
-              onPressed: _exportCsv,
-              icon: const Icon(Icons.ios_share),
-            ),
-            IconButton(
-              tooltip: '批量删除',
-              onPressed: () => setState(() => _selectMode = true),
-              icon: const Icon(Icons.checklist),
-            ),
-          ],
+    return BrandScaffold(
+      title: _selectMode ? '已选 ${_selected.length} 人' : '花名册',
+      subtitle: '班级与学生名单 · 补录、导入与停用管理',
+      actions: [
+        if (_selectMode) ...[
+          IconButton(
+            tooltip: '批量删除',
+            onPressed: _selected.isEmpty ? null : _batchDelete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+          IconButton(
+            tooltip: '取消选择',
+            onPressed: () => setState(() {
+              _selectMode = false;
+              _selected.clear();
+            }),
+            icon: const Icon(Icons.close),
+          ),
+        ] else ...[
+          IconButton(
+            tooltip: '导出 CSV',
+            onPressed: _exportCsv,
+            icon: const Icon(Icons.ios_share),
+          ),
+          IconButton(
+            tooltip: '批量删除',
+            onPressed: () => setState(() => _selectMode = true),
+            icon: const Icon(Icons.checklist),
+          ),
         ],
-      ),
+      ],
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1388,8 +1387,9 @@ class AdminMoreTab extends StatelessWidget {
         _entry(context, Icons.tune_outlined, '系统配置（图形化）', '按配置目录渲染控件，立即生成报表',
             '/admin/config-schema'),
     ];
-    return Scaffold(
-      appBar: AppBar(title: const Text('更多')),
+    return BrandScaffold(
+      title: '更多',
+      subtitle: '系统功能 · 设置与工具',
       body: entries.isEmpty
           ? const ErrorView(
               message: '当前账号暂无可用功能，请联系超级管理员分配权限',
