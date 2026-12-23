@@ -164,6 +164,8 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
       _teams = [];
     }
     if (mounted) setState(() => _loading = false);
+    // 通知花名册等常驻分支刷新社团下拉
+    clubCatalogVersion.value++;
   }
 
   Future<void> _batchCreate() async {
@@ -687,12 +689,28 @@ class _RosterPageState extends State<RosterPage> {
       context.read<RosterViewModel>().init();
     });
     _loadTeams();
+    // 切 Tab 或删除社团后实时刷新社团下拉，不再需要退出重登
+    clubCatalogVersion.addListener(_onCatalogChanged);
   }
+
+  @override
+  void dispose() {
+    clubCatalogVersion.removeListener(_onCatalogChanged);
+    super.dispose();
+  }
+
+  void _onCatalogChanged() => _loadTeams();
 
   Future<void> _loadTeams() async {
     try {
       final page = await Repos.club.teamList(currentPage: 1);
-      if (mounted) setState(() => _teams = page.records);
+      if (!mounted) return;
+      setState(() => _teams = page.records);
+      final vm = context.read<RosterViewModel>();
+      if (vm.selectedTeamId != null &&
+          !_teams.any((t) => t.id == vm.selectedTeamId)) {
+        vm.selectTeam(null);
+      }
     } catch (_) {
       // 社团下拉加载失败不影响花名册主流程
     }

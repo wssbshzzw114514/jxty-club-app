@@ -145,6 +145,28 @@ class RosterImportTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void detailShowsMaskedIdCardOnly() throws Exception {
+        String csv = "计算机2401,张三,360101200001010011,13800000001\n";
+        mockMvc.perform(multipart("/api/roster/import")
+                        .file(csv("roster.csv", csv))
+                        .param("mode", "replace")
+                        .param("semester", SEMESTER)
+                        .header("token", adminToken()))
+                .andExpect(jsonPath("$.data.success").value(1));
+
+        QueryWrapper<StudentRoster> query = new QueryWrapper<>();
+        query.lambda().eq(StudentRoster::getSemester, SEMESTER).eq(StudentRoster::getRealName, "张三");
+        StudentRoster row = studentRosterMapper.selectOne(query);
+        org.assertj.core.api.Assertions.assertThat(row.getIdCardMask()).isEqualTo("360***********0011");
+
+        mockMvc.perform(get("/api/roster/" + row.getId()).header("token", adminToken()))
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.hasIdCard").value(true))
+                .andExpect(jsonPath("$.data.idCardMask").value("360***********0011"))
+                .andExpect(jsonPath("$.data.idCardHash").doesNotExist());
+    }
+
+    @Test
     void importRequiresAdmin() throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "roster.csv",
                 "text/csv", "计算机2401,张三,360101200001010011,13800000005".getBytes());

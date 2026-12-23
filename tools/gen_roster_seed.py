@@ -3,6 +3,7 @@
 
 用法：
     python tools/gen_roster_seed.py [--src "校园花名册（开发参照）"] [--out backend/db/seed-roster.sql]
+        [--backfill-out backend/db/migration-v15.sql]
 
 数据来源与清洗规则见 README「花名册数据来源」：
   1. 23 级、24 级：`学校总人数 23-25届.xlsx` 的 Sheet1，按「一列一个班」的版式分块读取，
@@ -11,8 +12,10 @@
   3. 24 级的身份证与性别：同文件 Sheet2 的前 12 列，按（班级, 姓名）匹配补齐。
   4. 没有身份证的学生写占位标记 pending（后台显示“未录入”，可后续补录）。
   5. 手机号真实名单里没有，统一留空（NULL），后台可逐个补录。
+  6. v2.1.1：有身份证的学生同时写 id_card_mask（前 3 后 4 脱敏串），供学生详情显示。
 
-输出为幂等的 INSERT ... SELECT ... WHERE NOT EXISTS 语句，可反复执行。
+输出为幂等的 INSERT ... SELECT ... WHERE NOT EXISTS 语句，可反复执行；
+--backfill-out 另生成已有库回填脱敏串的迁移脚本。
 """
 from __future__ import annotations
 
@@ -150,6 +153,13 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def mask_id_card(text: str) -> str:
+    """身份证脱敏串（前 3 后 4），与后端 RosterUtils.maskIdCard 一致。"""
+    if not text or len(text) < 7:
+        return ""
+    return text[:3] + "*" * (len(text) - 7) + text[-4:]
+
+
 def sql_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("'", "''")
 
@@ -189,6 +199,7 @@ def write_sql(rows: dict, out: Path):
         "-- 由 tools/gen_roster_seed.py 从「校园花名册（开发参照）」生成，请勿手工修改。",
         "-- 学期列（semester）存年级，取班级名前两位（24工业机器人2班 → 24级）；",
         "-- 身份证只存 SHA-256 哈希，缺失记 pending（后台显示“未录入”）；",
+        "-- id_card_mask 只存前 3 后 4 脱敏串，供学生详情显示当前身份证，不存明文；",
         "-- 手机号真实名单没有，统一留空，由管理员在「学生花名册」里补录。",
         "-- 全部语句幂等：按（年级, 班级, 姓名）判重，可反复执行。",
         "-- ---------------------------------------------------------------------------",
@@ -207,11 +218,13 @@ def write_sql(rows: dict, out: Path):
         gender = "NULL" if not row["gender"] else "'" + sql_escape(row["gender"]) + "'"
         id_card = row["id_card"]
         hash_value = "pending" if not id_card else sha256(id_card)
+        mask_value = mask_id_card(id_card)
+        mask_sql = "NULL" if not mask_value else "'" + sql_escape(mask_value) + "'"
         lines.append(
             "INSERT INTO `student_roster` (`semester`, `class_name`, `real_name`, `gender`, "
-            "`id_card_hash`, `phone`, `status`, `create_time`, `update_time`)\n"
-            f"SELECT '{grade}', '{class_name}', '{name}', {gender}, '{hash_value}', NULL, 1, "
-            f"'{CREATE_TIME}', '{CREATE_TIME}'\n"
+            "`id_card_hash`, `id_card_mask`, `phone`, `status`, `create_time`, `update_time`)\n"
+            f"SELECT '{grade}', '{class_name}', '{name}', {gender}, '{hash_value}', {mask_sql}, "
+            f"NULL, 1, '{CREATE_TIME}', '{CREATE_TIME}'\n"
             "WHERE NOT EXISTS (SELECT 1 FROM `student_roster` WHERE `semester` = "
             f"'{grade}' AND `class_name` = '{class_name}' AND `real_name` = '{name}');"
         )
@@ -220,10 +233,46 @@ def write_sql(rows: dict, out: Path):
     return len(rows), len(classes)
 
 
+def write_backfill(rows: dict, out: Path) -> int:
+    """生成已有库回填 id_card_mask 的幂等迁移脚本（只补空值，不覆盖新录入的脱敏串）。"""
+    lines = [
+        "-- ============================================================",
+        "-- v2.1.1：学生详情显示当前身份证（脱敏，前 3 后 4）",
+        "--",
+        "-- 身份证号仍只存 SHA-256 哈希；id_card_mask 仅保存脱敏串（如 360***********1234），",
+        "-- 供管理员在学生详情查看当前证件号，不涉及明文存储。",
+        "-- 幂等：ADD COLUMN 重复执行由 spring.sql.init continue-on-error 忽略；",
+        "-- UPDATE 只补 id_card_mask 为空的老数据，不覆盖导入/补录/编辑时写入的新值。",
+        "-- ============================================================",
+        "",
+        "ALTER TABLE `student_roster` ADD COLUMN `id_card_mask` varchar(32) DEFAULT NULL;",
+        "",
+    ]
+    count = 0
+    for key in sorted(rows):
+        row = rows[key]
+        mask_value = mask_id_card(row["id_card"])
+        if not mask_value:
+            continue
+        grade = grade_of(row["class"])
+        class_name = sql_escape(row["class"])
+        name = sql_escape(row["name"])
+        lines.append(
+            f"UPDATE `student_roster` SET `id_card_mask` = '{sql_escape(mask_value)}'\n"
+            f"WHERE `semester` = '{grade}' AND `class_name` = '{class_name}' "
+            f"AND `real_name` = '{name}' AND (`id_card_mask` IS NULL OR `id_card_mask` = '');"
+        )
+        count += 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--src", default="校园花名册（开发参照）")
     parser.add_argument("--out", default="backend/db/seed-roster.sql")
+    parser.add_argument("--backfill-out", default=None)
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -236,6 +285,9 @@ def main():
     rows = build_rows(src)
     total, classes = write_sql(rows, out)
     print(f"已生成 {out}：{total} 名学生，{classes} 个班级")
+    if args.backfill_out:
+        backfill = (root / args.backfill_out) if not Path(args.backfill_out).is_absolute() else Path(args.backfill_out)
+        print(f"已生成 {backfill}：{write_backfill(rows, backfill)} 条回填")
 
 
 if __name__ == "__main__":

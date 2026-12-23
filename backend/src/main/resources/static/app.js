@@ -2239,7 +2239,8 @@
           '<span class="k">姓名</span><span class="v">' + esc(r.realName) + '</span>' +
           '<span class="k">性别</span><span class="v">' + esc(r.gender || '-') + '</span>' +
           '<span class="k">手机号</span><span class="v">' + esc(r.phone || '未录入') + '</span>' +
-          '<span class="k">身份证</span><span class="v">' + (r.hasIdCard ? '已录入（仅存哈希）' : '未录入') + '</span>' +
+          '<span class="k">身份证</span><span class="v">' + (r.hasIdCard
+            ? esc(r.idCardMask || '已录入（仅存哈希）') : '未录入') + '</span>' +
           '<span class="k">状态</span><span class="v">' + (Number(r.status) === 1 ? '启用' : '停用') + '</span>' +
           '<span class="k">建档时间</span><span class="v">' + esc(fmt(r.createTime)) + '</span>' +
           '<span class="k">最后修改</span><span class="v">' + esc(fmt(r.updateTime)) + '</span>' +

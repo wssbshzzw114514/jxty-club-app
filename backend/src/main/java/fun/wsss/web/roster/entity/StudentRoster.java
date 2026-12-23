@@ -14,7 +14,8 @@ import java.util.Date;
  * 学生花名册实体
  *
  * <p>身份证号只存 SHA-256 哈希（id_card_hash），库里与日志都不出现明文；
- * 对外只暴露 {@code hasIdCard} 布尔标记，编辑时提供新身份证号才会重新计算哈希。
+ * 另存前 3 后 4 脱敏串 {@code id_card_mask} 供学生详情展示当前证件号，
+ * 对外暴露 {@code hasIdCard} 与 {@code idCardMask}，编辑时提供新身份证号才会重新计算哈希。
  *
  * @author backend-dev（jxty-club-app 阶段2 / v1.6 增加性别与更新时间）
  */
@@ -74,6 +75,12 @@ public class StudentRoster {
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private Date updateTime;
+
+    /**
+     * 身份证脱敏展示串（前 3 后 4，如 360***********1234），仅用于学生详情展示当前证件号。
+     * 明文绝不落库；未录入身份证时为 null。
+     */
+    private String idCardMask;
 
     /**
      * 是否已录入真实身份证号（仅用于展示，不落库）

@@ -1,10 +1,15 @@
 // 登录态本地持久化：token / userKind / 用户资料
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_log.dart';
 import 'config.dart';
+
+/// 社团目录变更 / 切到花名册 Tab 时自增，供花名册等页面刷新社团下拉。
+/// go_router 的 StatefulShellRoute 会保留各分支 State，仅靠 initState 会读到旧社团列表。
+final ValueNotifier<int> clubCatalogVersion = ValueNotifier<int>(0);
 
 class Session {
   static SharedPreferences? _sp;

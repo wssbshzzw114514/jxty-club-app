@@ -320,9 +320,11 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
       PageData.fromJson(
         (await api.get('/api/team/list', query: {
           'currentPage': currentPage,
-          'pageSize': 10,
+          // 社团总数不设上限（真实库 22 个、可继续增），默认 10 会截断列表与下拉
+          'pageSize': 100,
           if (categoryId != null) 'categoryId': categoryId,
-          if (keyword != null && keyword.isNotEmpty) 'teamName': keyword,
+          // 服务端 TeamPage 只认 name / keyword，原 teamName 参数被忽略
+          if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
         }) as Map)
             .cast<String, dynamic>(),
         Team.fromJson,

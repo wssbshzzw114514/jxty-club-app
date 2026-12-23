@@ -256,7 +256,11 @@ class AdminShell extends StatelessWidget {
       body: shell,
       bottomNavigationBar: _CapsuleNav(
         selected: selected < 0 ? 0 : selected,
-        onSelected: (i) => shell.goBranch(tabs[i].branchIndex),
+        onSelected: (i) {
+          shell.goBranch(tabs[i].branchIndex);
+          // 切 Tab 时通知花名册等页面重拉社团下拉（分支 State 常驻，不会重跑 initState）
+          clubCatalogVersion.value++;
+        },
         destinations: [
           for (final t in tabs)
             NavigationDestination(

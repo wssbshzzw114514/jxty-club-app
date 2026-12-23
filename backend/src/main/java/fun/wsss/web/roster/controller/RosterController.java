@@ -87,6 +87,9 @@ public class RosterController {
         String hash = roster.getIdCardHash();
         boolean has = hash != null && !hash.isBlank() && !ID_CARD_PENDING.equals(hash);
         roster.setHasIdCard(has);
+        if (!has) {
+            roster.setIdCardMask(null);
+        }
     }
 
     private void decorate(List<StudentRoster> list) {
@@ -440,6 +443,7 @@ public class RosterController {
         roster.setStudentNo(studentNo.isEmpty() ? null : studentNo);
         roster.setGender(gender);
         roster.setIdCardHash(idCard.isEmpty() ? ID_CARD_PENDING : RosterUtils.hashIdCard(idCard));
+        roster.setIdCardMask(idCard.isEmpty() ? null : RosterUtils.maskIdCard(idCard));
         roster.setPhone(phone.isEmpty() ? null : phone);
         roster.setStatus(1);
         roster.setCreateTime(new Date());
@@ -528,7 +532,9 @@ public class RosterController {
                 .set(StudentRoster::getPhone, phone.isEmpty() ? null : phone)
                 .set(StudentRoster::getUpdateTime, new Date());
         if (!idCard.isEmpty()) {
-            update.lambda().set(StudentRoster::getIdCardHash, RosterUtils.hashIdCard(idCard));
+            update.lambda()
+                    .set(StudentRoster::getIdCardHash, RosterUtils.hashIdCard(idCard))
+                    .set(StudentRoster::getIdCardMask, RosterUtils.maskIdCard(idCard));
         }
         String status = trim(body.get("status"));
         if (!status.isEmpty()) {

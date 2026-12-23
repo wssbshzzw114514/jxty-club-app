@@ -856,6 +856,7 @@ class _BatchAddMemberSheetState extends State<_BatchAddMemberSheet> {
   List<String> _classes = [];
   String? _className;
   String _keyword = '';
+  final TextEditingController _keywordCtrl = TextEditingController();
   List<RosterStudent> _students = [];
   final Set<int> _selected = {};
   int _role = 0;
@@ -866,6 +867,12 @@ class _BatchAddMemberSheetState extends State<_BatchAddMemberSheet> {
   void initState() {
     super.initState();
     _loadClasses();
+  }
+
+  @override
+  void dispose() {
+    _keywordCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadClasses() async {
@@ -958,8 +965,11 @@ class _BatchAddMemberSheetState extends State<_BatchAddMemberSheet> {
               Expanded(
                 flex: 2,
                 child: TextField(
+                  controller: _keywordCtrl,
                   decoration: const InputDecoration(
                       labelText: '姓名 / 手机号', isDense: true),
+                  // 点搜索按钮不会触发 onSubmitted，必须同步 _keyword
+                  onChanged: (v) => _keyword = v,
                   onSubmitted: (_) => _search(),
                 ),
               ),

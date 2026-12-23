@@ -503,9 +503,11 @@ public class RosterImportService {
         }
         if (!row.idCard.isEmpty()) {
             target.setIdCardHash(RosterUtils.hashIdCard(row.idCard));
+            target.setIdCardMask(RosterUtils.maskIdCard(row.idCard));
         } else if (target.getIdCardHash() == null || target.getIdCardHash().isBlank()) {
             // 与历史行为一致：没填身份证时写入占位，保证列非空
             target.setIdCardHash("pending");
+            target.setIdCardMask(null);
         }
         if (target.getStatus() == null) {
             target.setStatus(1);
