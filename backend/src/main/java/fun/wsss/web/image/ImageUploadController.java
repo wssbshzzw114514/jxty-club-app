@@ -160,8 +160,11 @@ public class ImageUploadController {
         }
 
         Set<String> referenced = new HashSet<>();
+        // v2.1.2 S-15：用户头像与社团归档图同样要纳入引用保护，避免清理误删
         for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT image FROM team UNION ALL SELECT image FROM news")) {
+                "SELECT image FROM team UNION ALL SELECT image FROM news"
+                        + " UNION ALL SELECT avatar FROM sys_user"
+                        + " UNION ALL SELECT image FROM team_archive")) {
             Object value = row.get("image");
             if (value == null) {
                 continue;

@@ -67,6 +67,18 @@ public class ConfigController {
     }
 
     /**
+     * v2.1.2 S-06：系统级键禁止通过通用配置接口改写，
+     * 防止绕过 CORS / 定时任务 / JWT / 数据源等专项校验。
+     */
+    private static boolean isProtectedConfigKey(String key) {
+        String lower = key == null ? "" : key.toLowerCase(java.util.Locale.ROOT);
+        return lower.startsWith("web.") || lower.startsWith("security.")
+                || lower.startsWith("jwt.") || lower.startsWith("spring.")
+                || lower.startsWith("server.") || lower.startsWith("db.")
+                || "report.cron".equals(lower);
+    }
+
+    /**
      * 管理员联系方式（登录用户可读，供学生"联系管理员成立社团"）
      *
      * <p>优先取 sys_config 的 admin.contact / admin.contactName；未配置时回落到第一个平台管理员的手机号。
@@ -227,6 +239,9 @@ public class ConfigController {
             if (key.isEmpty()) {
                 return badRequest("配置键不能为空");
             }
+            if (isProtectedConfigKey(key)) {
+                return badRequest("系统级配置项不允许在通用配置中修改：" + key);
+            }
             String value = entry.getValue() == null ? "" : entry.getValue().toString();
             String error = ConfigSchemaCatalog.validate(key, value);
             if (error != null) {
@@ -268,8 +283,8 @@ public class ConfigController {
         } else {
             values.putAll(defaults);
         }
-        // 报表 cron 有联动，交给报表周期接口单独维护，这里不重置
-        values.remove("report.cron");
+        // 报表 cron 有联动，系统级配置交给专项接口维护，这里不重置
+        values.keySet().removeIf(ConfigController::isProtectedConfigKey);
         if (values.isEmpty()) {
             return badRequest("没有可恢复默认值的配置项");
         }

@@ -93,6 +93,8 @@ class AuthViewModel extends ChangeNotifier {
               : (result.isAdmin ? 2 : 1),
           profile: result.profile);
       await restore();
+      // v2.2.2：切换账号时重建所有 ViewModel，避免旧账号的社团/通知/报表残留
+      sessionEpoch.value++;
       AppLog.i('Auth', '登录成功 userKind=${Session.userKind} userId=${Session.userId}');
       _loading = false;
       notifyListeners();

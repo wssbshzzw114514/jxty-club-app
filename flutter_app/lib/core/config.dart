@@ -15,5 +15,5 @@ class AppConfig {
   static const String appName = '校园社团管理';
 
   /// 客户端版本号（与 pubspec.yaml 的 version 前缀保持一致，发版时同步修改）
-  static const String appVersion = '2.2.1';
+  static const String appVersion = '2.2.2';
 }

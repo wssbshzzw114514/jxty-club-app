@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -45,6 +46,9 @@ public class AuditInterceptor implements HandlerInterceptor {
     private static final Pattern JWT_LIKE = Pattern.compile("eyJ[A-Za-z0-9._-]{20,}");
 
     private final AuditLogService auditLogService;
+
+    @Value("${security.trusted-proxies:127.0.0.1,::1}")
+    private String trustedProxies;
 
     public AuditInterceptor(AuditLogService auditLogService) {
         this.auditLogService = auditLogService;
@@ -90,7 +94,7 @@ public class AuditInterceptor implements HandlerInterceptor {
             }
             record.setMethod(method);
             record.setPath(path.length() > 200 ? path.substring(0, 200) : path);
-            record.setIp(clientIp(request));
+            record.setIp(RateLimitInterceptor.clientIp(request, trustedProxies));
             record.setStatus(httpStatus);
             long durationMs = 0L;
             Object start = request.getAttribute(AuditContext.ATTR_START);
@@ -188,15 +192,5 @@ public class AuditInterceptor implements HandlerInterceptor {
         return masked.length() > 300 ? masked.substring(0, 300) : masked;
     }
 
-    /**
-     * 取真实客户端 IP（兼容反向代理）
-     */
-    private String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            int comma = forwarded.indexOf(',');
-            return (comma > 0 ? forwarded.substring(0, comma) : forwarded).trim();
-        }
-        return request.getRemoteAddr();
-    }
+    // v2.1.2 S-12：客户端 IP 统一走 RateLimitInterceptor.clientIp，避免审计 IP 被伪造 XFF 污染
 }

@@ -9,8 +9,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
  * 接口限流
@@ -50,6 +54,10 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     @Value("${security.rate-limit.read-per-minute:300}")
     private int readLimit;
 
+    /** v2.1.2 S-12：只有来自可信代理的请求才允许采信 X-Forwarded-For */
+    @Value("${security.trusted-proxies:127.0.0.1,::1}")
+    private String trustedProxies;
+
     public RateLimitInterceptor(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
@@ -79,7 +87,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             limit = writeLimit;
         }
 
-        String key = clientIp(request) + "|" + group;
+        String key = clientIp(request, trustedProxies) + "|" + group;
         if (!allow(key, limit)) {
             AuditContext.markResult(request, StatusCode.TOO_MANY_REQUESTS, "请求过于频繁，请稍后再试");
             response.setContentType("application/json;charset=UTF-8");
@@ -95,7 +103,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         return path.startsWith("/api/user/login")
                 || path.startsWith("/api/user/register")
                 || path.startsWith("/api/user/forgot")
-                || path.startsWith("/api/user/refresh");
+                || path.startsWith("/api/user/refresh")
+                || path.startsWith("/api/auth/");
     }
 
     /**
@@ -118,12 +127,41 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         }
     }
 
-    private String clientIp(HttpServletRequest request) {
+    /**
+     * v2.1.2 S-12：取真实客户端 IP。
+     *
+     * <p>仅当直连对端（remoteAddr）在 {@code security.trusted-proxies} 白名单内时，
+     * 才采信 X-Forwarded-For 并取链尾；否则一律用 remoteAddr，防止伪造 XFF 绕过限流与污染审计。
+     */
+    public static String clientIp(HttpServletRequest request, String trustedProxies) {
+        String remote = normalizeIp(request.getRemoteAddr());
+        Set<String> trusted = trustedProxies == null || trustedProxies.isBlank()
+                ? Set.of()
+                : Arrays.stream(trustedProxies.split(","))
+                        .map(String::trim).filter(s -> !s.isEmpty())
+                        .map(RateLimitInterceptor::normalizeIp)
+                        .collect(Collectors.toSet());
+        if (!trusted.contains(remote)) {
+            return remote;
+        }
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
-            int comma = forwarded.indexOf(',');
-            return (comma > 0 ? forwarded.substring(0, comma) : forwarded).trim();
+            String[] parts = forwarded.split(",");
+            for (int i = parts.length - 1; i >= 0; i--) {
+                String candidate = parts[i].trim();
+                if (!candidate.isEmpty()) {
+                    return normalizeIp(candidate);
+                }
+            }
         }
-        return request.getRemoteAddr();
+        return remote;
+    }
+
+    private static String normalizeIp(String ip) {
+        if (ip == null) {
+            return "";
+        }
+        String value = ip.trim().toLowerCase(Locale.ROOT);
+        return "0:0:0:0:0:0:0:1".equals(value) ? "::1" : value;
     }
 }

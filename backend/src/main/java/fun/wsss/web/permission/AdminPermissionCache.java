@@ -64,7 +64,8 @@ public class AdminPermissionCache {
             return cached.snapshot();
         }
         User user = userService.getById(userId);
-        if (user == null) {
+        // v2.1.2 S-09：禁用账号立即失效，旧 token 不再被权限缓存放行
+        if (user == null || user.getStatus() == null || user.getStatus() != 1) {
             cache.remove(userId);
             return null;
         }

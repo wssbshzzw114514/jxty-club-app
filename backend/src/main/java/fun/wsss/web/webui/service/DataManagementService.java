@@ -230,6 +230,8 @@ public class DataManagementService {
         List<String> fromFile = asStringList(payload.get("modules"));
         Set<String> selected = normalizeModules(
                 modules != null && !modules.isEmpty() ? modules : fromFile);
+        // v2.1.2 S-13：导入前预检所选模块与所需 data 节点，任何缺失都直接拒绝，原库零改动
+        preflightImport(payload, data, fromFile, selected);
 
         // 超管快照：清库前抓一份，重建后原样恢复
         List<User> superSnapshot = snapshotSuperAdmins();
@@ -239,6 +241,44 @@ public class DataManagementService {
         rebuildModules(data, selected, stats);
         restoreSuperAdmins(superSnapshot);
         return stats;
+    }
+
+    /** 每个模块在备份 data 节点中必须存在的键 */
+    private static final Map<String, List<String>> MODULE_REQUIRED_KEYS = Map.of(
+            MODULE_TEAMS, List.of("teams", "members", "archives"),
+            MODULE_ATTENDANCE, List.of("sessions", "records", "leaves", "reports", "reportItems"),
+            MODULE_CONTENT, List.of("news", "signups", "teamApplies"),
+            MODULE_ROSTER, List.of("roster"),
+            MODULE_ACCOUNTS, List.of("accounts", "superAdmins"),
+            MODULE_CONFIG, List.of("configs"),
+            MODULE_AUDIT, List.of("auditLogs"));
+
+    /**
+     * v2.1.2 S-13：预检备份完整性，避免导入半份 JSON 时先清空勾选模块再静默跳过缺失数据。
+     */
+    private void preflightImport(Map<String, Object> payload, Map<String, Object> data,
+                                 List<String> fromFile, Set<String> selected) {
+        if (!fromFile.isEmpty()) {
+            Set<String> backupModules = new LinkedHashSet<>(fromFile);
+            List<String> outOfRange = selected.stream()
+                    .filter(m -> !backupModules.contains(m)).toList();
+            if (!outOfRange.isEmpty()) {
+                throw new IllegalArgumentException("备份文件仅包含模块 "
+                        + backupModules + "，所选模块 " + outOfRange + " 不在备份范围内，原库未做任何改动");
+            }
+        }
+        List<String> missing = new ArrayList<>();
+        for (String module : selected) {
+            for (String key : MODULE_REQUIRED_KEYS.getOrDefault(module, List.of())) {
+                if (!(data.get(key) instanceof List<?>)) {
+                    missing.add(module + "." + key);
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            throw new IllegalArgumentException("备份文件缺少必要数据节点："
+                    + String.join("、", missing) + "，为保护现有数据已取消导入，原库未做任何改动");
+        }
     }
 
     /* ==================== 重置 ==================== */

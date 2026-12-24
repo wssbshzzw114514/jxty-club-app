@@ -254,6 +254,31 @@ public class RosterImportService {
         boolean update = "update".equals(modeFinal);
 
         if (replace) {
+            // v2.1.2 S-03：重建前先全量预检逐行校验与文件内判重；
+            // 有坏行时直接返回、零删改，绝不先清空原花名册再报错。
+            Map<String, Integer> preStudentNo = new HashMap<>();
+            Map<String, Integer> preName = new HashMap<>();
+            Map<String, Integer> prePhone = new HashMap<>();
+            int preFailed = 0;
+            for (RosterSheetParser.ParsedRow row : parsed.rows) {
+                String error = validate(row);
+                if (error == null) {
+                    error = checkFileDuplicate(row, preStudentNo, preName, prePhone);
+                }
+                if (error != null) {
+                    addError(result.errors, row, error);
+                    preFailed++;
+                }
+            }
+            if (preFailed > 0) {
+                result.success = 0;
+                result.failed = preFailed;
+                result.warnings.add("预检发现 " + preFailed + " 行问题，已取消本次重建，原有花名册未被改动");
+                return result;
+            }
+        }
+
+        if (replace) {
             // v1.10.1：重建范围跟着文件里实际出现的年级走。
             // 以前整份文件只算一个学期，一份含 23/24/25 级的表会只清空「当前年级」，
             // 其余年级的旧数据留着 → 再导入时判重失败、出现两行同名同班学生。

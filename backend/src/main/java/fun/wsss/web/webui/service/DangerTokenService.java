@@ -149,4 +149,11 @@ public class DangerTokenService {
     public boolean consumePasswordProof(String proof, Long userId) {
         return consume(proof, ACTION_PASSWORD_VERIFY, userId);
     }
+
+    /** 仅测试用：清除密码确认窗口，避免内存态跨用例污染 */
+    public void clearPasswordVerification(Long userId) {
+        if (userId != null) {
+            passwordVerifiedAt.remove(userId);
+        }
+    }
 }

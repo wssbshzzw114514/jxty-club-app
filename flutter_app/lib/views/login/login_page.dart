@@ -10,6 +10,15 @@ import '../../viewmodels/auth_view_model.dart';
 import '../widgets/common.dart';
 import '../widgets/server_settings.dart';
 
+/// v2.2.2 F-04：登录前置校验（供页面与单元测试复用）
+bool isValidPhone(String phone) => RegExp(r'^1[3-9]\d{9}$').hasMatch(phone.trim());
+
+bool isValidIdCard(String idCard) =>
+    RegExp(r'^\d{17}[\dX]$').hasMatch(idCard.trim().toUpperCase());
+
+bool isStrongPassword(String pwd) =>
+    RegExp(r'^(?=.*[A-Za-z])(?=.*\d).{8,}$').hasMatch(pwd);
+
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
@@ -227,11 +236,16 @@ class _StudentLoginFormState extends State<_StudentLoginForm> {
   }
 
   Future<void> _submitLogin() async {
-    if (_phoneCtrl.text.isEmpty || _pwdCtrl.text.isEmpty) {
+    final phone = _phoneCtrl.text.trim();
+    if (phone.isEmpty || _pwdCtrl.text.isEmpty) {
       showTip(context, '请输入手机号和密码', error: true);
       return;
     }
-    final ok = await widget.auth.studentLogin(_phoneCtrl.text.trim(), _pwdCtrl.text);
+    if (!isValidPhone(phone)) {
+      showTip(context, '手机号格式不正确（应为 11 位大陆手机号）', error: true);
+      return;
+    }
+    final ok = await widget.auth.studentLogin(phone, _pwdCtrl.text);
     if (!ok && mounted) {
       showTip(context, widget.auth.error ?? '登录失败', error: true);
     }
@@ -308,6 +322,8 @@ class _StudentBindFormState extends State<_StudentBindForm> {
   String? _className;
   String? _realName;
   bool _loadingRoster = false;
+  /// v2.2.2 F-04：快速切班级时丢弃旧姓名列表响应，防止覆盖新列表
+  int _nameReqSeq = 0;
 
   @override
   void initState() {
@@ -336,11 +352,14 @@ class _StudentBindFormState extends State<_StudentBindForm> {
   }
 
   Future<void> _loadNames(String className) async {
+    final seq = ++_nameReqSeq;
     try {
       final names = await Repos.roster.names(className);
-      if (mounted) setState(() => _names = names);
+      if (mounted && seq == _nameReqSeq) setState(() => _names = names);
     } catch (_) {
-      if (mounted) showTip(context, '学生名单加载失败', error: true);
+      if (mounted && seq == _nameReqSeq) {
+        showTip(context, '学生名单加载失败', error: true);
+      }
     }
   }
 
@@ -349,16 +368,28 @@ class _StudentBindFormState extends State<_StudentBindForm> {
       showTip(context, '请完整选择班级、姓名并输入身份证号', error: true);
       return;
     }
-    if (_phoneCtrl.text.isEmpty) {
-      showTip(context, '请填写手机号', error: true);
+    final idCard = _idCardCtrl.text.trim().toUpperCase();
+    // v2.2.2 F-04：允许末位 X，数字键盘无法输入 X 的坑改为文本键盘 + 自动大写
+    if (!isValidIdCard(idCard)) {
+      showTip(context, '身份证号应为 18 位（末位可为 X）', error: true);
       return;
     }
-    if (_pwdCtrl.text != _pwd2Ctrl.text) {
+    final phone = _phoneCtrl.text.trim();
+    if (!isValidPhone(phone)) {
+      showTip(context, '手机号格式不正确（应为 11 位大陆手机号）', error: true);
+      return;
+    }
+    final pwd = _pwdCtrl.text;
+    if (!isStrongPassword(pwd)) {
+      showTip(context, '密码至少 8 位，且需同时包含字母和数字', error: true);
+      return;
+    }
+    if (pwd != _pwd2Ctrl.text) {
       showTip(context, '两次输入的密码不一致', error: true);
       return;
     }
-    final ok = await widget.auth.studentBind(_className!, _realName!,
-        _idCardCtrl.text.trim(), _phoneCtrl.text.trim(), _pwdCtrl.text);
+    final ok = await widget.auth.studentBind(
+        _className!, _realName!, idCard, phone, pwd);
     if (!ok && mounted) {
       showTip(context, widget.auth.error ?? '绑定失败', error: true);
     }
@@ -397,10 +428,14 @@ class _StudentBindFormState extends State<_StudentBindForm> {
       TextField(
         controller: _idCardCtrl,
         obscureText: true,
-        keyboardType: TextInputType.number,
+        keyboardType: TextInputType.text,
         maxLength: 18,
+        inputFormatters: [
+          LengthLimitingTextInputFormatter(18),
+          const _UppercaseTextFormatter(),
+        ],
         decoration: const InputDecoration(
-            labelText: '身份证号（用于核对身份）',
+            labelText: '身份证号（用于核对身份，末位 X 自动大写）',
             prefixIcon: Icon(Icons.badge_outlined)),
       ),
       const SizedBox(height: 12),
@@ -446,6 +481,20 @@ class _StudentBindFormState extends State<_StudentBindForm> {
       ),
     ]);
   }
+}
+
+/// 身份证末位 X 自动转大写（输入 x 也能通过 ^\d{17}[\dX]$ 校验）
+class _UppercaseTextFormatter extends TextInputFormatter {
+  const _UppercaseTextFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) =>
+      newValue.text == newValue.text.toUpperCase()
+          ? newValue
+          : newValue.copyWith(text: newValue.text.toUpperCase());
 }
 
 /// 教师 / 管理员账号密码登录

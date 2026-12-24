@@ -7,6 +7,7 @@
 
   var TOKEN_KEY = 'club_webui_token';
   var USER_KEY = 'club_webui_user';
+  var NEWS_DRAFT_KEY = 'club_webui_news_draft_';
 
   /* ---------------- 明暗双主题（方案 C，见 08 §5 / 09 §3） ----------------
    * 只改根元素 data-theme 与按钮当前态，不重建 DOM、不改任何业务数据。
@@ -210,7 +211,7 @@
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
   }
 
   /**
@@ -223,6 +224,8 @@
     var lines = rows.map(function (row) {
       return row.map(function (cell) {
         var text = cell === null || cell === undefined ? '' : String(cell);
+        // 防 CSV 公式注入：以 = + - @ Tab CR 开头的单元格前置单引号，避免 Excel 当公式执行
+        if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
         return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
       }).join(',');
     });
@@ -277,7 +280,10 @@
       throw new Error('无法连接服务端，请检查网络与服务器地址');
     }
 
-    if (!response.ok) throw new Error(httpErrorText(response.status));
+    if (!response.ok) {
+      if (response.status === 401) logout(true);
+      throw new Error(httpErrorText(response.status));
+    }
 
     var type = response.headers.get('content-type') || '';
     if (type.indexOf('application/json') < 0) return await response.text();
@@ -288,6 +294,17 @@
       throw new Error(json.msg || '操作未成功，请稍后重试');
     }
     return json.data;
+  }
+
+  /** 写操作防重入：点击后立即禁用按钮，异步结束（成功或失败）再恢复 */
+  async function withBusy(btn, action) {
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      return await action();
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function toast(message, kind) {
@@ -308,13 +325,31 @@
     }, 3200);
   }
 
+  var modalSeq = 0;
+  var pagerSeq = 0;
+
+  /** 校验异步回调返回时弹窗是否仍是当前这一扇（防延迟弹窗幽灵重现） */
+  function modalStillActive(seq) { return seq === modalSeq; }
+
   function closeModal() {
+    modalSeq++;
     var root = $('#modal-root');
     if (root) root.innerHTML = '';
   }
 
-  function openModal(title, bodyHtml, onConfirm, confirmText) {
+  /**
+   * 打开弹窗；提交期间锁定取消 / 关闭 / 遮罩，防止重复提交。
+   *
+   * @param {string}   title       标题
+   * @param {string}   bodyHtml    弹窗内容
+   * @param {Function} onConfirm   确认回调，返回 false 表示保持弹窗打开
+   * @param {string}   confirmText 确认按钮文案
+   * @param {Function} [onReady]   弹窗渲染完成后回调，参数为 #modal-root
+   * @param {boolean}  [danger]    确认按钮是否使用危险红色样式
+   */
+  function openModal(title, bodyHtml, onConfirm, confirmText, onReady, danger) {
     var root = $('#modal-root');
+    var seq = ++modalSeq;
     // v1.11.1：同一弹窗重绘（例如考勤名单里点一次「迟到」就重新拉数据）时保留滚动位置。
     // 之前每次 root.innerHTML 重置，管理员点到底部的人后会瞬间跳回顶部，验收要反复滚，很难用。
     var oldBody = $('.modal-body', root);
@@ -329,7 +364,7 @@
           '<div class="modal-foot">' +
             '<span id="modal-foot-extra" class="modal-foot-extra"></span>' +
             (viewOnly ? '' : '<button id="modal-cancel">取消</button>') +
-            '<button id="modal-confirm" class="primary">' + esc(confirmText || '保存') + '</button>' +
+            '<button id="modal-confirm" class="primary' + (danger ? ' danger' : '') + '">' + esc(confirmText || '保存') + '</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -338,36 +373,58 @@
       if (newBody) newBody.scrollTop = scrollTop;
     }
 
-    $('.modal-close', root).onclick = closeModal;
-    if ($('#modal-cancel', root)) $('#modal-cancel', root).onclick = closeModal;
+    var maskEl = $('.modal-mask', root);
+    var closeBtn = $('.modal-close', root);
+    var cancelBtn = $('#modal-cancel', root);
+    var confirmBtn = $('#modal-confirm', root);
+    function setLocked(locked) {
+      if (!modalStillActive(seq)) return;
+      closeBtn.disabled = locked;
+      if (cancelBtn) cancelBtn.disabled = locked;
+      confirmBtn.disabled = locked;
+      maskEl.dataset.locked = locked ? '1' : '';
+    }
+    function tryClose() {
+      if (!modalStillActive(seq) || maskEl.dataset.locked === '1') return;
+      closeModal();
+    }
+    closeBtn.onclick = tryClose;
+    if (cancelBtn) cancelBtn.onclick = tryClose;
     // v1.12：弹窗内所有输入框统一关闭浏览器自动填充（Edge 等会对含密码框的表单弹「保存密码」，
     // 普通框也会弹地址/账号填充），统一注入 autocomplete="off"（已有显式值的不覆盖）。
     $$('input:not([autocomplete]), select:not([autocomplete]), textarea:not([autocomplete])', root)
       .forEach(function (el) { el.setAttribute('autocomplete', 'off'); });
-    $('.modal-mask', root).addEventListener('click', function (e) {
-      if (e.target === $('.modal-mask', root)) closeModal();
+    maskEl.addEventListener('click', function (e) {
+      if (e.target === maskEl) tryClose();
     });
-    $('#modal-confirm', root).onclick = async function () {
-      var btn = $('#modal-confirm', root);
-      btn.disabled = true;
+    confirmBtn.onclick = async function () {
+      if (!modalStillActive(seq) || confirmBtn.disabled) return;
+      setLocked(true);
       try {
         var keepOpen = await onConfirm(root);
+        if (!modalStillActive(seq)) return;
         if (keepOpen !== false) closeModal();
       } catch (e) {
+        if (!modalStillActive(seq)) return;
         toast(e.message || '操作失败', 'err');
       } finally {
-        btn.disabled = false;
+        setLocked(false);
       }
     };
+    if (typeof onReady === 'function') onReady(root);
   }
 
   function fieldHtml(field, value) {
     var v = value === undefined || value === null ? '' : String(value);
     var required = field.required ? ' required' : '';
+    // 所有表单控件设置长度上限，避免超长文本写库失败或撑破页面
+    var maxLen = field.maxlength || (field.type === 'textarea' ? 20000
+      : (field.type === 'password' ? 128 : 200));
+    var maxAttr = ' maxlength="' + maxLen + '"';
     var label = '<span>' + esc(field.label) + (field.required ? ' *' : '') +
       (field.help ? helpTip(field.help) : '') + '</span>';
     if (field.type === 'textarea') {
-      return '<label class="field">' + label + '<textarea name="' + esc(field.name) + '"' + required +
+      return '<label class="field">' + label + '<textarea name="' + esc(field.name) + '"' + required + maxAttr +
         ' placeholder="' + esc(field.placeholder || '') + '">' + esc(v) + '</textarea></label>';
     }
     if (field.type === 'select' || field.type === 'select-number' || field.type === 'category') {
@@ -383,7 +440,7 @@
         '<div style="display:flex;justify-content:flex-end;margin-top:-4px">' +
           '<button type="button" class="small" data-cat-toggle>管理分类</button></div>' +
         '<div data-cat-panel hidden style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:6px">' +
-          '<div class="row-inline"><input data-cat-name placeholder="新分类名称">' +
+          '<div class="row-inline"><input data-cat-name maxlength="50" placeholder="新分类名称">' +
             '<button type="button" class="small primary" data-cat-add>添加</button></div>' +
           '<div class="check-list" data-cat-list style="max-height:200px;overflow:auto;margin-top:8px"></div>' +
         '</div>';
@@ -391,11 +448,11 @@
     if (field.type === 'teacher') {
       // v1.12.2：指导老师必须是已存在的教师账号；点「选择教师」就地列出可选账号
       return '<label class="field">' + label + '<input type="text" name="' + esc(field.name) + '" value="' + esc(v) + '"' +
-        required + ' placeholder="输入教师姓名，或点右侧选择"></label>' +
+        required + maxAttr + ' placeholder="输入教师姓名，或点右侧选择"></label>' +
         '<div style="display:flex;justify-content:flex-end;margin-top:-4px">' +
           '<button type="button" class="small" data-teacher-toggle>选择教师</button></div>' +
         '<div data-teacher-panel hidden style="margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,.14);border-radius:6px">' +
-          '<div class="row-inline"><input data-teacher-keyword placeholder="姓名 / 账号 / 手机号">' +
+          '<div class="row-inline"><input data-teacher-keyword maxlength="50" placeholder="姓名 / 账号 / 手机号">' +
             '<button type="button" class="small" data-teacher-search>查询</button></div>' +
           '<div class="check-list" data-teacher-list style="max-height:220px;overflow:auto;margin-top:8px"></div>' +
         '</div>';
@@ -404,7 +461,7 @@
       : (field.type === 'number' ? 'number'
       : (field.type === 'date' ? 'date' : 'text'));
     return '<label class="field">' + label + '<input type="' + inputType + '" name="' + esc(field.name) +
-      '" value="' + esc(v) + '"' + required + ' placeholder="' + esc(field.placeholder || '') + '"></label>';
+      '" value="' + esc(v) + '"' + required + maxAttr + ' placeholder="' + esc(field.placeholder || '') + '"></label>';
   }
 
   function collectForm(fields, form) {
@@ -497,44 +554,74 @@
       '<div class="danger-box">' + esc(opts.message || '此操作不可撤销，请谨慎确认。') + '</div>' +
       (needText
         ? '<label class="field"><span>请输入「' + esc(needText) + '」以确认</span>' +
-          '<input id="danger-text" autocomplete="off" placeholder="' + esc(needText) + '"></label>'
+          '<input id="danger-text" maxlength="200" autocomplete="off" placeholder="' + esc(needText) + '"></label>'
         : '') +
       '<label class="field"><span>当前管理员密码</span>' +
-      '<input id="danger-password" type="password" autocomplete="new-password" placeholder="请输入当前登录账号的密码"></label>' +
+      '<input id="danger-password" type="password" maxlength="128" autocomplete="new-password" placeholder="请输入当前登录账号的密码"></label>' +
+      '<div id="danger-error" class="hint danger-error" hidden></div>' +
       '<div class="hint">密码校验通过后立即执行，执行后无法恢复。</div>';
 
-    openModal(opts.title || '危险操作确认', body, async function (root) {
-      var typed = needText ? (($('#danger-text', root).value || '').trim()) : '';
-      if (needText && typed !== needText) {
-        toast('请输入完整的名称以确认', 'err');
-        return false;
-      }
-      var pwd = $('#danger-password', root).value || '';
-      if (!pwd) {
-        toast('请输入管理员密码', 'err');
-        return false;
-      }
-      // v1.14 P1-03：密码校验成功后服务端返回一次性凭据，后续高危动作必须携带
-      state.passwordProof = (await request('/api/user/verify-password', {
-        method: 'POST', body: { password: pwd }
-      })).proof || '';
-      await opts.action(state.passwordProof);
-      return true;
-    }, opts.confirmText || '确认执行');
-
-    var textInput = $('#danger-text');
-    var pwdInput = $('#danger-password');
-    var confirmBtn = $('#modal-confirm');
+    var textInput, pwdInput, confirmBtn, modalMask, errBox;
+    function clearError() {
+      if (errBox) { errBox.textContent = ''; errBox.hidden = true; }
+    }
+    function showError(msg) {
+      if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+    }
     function sync() {
+      if (!confirmBtn) return;
+      // 提交锁生效期间（取消/关闭/遮罩已锁定）不得被输入事件重新启用确认按钮
+      if (modalMask && modalMask.dataset.locked === '1') { confirmBtn.disabled = true; return; }
       var okText = !needText || (textInput && textInput.value.trim() === needText);
       var okPwd = !!(pwdInput && pwdInput.value);
-      if (confirmBtn) confirmBtn.disabled = !(okText && okPwd);
+      confirmBtn.disabled = !(okText && okPwd);
     }
-    if (textInput) textInput.addEventListener('input', sync);
-    if (pwdInput) pwdInput.addEventListener('input', sync);
+
+    function keepOpen() {
+      // openModal 的 finally 会在 onConfirm 返回后解锁按钮，故下一帧再按输入态同步禁用状态
+      setTimeout(sync, 0);
+      return false;
+    }
+
+    openModal(opts.title || '危险操作确认', body, async function (root) {
+      clearError();
+      var typed = needText ? ((textInput.value || '').trim()) : '';
+      if (needText && typed !== needText) {
+        showError('请输入完整的「' + needText + '」以确认');
+        return keepOpen();
+      }
+      var pwd = pwdInput.value || '';
+      if (!pwd) {
+        showError('请输入管理员密码');
+        pwdInput.focus();
+        return keepOpen();
+      }
+      // v1.14 P1-03：密码校验成功后服务端返回一次性凭据，后续高危动作必须携带
+      try {
+        state.passwordProof = (await request('/api/user/verify-password', {
+          method: 'POST', body: { password: pwd }
+        })).proof || '';
+      } catch (e) {
+        showError((e && e.message) || '密码不正确，请重新输入');
+        pwdInput.value = '';
+        pwdInput.focus();
+        return keepOpen();
+      }
+      await opts.action(state.passwordProof);
+      return true;
+    }, opts.confirmText || '确认执行', undefined, true);
+
+    textInput = $('#danger-text');
+    pwdInput = $('#danger-password');
+    confirmBtn = $('#modal-confirm');
+    errBox = $('#danger-error');
+    modalMask = $('.modal-mask');
+    var seq = modalSeq;
+    if (textInput) textInput.addEventListener('input', function () { clearError(); sync(); });
+    if (pwdInput) pwdInput.addEventListener('input', function () { clearError(); sync(); });
     sync();
     var first = textInput || pwdInput;
-    if (first) setTimeout(function () { first.focus(); }, 60);
+    if (first) setTimeout(function () { if (modalStillActive(seq) && first.isConnected) first.focus(); }, 60);
   }
 
   function pageTable(columns, rows, rowHtml, emptyText) {
@@ -560,7 +647,10 @@
       '<button class="small" data-page="' + (current - 1) + '"' + (current <= 1 ? ' disabled' : '') + '>上一页</button>' +
       '<button class="small" data-page="' + (current + 1) + '"' + (current >= pages ? ' disabled' : '') + '>下一页</button>' +
       '</div>';
+    var seq = ++pagerSeq;
     setTimeout(function () {
+      // 防串页：路由切换或重新渲染后，旧的延时绑定一律作废
+      if (seq !== pagerSeq) return;
       var root = $('#main');
       if (!root) return;
       $$('#main .pager [data-page]').forEach(function (btn) {
@@ -706,8 +796,8 @@
           '<div class="login-theme">' + themeSwitchHtml() + '</div>' +
           '<div class="login-title">管理员登录</div>' +
           '<form id="login-form" autocomplete="off">' +
-            '<label class="field"><span>用户名</span><input name="username" autocomplete="off" required></label>' +
-            '<label class="field"><span>密码</span><input name="password" type="password" autocomplete="new-password" required></label>' +
+            '<label class="field"><span>用户名</span><input name="username" maxlength="64" autocomplete="off" required></label>' +
+            '<label class="field"><span>密码</span><input name="password" type="password" maxlength="128" autocomplete="new-password" required></label>' +
             '<button class="primary" style="width:100%;margin-top:6px" type="submit">登录控制台</button>' +
           '</form>' +
           '<div class="hint">本后台仅供管理员使用；学生请使用手机客户端登录。首次登录后建议立即修改密码。</div>' +
@@ -754,14 +844,20 @@
   }
 
   async function logout(silent) {
-    if (state.token && !silent) {
-      try { await request('/api/user/logout', { method: 'POST' }); } catch (e) { /* 忽略退出接口错误 */ }
-    }
-    state.token = '';
-    state.user = null;
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-    renderApp();
+    // 401 单点登出：并发请求同时失效时只清一次会话、只渲染一次登录页
+    if (logout._pending) return logout._pending;
+    logout._pending = (async function () {
+      if (state.token && !silent) {
+        try { await request('/api/user/logout', { method: 'POST' }); } catch (e) { /* 忽略退出接口错误 */ }
+      }
+      state.token = '';
+      state.user = null;
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      closeModal();
+      renderApp();
+    })();
+    try { return await logout._pending; } finally { logout._pending = null; }
   }
 
   function currentRoute() {
@@ -926,6 +1022,7 @@
   }
 
   function renderApp() {
+    closeModal();
     if (!state.token || !state.user) return renderLogin();
 
     var route = currentRoute();
@@ -983,6 +1080,7 @@
   function renderMain(route) {
     var main = $('#main');
     if (!main) return;
+    pagerSeq++;
     main.innerHTML = '<div class="loading">正在加载...</div>';
     var pages = {
       dashboard: pageDashboard,
@@ -1118,7 +1216,7 @@
           '<button class="primary" id="team-add">新增社团</button>'
         : '') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>名称筛选</span><input id="team-name" placeholder="社团名称 / 学生社长 / 指导老师 / 地点"></label>' +
+        '<label class="field"><span>名称筛选</span><input id="team-name" maxlength="100" placeholder="社团名称 / 学生社长 / 指导老师 / 地点"></label>' +
         '<button id="team-search">查询</button><span class="spacer"></span>' +
         '<span class="hint inline">点击社团名称可查看详情与成员</span>' +
       '</div><div id="team-table"><div class="loading">加载中...</div></div></div>';
@@ -1188,9 +1286,13 @@
             if (act === 'detail') return showTeamDetail(team);
             if (act === 'edit') return openTeamForm(team, load);
             if (act === 'top') {
-              return request('/api/team/' + id + '/top', { method: 'PUT' })
-                .then(function () { toast('已更新推荐状态'); load(); })
-                .catch(function (e) { toast(e.message, 'err'); });
+              return withBusy(btn, async function () {
+                try {
+                  await request('/api/team/' + id + '/top', { method: 'PUT' });
+                  toast('已更新推荐状态');
+                  load();
+                } catch (e) { toast(e.message, 'err'); }
+              });
             }
             if (act === 'delete') {
               return confirmDanger({
@@ -1330,12 +1432,14 @@
           var name = btn.getAttribute('data-cat-name');
           // 用原生确认：自定义 confirmAction 会替换 #modal-root，导致正在编辑的社团表单丢失
           if (!window.confirm('删除分类「' + name + '」？使用该分类的社团会改为未分类。')) return;
-          try {
-            await request('/api/category/' + encodeURIComponent(btn.getAttribute('data-cat-del')), { method: 'DELETE' });
-            var list = await freshCats(catSelect.value);
-            renderCatList(list);
-            toast('分类「' + name + '」已删除');
-          } catch (err) { toast(err.message, 'err'); }
+          withBusy(btn, async function () {
+            try {
+              await request('/api/category/' + encodeURIComponent(btn.getAttribute('data-cat-del')), { method: 'DELETE' });
+              var list = await freshCats(catSelect.value);
+              renderCatList(list);
+              toast('分类「' + name + '」已删除');
+            } catch (err) { toast(err.message, 'err'); }
+          });
         };
 
         var teacherInput = form.elements.leader;
@@ -1475,12 +1579,12 @@
               (classError ? '<div class="hint warn">' + esc(classError) + '，可直接输入班级名称。</div>' : '') +
               '<div class="batch-add-panel">' +
                 '<label class="field"><span>按班级筛选</span>' +
-                  '<input id="add-class" list="add-class-list" placeholder="选择班级，或直接输入（如 24化工工艺2班）" autocomplete="off">' +
+                  '<input id="add-class" maxlength="100" list="add-class-list" placeholder="选择班级，或直接输入（如 24化工工艺2班）" autocomplete="off">' +
                   '<datalist id="add-class-list">' +
                     classes.map(function (c) { return '<option value="' + esc(c) + '"></option>'; }).join('') +
                   '</datalist></label>' +
                 '<label class="field"><span>按姓名 / 手机号搜索</span>' +
-                  '<div class="row-inline"><input id="add-keyword" placeholder="输入学生姓名或手机号">' +
+                  '<div class="row-inline"><input id="add-keyword" maxlength="100" placeholder="输入学生姓名或手机号">' +
                   '<button id="add-search">搜索</button></div></label>' +
                 '<div id="add-candidates" class="hint">选择班级或输入关键字后点击搜索</div>' +
                 '<div class="batch-add-toolbar">' +
@@ -1641,7 +1745,7 @@
       $('#team-add').onclick = function () { openTeamForm(null, load); };
       $('#team-batch').onclick = function () {
         openModal('批量新增社团',
-          '<label class="field"><span>社团名称（每行一个）</span><textarea id="batch-names" placeholder="篮球社&#10;摄影社"></textarea></label>',
+          '<label class="field"><span>社团名称（每行一个）</span><textarea id="batch-names" maxlength="10000" placeholder="篮球社&#10;摄影社"></textarea></label>',
           async function () {
             var names = $('#batch-names').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
             if (!names.length) { toast('请至少输入一个社团名称', 'err'); return false; }
@@ -1702,7 +1806,7 @@
         '<button type="button" class="small" data-md-mode="preview">预览</button>' +
       '</div>' +
       '<div class="md-body">' +
-        '<textarea class="md-input" spellcheck="false" placeholder="在这里写正文，支持 Markdown：&#10;**加粗**、*斜体*、## 标题、- 列表、> 引用、| 表格 |&#10;也可以直接把截图粘贴到这里自动上传">' +
+        '<textarea class="md-input" maxlength="20000" spellcheck="false" placeholder="在这里写正文，支持 Markdown：&#10;**加粗**、*斜体*、## 标题、- 列表、> 引用、| 表格 |&#10;也可以直接把截图粘贴到这里自动上传">' +
         esc(initialValue || '') + '</textarea>' +
         '<div class="md-preview markdown-body"></div>' +
       '</div>' +
@@ -1855,8 +1959,20 @@
     location.hash = '#/news-editor';
   }
 
+  function newsDraftKey(id) { return NEWS_DRAFT_KEY + (id ? 'edit-' + id : 'new'); }
+  function readNewsDraft(key) {
+    try { return readJson(sessionStorage.getItem(key), null); } catch (e) { return null; }
+  }
+  function writeNewsDraft(key, draft) {
+    try { sessionStorage.setItem(key, JSON.stringify(draft)); } catch (e) { /* 隐私模式忽略 */ }
+  }
+  function clearNewsDraft(key) {
+    try { sessionStorage.removeItem(key); } catch (e) { /* 忽略 */ }
+  }
+
   async function pageNewsEditor(main) {
     var id = state.newsEditor ? state.newsEditor.id : null;
+    var draftKey = newsDraftKey(id);
     var n = {};
     if (id) {
       try {
@@ -1870,6 +1986,13 @@
       }
     }
 
+    var draft = readNewsDraft(draftKey);
+    if (draft) {
+      Object.keys(draft).forEach(function (k) {
+        if (k !== 'savedAt') n[k] = draft[k];
+      });
+    }
+
     var teams = [];
     try { teams = await getTeams(); } catch (e) { /* 忽略 */ }
 
@@ -1879,7 +2002,7 @@
           '<button id="ne-back">返回列表</button>') +
         '<div class="card">' +
           '<div class="grid cols-2" style="gap:0 16px">' +
-            '<label class="field"><span>标题 *</span><input id="ne-title" value="' + esc(n.title || '') + '"></label>' +
+            '<label class="field"><span>标题 *</span><input id="ne-title" maxlength="200" value="' + esc(n.title || '') + '"></label>' +
             '<label class="field"><span>类型</span><select id="ne-type">' +
               [['0', '活动'], ['1', '新闻'], ['2', '公告']].map(function (o) {
                 return '<option value="' + o[0] + '"' +
@@ -1891,7 +2014,7 @@
                 return '<option value="' + esc(t.id) + '"' +
                   (String(n.teamId || '') === String(t.id) ? ' selected' : '') + '>' + esc(t.name) + '</option>';
               }).join('') + '</select></label>' +
-            '<label class="field"><span>封面地址（可留空）</span><input id="ne-image" value="' + esc(n.image || '') +
+            '<label class="field"><span>封面地址（可留空）</span><input id="ne-image" maxlength="500" value="' + esc(n.image || '') +
               '" placeholder="/images/xxx.png"></label>' +
             '<label class="field"><span>是否置顶</span><select id="ne-top">' +
               '<option value="0"' + (String(n.hasTop || '0') === '0' ? ' selected' : '') + '>否</option>' +
@@ -1899,14 +2022,16 @@
             '<label class="field"><span>状态</span><select id="ne-status">' +
               '<option value="1"' + (Number(n.status === undefined ? 1 : n.status) === 1 ? ' selected' : '') + '>已发布</option>' +
               '<option value="0"' + (Number(n.status) === 0 ? ' selected' : '') + '>草稿</option></select></label>' +
-            '<label class="field"><span>活动名额（0 表示不限）</span><input id="ne-max" type="number" min="0" value="' +
+            '<label class="field"><span>活动名额（0 表示不限）</span><input id="ne-max" type="number" min="0" max="999999" value="' +
               esc(n.maxParticipants || 0) + '"></label>' +
           '</div>' +
           '<div class="field-label"><span>正文</span>' +
             '<span class="hint" style="margin:0">支持 Markdown（## 标题、**加粗**、- 列表、| 表格 |），可直接粘贴截图</span></div>' +
           '<div class="editor-wrap">' + markdownEditorHtml(n.details || '') + '</div>' +
           '<div class="editor-actions">' +
-            '<span class="hint" id="ne-tip"></span><span class="spacer"></span>' +
+            '<span class="hint" id="ne-tip">' +
+              (draft ? '已恢复未保存草稿 <button type="button" class="small" id="ne-drop-draft">放弃草稿</button>' : '') +
+            '</span><span class="spacer"></span>' +
             '<button id="ne-cancel">取消</button>' +
             '<button class="primary" id="ne-save">' + (id ? '保存修改' : '发布') + '</button>' +
           '</div>' +
@@ -1917,10 +2042,39 @@
     if (editor) editor.classList.add('large');
     bindMarkdownEditor(editor);
 
+    // 切页自动保存草稿到 sessionStorage（按新建/编辑目标分别存储，返回后自动恢复）
+    function saveDraft() {
+      writeNewsDraft(draftKey, {
+        title: $('#ne-title').value,
+        type: $('#ne-type').value,
+        teamId: $('#ne-team').value,
+        image: $('#ne-image').value,
+        hasTop: $('#ne-top').value,
+        status: $('#ne-status').value,
+        maxParticipants: $('#ne-max').value,
+        details: $('.md-input').value,
+        savedAt: Date.now()
+      });
+    }
+    ['#ne-title', '#ne-type', '#ne-team', '#ne-image', '#ne-top', '#ne-status', '#ne-max', '.md-input']
+      .forEach(function (sel) {
+        var el = $(sel);
+        if (el) {
+          el.addEventListener('input', saveDraft);
+          el.addEventListener('change', saveDraft);
+        }
+      });
+    var dropDraft = $('#ne-drop-draft');
+    if (dropDraft) dropDraft.onclick = function () {
+      clearNewsDraft(draftKey);
+      toast('已放弃草稿');
+      renderMain('news-editor');
+    };
+
     $('#ne-back').onclick = function () { location.hash = '#/news'; };
     $('#ne-cancel').onclick = function () { location.hash = '#/news'; };
 
-    $('#ne-save').onclick = async function () {
+    $('#ne-save').onclick = function () {
       var btn = this;
       var title = ($('#ne-title').value || '').trim();
       if (!title) { toast('请填写标题', 'err'); return; }
@@ -1936,18 +2090,19 @@
         details: $('.md-input').value
       };
       if (id) payload.id = id;
-      btn.disabled = true;
       btn.textContent = '保存中…';
-      try {
-        await request('/api/news', { method: id ? 'PUT' : 'POST', body: payload });
-        toast(id ? '已保存' : '已发布');
-        state.teams = null;
-        location.hash = '#/news';
-      } catch (e) {
-        toast(e.message, 'err');
-        btn.disabled = false;
-        btn.textContent = id ? '保存修改' : '发布';
-      }
+      withBusy(btn, async function () {
+        try {
+          await request('/api/news', { method: id ? 'PUT' : 'POST', body: payload });
+          clearNewsDraft(draftKey);
+          toast(id ? '已保存' : '已发布');
+          state.teams = null;
+          location.hash = '#/news';
+        } catch (e) {
+          toast(e.message, 'err');
+          btn.textContent = id ? '保存修改' : '发布';
+        }
+      });
     };
   }
 
@@ -1957,7 +2112,7 @@
     main.innerHTML = head('新闻活动', '活动、新闻与公告的统一管理',
       isAdmin() ? '<button class="primary" id="news-add">发布内容</button>' : '') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>关键字</span><input id="news-title" placeholder="标题 / 正文"></label>' +
+        '<label class="field"><span>关键字</span><input id="news-title" maxlength="100" placeholder="标题 / 正文"></label>' +
         '<label class="field"><span>类型</span><select id="news-type"><option value="">全部</option><option value="0">活动</option><option value="1">新闻</option><option value="2">公告</option></select></label>' +
         '<label class="field"><span>状态</span><select id="news-status"><option value="">全部</option><option value="1">已发布</option><option value="0">草稿</option></select></label>' +
         '<button id="news-search">查询</button>' +
@@ -2053,7 +2208,7 @@
         '<label class="field"><span>年级</span><select id="roster-semester"><option value="">全部年级</option></select></label>' +
         '<label class="field"><span>班级</span><select id="roster-class"><option value="">全部班级</option></select></label>' +
         '<label class="field"><span>社团</span><select id="roster-team"><option value="">全部社团</option></select></label>' +
-        '<label class="field"><span>关键字</span><input id="roster-name" placeholder="姓名 / 班级 / 学号 / 手机号"></label>' +
+        '<label class="field"><span>关键字</span><input id="roster-name" maxlength="100" placeholder="姓名 / 班级 / 学号 / 手机号"></label>' +
         '<label class="field"><span>状态</span><select id="roster-status"><option value="">全部</option>' +
         '<option value="1">启用</option><option value="0">停用</option></select></label>' +
         '<button id="roster-search">查询</button>' +
@@ -2158,11 +2313,13 @@
                 load();
               });
             }
-            try {
-              await request('/api/roster/student/' + id + '/' + act, { method: 'PUT' });
-              toast('操作成功');
-              load();
-            } catch (e) { toast(e.message, 'err'); }
+            withBusy(btn, async function () {
+              try {
+                await request('/api/roster/student/' + id + '/' + act, { method: 'PUT' });
+                toast('操作成功');
+                load();
+              } catch (e) { toast(e.message, 'err'); }
+            });
           };
         });
       } catch (e) { $('#roster-table').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
@@ -2308,18 +2465,18 @@
           '<label class="field"><span>年级 *</span><select id="rf-grade">' + gradeOptions +
           '</select></label>' +
           '<label class="field"><span>班级 *</span><select id="rf-class"><option value="">加载中...</option></select></label>' +
-          '<label class="field"><span>姓名 *</span><input id="rf-name" value="' + esc(row ? row.realName || '' : '') + '"></label>' +
-          '<label class="field"><span>学号（可留空）</span><input id="rf-no" value="' + esc(row ? row.studentNo || '' : '') +
+          '<label class="field"><span>姓名 *</span><input id="rf-name" maxlength="50" value="' + esc(row ? row.realName || '' : '') + '"></label>' +
+          '<label class="field"><span>学号（可留空）</span><input id="rf-no" maxlength="50" value="' + esc(row ? row.studentNo || '' : '') +
             '" placeholder="各类名单里最可靠的识别依据"></label>' +
           '<label class="field"><span>性别</span><select id="rf-gender">' +
             [['', '未填'], ['男', '男'], ['女', '女']].map(function (o) {
               return '<option value="' + o[0] + '"' + (String(row ? row.gender || '' : '') === o[0] ? ' selected' : '') +
                 '>' + o[1] + '</option>';
             }).join('') + '</select></label>' +
-          '<label class="field"><span>手机号（可留空）</span><input id="rf-phone" value="' +
+          '<label class="field"><span>手机号（可留空）</span><input id="rf-phone" maxlength="20" value="' +
             esc(row ? row.phone || '' : '') + '"></label>' +
           '<label class="field"><span>' + (row ? '身份证号（留空表示不修改）' : '身份证号（可留空）') +
-            '</span><input id="rf-idcard" placeholder="18 位身份证号，只保存加密哈希"></label>' +
+            '</span><input id="rf-idcard" maxlength="18" placeholder="18 位身份证号，只保存加密哈希"></label>' +
           '<label class="field"><span>状态</span><select id="rf-status">' +
             '<option value="1"' + (!row || Number(row.status) === 1 ? ' selected' : '') + '>启用</option>' +
             '<option value="0"' + (row && Number(row.status) === 0 ? ' selected' : '') + '>停用</option>' +
@@ -2423,7 +2580,7 @@
           a.href = URL.createObjectURL(blob);
           a.download = '花名册-' + ymd(new Date(), false) + '.csv';
           a.click();
-          setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
         })
         .catch(function (e) { toast(e.message, 'err'); });
     };
@@ -2444,7 +2601,7 @@
         a.href = URL.createObjectURL(blob);
         a.download = filename;
         a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
       } catch (e) {
         toast(e.message || '下载失败', 'err');
       }
@@ -2466,12 +2623,12 @@
       openModal('班级名单',
         '<div class="toolbar toolbar-wrap">' +
           '<label class="field"><span>年级</span>' +
-            '<input id="cl-grade" list="cl-grade-list" value="' + esc(currentGrade) + '" placeholder="选择或输入年级，如 26级">' +
+            '<input id="cl-grade" maxlength="30" list="cl-grade-list" value="' + esc(currentGrade) + '" placeholder="选择或输入年级，如 26级">' +
             '<datalist id="cl-grade-list">' +
               grades.map(function (g) { return '<option value="' + esc(g.grade) + '"></option>'; }).join('') +
             '</datalist></label>' +
           '<label class="field"><span>新增班级</span>' +
-            '<div class="row-inline"><input id="cl-new-name" placeholder="如 23化工工艺2班">' +
+            '<div class="row-inline"><input id="cl-new-name" maxlength="100" placeholder="如 23化工工艺2班">' +
             '<button id="cl-add">新增</button></div></label>' +
           '<span class="spacer"></span>' +
           '<label class="field"><span>导入班级名单</span><input id="cl-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
@@ -2589,12 +2746,14 @@
               }
               var newName = window.prompt('修改班级名称', name);
               if (!newName || newName.trim() === name) return;
-              request('/api/roster/class-list/' + id, {
-                method: 'PUT', body: { name: newName.trim() }
-              }).then(function () {
-                toast('已改名，该班学生的班级信息已同步');
-                load();
-              }).catch(function (e) { toast(e.message, 'err'); });
+              withBusy(btn, function () {
+                return request('/api/roster/class-list/' + id, {
+                  method: 'PUT', body: { name: newName.trim() }
+                }).then(function () {
+                  toast('已改名，该班学生的班级信息已同步');
+                  load();
+                }).catch(function (e) { toast(e.message, 'err'); });
+              });
             };
           });
         } catch (e) {
@@ -2605,17 +2764,20 @@
       $('#cl-grade').onchange = load;
       $('#cl-grade').oninput = function () { load(); };
       $('#cl-add').onclick = function () {
+        var btn = this;
         var grade = ($('#cl-grade').value || '').trim();
         var name = ($('#cl-new-name').value || '').trim();
         if (!grade) return toast('请先选择或输入年级（如 26级）', 'err');
         if (!name) return toast('请输入班级全称', 'err');
-        request('/api/roster/class-list', { method: 'POST', body: { grade: grade, name: name } })
-          .then(function () {
-            toast('已新增班级');
-            $('#cl-new-name').value = '';
-            load();
-            loadSemesters();
-          }).catch(function (e) { toast(e.message, 'err'); });
+        withBusy(btn, function () {
+          return request('/api/roster/class-list', { method: 'POST', body: { grade: grade, name: name } })
+            .then(function () {
+              toast('已新增班级');
+              $('#cl-new-name').value = '';
+              load();
+              loadSemesters();
+            }).catch(function (e) { toast(e.message, 'err'); });
+        });
       };
       $('#cl-template').onclick = function () {
         downloadFile('/api/roster/class-list/template', {}, '班级名单模板.xlsx');
@@ -2676,7 +2838,7 @@
       a.href = URL.createObjectURL(blob);
       a.download = (prefix || '导入错误明细') + '-' + ymd(new Date(), false) + '.csv';
       a.click();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
     }
 
     /** 导入结果弹窗：成功/失败/更新条数 + 错误明细（可下载） */
@@ -2809,12 +2971,12 @@
       '<button class="primary" id="grad-manual">手动批量清除</button>') +
       '<div class="card"><div class="toolbar toolbar-wrap">' +
         '<label class="field"><span>年级</span><select id="grad-semester"><option value="">全部年级</option></select></label>' +
-        '<label class="field"><span>班级</span><input id="grad-class" placeholder="班级（模糊）"></label>' +
-        '<label class="field"><span>关键字</span><input id="grad-keyword" placeholder="姓名 / 学号 / 手机号 / 原社团"></label>' +
+        '<label class="field"><span>班级</span><input id="grad-class" maxlength="100" placeholder="班级（模糊）"></label>' +
+        '<label class="field"><span>关键字</span><input id="grad-keyword" maxlength="100" placeholder="姓名 / 学号 / 手机号 / 原社团"></label>' +
         '<button id="grad-search">查询</button><span class="spacer"></span>' +
         '<label class="field" style="min-width:230px"><span>毕业学生名单（Excel / CSV）</span>' +
           '<input id="grad-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>' +
-        '<label class="field"><span>清除原因</span><input id="grad-reason" placeholder="如：2026 届毕业"></label>' +
+        '<label class="field"><span>清除原因</span><input id="grad-reason" maxlength="200" placeholder="如：2026 届毕业"></label>' +
         '<button id="grad-import">导入并清除</button>' +
       '</div><div class="hint">名单只要有「姓名 / 班级 / 学号 / 手机号」中的几列即可，按学号 → 班级+姓名 → 手机号匹配在册学生。' +
         '导入前先预览，确认后才写库；清除会移除学生账号与社团成员，<b>签到记录保留留档</b>。' +
@@ -3011,10 +3173,10 @@
     $('#grad-manual').onclick = function () {
       var picked = {};
       var body = '<div class="hint">先搜索，再勾选要毕业清除的学生（最多显示 100 人）。</div>' +
-        '<div class="row-inline"><input id="grad-pick-keyword" placeholder="姓名 / 班级 / 学号 / 手机号">' +
+        '<div class="row-inline"><input id="grad-pick-keyword" maxlength="100" placeholder="姓名 / 班级 / 学号 / 手机号">' +
         '<button id="grad-pick-search">搜索</button></div>' +
         '<div id="grad-pick-list" class="batch-add-list"><div class="loading">加载中...</div></div>' +
-        '<label class="field"><span>清除原因</span><input id="grad-pick-reason" placeholder="如：2026 届毕业"></label>';
+        '<label class="field"><span>清除原因</span><input id="grad-pick-reason" maxlength="200" placeholder="如：2026 届毕业"></label>';
 
       openModal('手动批量毕业归档', body, async function () {
         var ids = Object.keys(picked).map(Number).filter(function (id) { return id > 0; });
@@ -3180,42 +3342,57 @@
     }
 
     async function showSession(id) {
+      var seq = modalSeq;
       try {
         var d = await request('/api/attendance/session/' + id);
+        if (!modalStillActive(seq)) return;
         var members = d.members || [];
+        // 已结束或已过结束时间的场次一律只读：不展示签到码、二维码和手动点名按钮
+        var active = Number(d.status) === 1 &&
+          (!d.endTime || !d.serverTime || String(d.endTime) > String(d.serverTime));
         var body =
-          '<div class="kv"><span class="k">签到码</span><span class="v"><strong>' + esc(d.code) + '</strong></span>' +
-          '<span class="k">已签到</span><span class="v">' + esc(d.signed) + '</span>' +
-          '<span class="k">开始 / 结束</span><span class="v">' + esc(fmt(d.startTime)) + ' ~ ' + esc(fmt(d.endTime)) + '</span></div>' +
-          '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
-          '<div class="hint">成员可用手机客户端扫码或输入签到码 ' + esc(d.code) + ' 签到；管理员也可在此直接点名。</div></div>' +
-          pageTable(['姓名', '班级', '状态', '签到时间', '点名'], members, function (m) {
-            var status = attendanceBadge(m.status);
-            var acts = '<button class="small" data-mark="1" data-uid="' + m.userId + '">出勤</button>' +
-              '<button class="small" data-mark="2" data-uid="' + m.userId + '">迟到</button>' +
-              '<button class="small" data-mark="3" data-uid="' + m.userId + '">请假</button>';
-            return '<tr><td>' + esc(m.nickName || '-') + '</td><td>' + esc(m.className || '-') + '</td><td>' + status +
-              '</td><td>' + esc(m.checkinTime || '-') + '</td><td class="actions">' + acts + '</td></tr>';
-          }, '暂无成员');
+          '<div class="kv">' +
+            (active
+              ? '<span class="k">签到码</span><span class="v"><strong>' + esc(d.code) + '</strong></span>'
+              : '<span class="k">状态</span><span class="v"><span class="badge">已结束（只读）</span></span>') +
+            '<span class="k">已签到</span><span class="v">' + esc(d.signed) + '</span>' +
+            '<span class="k">开始 / 结束</span><span class="v">' + esc(fmt(d.startTime)) + ' ~ ' + esc(fmt(d.endTime)) + '</span></div>' +
+          (active
+            ? '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
+              '<div class="hint">成员可用手机客户端扫码或输入签到码 ' + esc(d.code) + ' 签到；管理员也可在此直接点名。</div></div>'
+            : '<div class="hint">该场次已结束，签到码与二维码已失效，点名结果不可再修改。</div>') +
+          pageTable(
+            active ? ['姓名', '班级', '状态', '签到时间', '点名'] : ['姓名', '班级', '状态', '签到时间'],
+            members, function (m) {
+              var status = attendanceBadge(m.status);
+              var cells = '<td>' + esc(m.nickName || '-') + '</td><td>' + esc(m.className || '-') + '</td><td>' + status +
+                '</td><td>' + esc(m.checkinTime || '-') + '</td>';
+              if (!active) return '<tr>' + cells + '</tr>';
+              var acts = '<button class="small" data-mark="1" data-uid="' + m.userId + '">出勤</button>' +
+                '<button class="small" data-mark="2" data-uid="' + m.userId + '">迟到</button>' +
+                '<button class="small" data-mark="3" data-uid="' + m.userId + '">请假</button>';
+              return '<tr>' + cells + '<td class="actions">' + acts + '</td></tr>';
+            }, '暂无成员');
         openModal('考勤名单：' + (d.title || id), body, function () { return true; }, '关闭');
-        loadQrCode(id);
+        if (!active) return;
+        loadQrCode(id, modalSeq);
 
         $$('#modal-root [data-mark]').forEach(function (btn) {
           btn.onclick = async function () {
             var uid = btn.getAttribute('data-uid');
             var status = btn.getAttribute('data-mark');
-            btn.disabled = true;
-            try {
-              await request('/api/attendance/session/' + id + '/manual', {
-                method: 'POST',
-                body: { userId: Number(uid), status: Number(status) }
-              });
-              toast('已标记');
-              await showSession(id);
-            } catch (e) {
-              toast(e.message, 'err');
-              btn.disabled = false;
-            }
+            withBusy(btn, async function () {
+              try {
+                await request('/api/attendance/session/' + id + '/manual', {
+                  method: 'POST',
+                  body: { userId: Number(uid), status: Number(status) }
+                });
+                toast('已标记');
+                await showSession(id);
+              } catch (e) {
+                toast(e.message, 'err');
+              }
+            });
           };
         });
       } catch (e) { toast(e.message, 'err'); }
@@ -3231,7 +3408,9 @@
         { name: 'lateMinutes', label: '迟到阈值（分钟）', type: 'number' }
       ];
       openFormModal('发起考勤', fields, { minutes: 15, lateMinutes: 5 }, async function (payload) {
+        var seq = modalSeq;
         var data = await request('/api/attendance/session', { method: 'POST', body: payload });
+        if (!modalStillActive(seq)) return;
         toast('考勤已发起');
         load();
         // 展示签到码 + 二维码：成员可用手机客户端扫码或输入签到码
@@ -3241,7 +3420,7 @@
           '<div class="qr-box"><div id="qr-image" class="loading">二维码生成中...</div>' +
           '<div class="hint">成员用手机客户端「扫码签到」扫描此码即可签到；也可以直接输入签到码 ' + esc(data.code) + '</div></div>',
           function () { return true; }, '知道了');
-        loadQrCode(data.id);
+        loadQrCode(data.id, modalSeq);
       });
     };
 
@@ -3252,19 +3431,22 @@
   /**
    * 加载考勤二维码（需带 token 头，所以走 fetch + blob 而不是 <img src>）
    */
-  async function loadQrCode(sessionId) {
+  async function loadQrCode(sessionId, seq) {
     var box = $('#qr-image');
     if (!box) return;
+    seq = seq || modalSeq;
     try {
       var response = await fetch(buildUrl('/api/attendance/session/' + sessionId + '/qrcode', {}), {
         headers: { token: state.token }
       });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       var blob = await response.blob();
+      if (!modalStillActive(seq) || !box.isConnected || box !== $('#qr-image')) return;
       var url = URL.createObjectURL(blob);
       box.className = '';
       box.innerHTML = '<img alt="考勤二维码" src="' + url + '">';
     } catch (e) {
+      if (!modalStillActive(seq) || !box.isConnected) return;
       box.className = 'empty';
       box.textContent = '二维码加载失败：' + (e.message || e);
     }
@@ -3419,7 +3601,7 @@
       '<div class="card"><h3>个人考勤档案</h3>' +
         '<div class="toolbar toolbar-wrap">' +
           '<label class="field" style="min-width:220px"><span>姓名 / 手机号 / 班级</span>' +
-            '<input id="profile-keyword" placeholder="如 张三 / 13800000000 / 24计算机1班"></label>' +
+            '<input id="profile-keyword" maxlength="100" placeholder="如 张三 / 13800000000 / 24计算机1班"></label>' +
           '<label class="field"><span>开始日期</span><input id="profile-from" type="date"></label>' +
           '<label class="field"><span>结束日期</span><input id="profile-to" type="date"></label>' +
           '<button id="profile-search">查询档案</button>' +
@@ -3532,22 +3714,24 @@
       }
     };
 
-    $('#report-generate').onclick = async function () {
-      try {
-        var data = await request('/api/report/generate', {
-          method: 'POST',
-          body: {
-            from: $('#report-from').value,
-            to: $('#report-to').value,
-            teamId: $('#report-team').value || undefined,
-            periodType: $('#report-period').value
-          }
-        });
-        var skipped = (data.skipped || []).length;
-        toast('已生成 ' + data.generated + ' 份报表' + (skipped ? '，' + skipped + ' 个社团无场次跳过' : ''));
-        loadReports();
-        $('#report-preview').click();
-      } catch (e) { toast(e.message, 'err'); }
+    $('#report-generate').onclick = function () {
+      withBusy(this, async function () {
+        try {
+          var data = await request('/api/report/generate', {
+            method: 'POST',
+            body: {
+              from: $('#report-from').value,
+              to: $('#report-to').value,
+              teamId: $('#report-team').value || undefined,
+              periodType: $('#report-period').value
+            }
+          });
+          var skipped = (data.skipped || []).length;
+          toast('已生成 ' + data.generated + ' 份报表' + (skipped ? '，' + skipped + ' 个社团无场次跳过' : ''));
+          loadReports();
+          $('#report-preview').click();
+        } catch (e) { toast(e.message, 'err'); }
+      });
     };
 
     var reportPage = 1;
@@ -3887,7 +4071,7 @@
     main.innerHTML = head('教师管理', '教师账号（指导教师）与社团绑定',
       '<button class="primary" id="teacher-add">新增教师</button>') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>关键字</span><input id="teacher-name" placeholder="姓名 / 账号 / 手机号"></label>' +
+        '<label class="field"><span>关键字</span><input id="teacher-name" maxlength="100" placeholder="姓名 / 账号 / 手机号"></label>' +
         '<button id="teacher-search">查询</button>' +
       '</div><div id="teacher-table"><div class="loading">加载中...</div></div></div>';
 
@@ -3983,7 +4167,7 @@
     main.innerHTML = head('社长管理', '社长由花名册学生担任，一人可担任多个社团的社长；管理员可任命、改联系方式、免职',
       '<button class="primary" id="pres-add">任命社长</button>') +
       '<div class="card"><div class="toolbar">' +
-        '<label class="field"><span>关键字</span><input id="pres-key" placeholder="姓名 / 账号 / 手机号 / 社团"></label>' +
+        '<label class="field"><span>关键字</span><input id="pres-key" maxlength="100" placeholder="姓名 / 账号 / 手机号 / 社团"></label>' +
         '<label class="field"><span>社团</span><select id="pres-team"><option value="">全部社团</option></select></label>' +
         '<button id="pres-search">查询</button>' +
       '</div><div id="pres-table"><div class="loading">加载中...</div></div></div>';
@@ -4086,12 +4270,12 @@
           teams.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; }).join('') +
         '</select></label>' +
         '<label class="field"><span>找学生（姓名 / 学号 / 班级）</span>' +
-          '<input id="pa-key" placeholder="输入关键字后回车搜索" autocomplete="off"></label>' +
+          '<input id="pa-key" maxlength="100" placeholder="输入关键字后回车搜索" autocomplete="off"></label>' +
         '<div class="row-inline"><button class="small" id="pa-search">搜索花名册</button>' +
           '<span class="hint" id="pa-tip" style="margin:0"></span></div>' +
         '<label class="field"><span>花名册学生 *</span><select id="pa-roster" size="8"></select></label>' +
         '<label class="field"><span>联系方式（可留空，社长也可在手机端自己填）</span>' +
-          '<input id="pa-phone" placeholder="例如 13800001111"></label>' +
+          '<input id="pa-phone" maxlength="20" placeholder="例如 13800001111"></label>' +
         '<div class="hint">任命后该学生自动获得社长权限（本社团的成员、考勤、审批、报表）；如果学生账号还没建，会自动建好。</div>';
 
       openModal('任命社长', body, async function (root) {
@@ -4170,20 +4354,24 @@
           }, '暂无通知');
 
         $$('#notify-list button[data-id]').forEach(function (btn) {
-          btn.onclick = async function () {
-            try {
-              await request('/api/notification/' + btn.getAttribute('data-id') + '/read', { method: 'PUT' });
-              toast('已标为已读');
-              load();
-            } catch (e) { toast(e.message, 'err'); }
+          btn.onclick = function () {
+            withBusy(btn, async function () {
+              try {
+                await request('/api/notification/' + btn.getAttribute('data-id') + '/read', { method: 'PUT' });
+                toast('已标为已读');
+                load();
+              } catch (e) { toast(e.message, 'err'); }
+            });
           };
         });
       } catch (e) { $('#notify-list').innerHTML = '<div class="empty">' + esc(e.message) + '</div>'; }
     }
 
-    $('#notify-read-all').onclick = async function () {
-      try { await request('/api/notification/read-all', { method: 'PUT' }); toast('已全部标为已读'); load(); }
-      catch (e) { toast(e.message, 'err'); }
+    $('#notify-read-all').onclick = function () {
+      withBusy(this, async function () {
+        try { await request('/api/notification/read-all', { method: 'PUT' }); toast('已全部标为已读'); load(); }
+        catch (e) { toast(e.message, 'err'); }
+      });
     };
     load();
   }
@@ -4300,15 +4488,14 @@
       toast('没有需要保存的配置', 'err');
       return;
     }
-    btn.disabled = true;
-    try {
-      await request('/api/config', { method: 'PUT', body: { configs: values } });
-      toast('已保存');
-    } catch (e) {
-      toast(e.message, 'err');
-    } finally {
-      btn.disabled = false;
-    }
+    withBusy(btn, async function () {
+      try {
+        await request('/api/config', { method: 'PUT', body: { configs: values } });
+        toast('已保存');
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    });
   }
 
   /** 恢复本组默认值 */
@@ -4461,7 +4648,7 @@
       '<button class="small" id="audit-download">下载诊断包</button>') +
       '<div class="card">' +
         '<div class="toolbar toolbar-wrap">' +
-          '<label class="field"><span>关键字</span><input id="audit-keyword" placeholder="账号 / 路径 / 动作 / 失败原因"></label>' +
+          '<label class="field"><span>关键字</span><input id="audit-keyword" maxlength="100" placeholder="账号 / 路径 / 动作 / 失败原因"></label>' +
           '<label class="field"><span>方法</span><select id="audit-method">' +
             '<option value="">全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option>' +
           '</select></label>' +
@@ -4693,7 +4880,7 @@
         });
         toast('已保存');
         done();
-      }, function (root) {
+      }, '保存', function (root) {
         if (row) {
           var nameInput = $('#admin-form [name=username]', root);
           if (nameInput) {
@@ -4819,11 +5006,35 @@
 
   /* ---------------- 数据管理（导出 / 导入 / 重置） ---------------- */
 
+  /** 备份 data 节点 → 模块 key 映射（兼容没有 modules 字段的历史备份） */
+  var DATA_KEY_MODULE = {
+    teams: 'teams', members: 'teams', archives: 'teams',
+    sessions: 'attendance', records: 'attendance', leaves: 'attendance',
+    reports: 'attendance', reportItems: 'attendance',
+    news: 'content', signups: 'content', teamApplies: 'content',
+    roster: 'roster', accounts: 'accounts', superAdmins: 'accounts',
+    configs: 'config', auditLogs: 'audit'
+  };
+
+  /** 与后端 S-13 一致：每个模块在备份 data 中必须齐全的节点 */
+  var MODULE_REQUIRED_KEYS = {
+    teams: ['teams', 'members', 'archives'],
+    attendance: ['sessions', 'records', 'leaves', 'reports', 'reportItems'],
+    content: ['news', 'signups', 'teamApplies'],
+    roster: ['roster'],
+    accounts: ['accounts', 'superAdmins'],
+    config: ['configs'],
+    audit: ['auditLogs']
+  };
+
   async function pageData(main) {
     // 导出与概览普通管理员可用；导入/重置只给超管
     var canDanger = isSuper();
     main.innerHTML = head('数据管理', '按模块导出、导入、重置；超管账号在任何操作下都会保留',
       '<button id="data-export">导出所选</button>') +
+      (canDanger ? '' : '<div class="hint"><b>权限说明：</b>普通管理员仅可查看数据概览与导出备份；' +
+        '「导入备份」「重置所选模块」与「孤儿数据清理」属于高危操作，仅超级管理员可执行。' +
+        '如需导入或重置数据，请联系超级管理员。</div>') +
       '<div class="card"><h3>当前数据概览</h3><div id="data-overview"><div class="loading">加载中...</div></div></div>' +
       (canDanger
         ? '<div class="card"><h3>孤儿数据体检</h3>' +
@@ -4841,7 +5052,8 @@
         '<div class="row-inline" style="margin-top:10px">' +
           '<button class="small" id="mod-all">全选</button>' +
           '<button class="small" id="mod-none">全不选</button>' +
-          '<span class="spacer"></span><span class="hint inline" id="mod-hint">勾选本次要导出 / 导入 / 重置的数据范围</span>' +
+          '<span class="spacer"></span><span class="hint inline" id="mod-hint">勾选本次要' +
+            (canDanger ? '导出 / 导入 / 重置' : '导出') + '的数据范围</span>' +
         '</div>' +
         '<div class="hint">「账号与权限」只覆盖管理员与教师账号，学生账号由花名册派生、不受影响；' +
         '<b>超管账号（含密码与全部权限）在任何导出、导入、重置中都会自动保留。</b></div>' +
@@ -4923,19 +5135,21 @@
       }
     }
 
-    $('#data-export').onclick = async function () {
+    $('#data-export').onclick = function () {
       var keys = selectedModules();
       if (!keys.length) { toast('请先勾选至少一个数据模块', 'err'); return; }
-      try {
-        var data = await request('/api/webui/data-export', { query: { modules: keys.join(',') } });
-        var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = '社团数据备份-' + ymd(new Date(), false) + '-(' + keys.join('+') + ').json';
-        a.click();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-        toast('已导出 ' + keys.length + ' 个模块');
-      } catch (e) { toast(e.message, 'err'); }
+      withBusy(this, async function () {
+        try {
+          var data = await request('/api/webui/data-export', { query: { modules: keys.join(',') } });
+          var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = '社团数据备份-' + ymd(new Date(), false) + '-(' + keys.join('+') + ').json';
+          a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+          toast('已导出 ' + keys.length + ' 个模块');
+        } catch (e) { toast(e.message, 'err'); }
+      });
     };
 
     var modAll = $('#mod-all');
@@ -5028,16 +5242,37 @@
           toast('备份文件格式不正确：缺少 data 节点，请使用本系统「导出」生成的文件', 'err');
           return;
         }
-        var fileModules = payload.modules || Object.keys(payload.data);
+        // 导入模块自动收口到备份实际包含的范围：不存在的模块不勾选、不提交，避免清空后无数据回填
+        var fileModules = Array.isArray(payload.modules)
+          ? payload.modules.slice()
+          : Object.keys(payload.data).map(function (k) { return DATA_KEY_MODULE[k] || k; });
+        fileModules = fileModules.filter(function (k, i) { return fileModules.indexOf(k) === i; });
+        fileModules = fileModules.filter(function (k) {
+          return (MODULE_REQUIRED_KEYS[k] || []).every(function (dk) { return Array.isArray(payload.data[dk]); });
+        });
+        var selectedKeys = keys.filter(function (k) { return fileModules.indexOf(k) >= 0; });
+        var skippedKeys = keys.filter(function (k) { return fileModules.indexOf(k) < 0; });
+        if (!selectedKeys.length) {
+          toast('所选模块均不在备份文件中，请重新勾选或换一个备份文件', 'err');
+          return;
+        }
+        // 自动取消超出备份范围的勾选，让界面与实际导入范围一致
+        $$('#data-modules input[data-mod]').forEach(function (box) {
+          var k = box.getAttribute('data-mod');
+          if (skippedKeys.indexOf(k) >= 0) box.checked = false;
+        });
+        syncHint();
         var counts = payload.counts || {};
         var summary = fileModules.map(function (k) {
           return moduleName(k) + ' ' + num(counts[keyOfCounts(k, counts)]) + ' 条';
         }).join('；');
         confirmDanger({
           title: '导入备份并覆盖',
-          message: '备份导出时间：' + esc(payload.exportedAt || '未知') + '。\n' +
-            '备份包含：' + esc(summary || '未标注') + '。\n' +
-            '本次将清空并重建所选模块：' + esc(moduleNames(keys)) + '。此操作不可撤销，超管账号会被保留。',
+          message: '备份导出时间：' + (payload.exportedAt || '未知') + '。\n' +
+            '备份包含：' + (summary || '未标注') + '。\n' +
+            '本次将清空并重建所选模块：' + moduleNames(selectedKeys) +
+            (skippedKeys.length ? '\n已自动排除备份中不包含或数据不完整的模块：' + moduleNames(skippedKeys) : '') +
+            '。此操作不可撤销，超管账号会被保留。',
           requireText: '导入数据',
           confirmText: '校验密码并继续',
           action: async function (proof) {
@@ -5047,9 +5282,9 @@
             });
             await request('/api/webui/data-import', {
               method: 'POST',
-              body: { token: danger.token, modules: keys, data: payload }
+              body: { token: danger.token, modules: selectedKeys, data: payload }
             });
-            toast('导入完成：' + moduleNames(keys));
+            toast('导入完成：' + moduleNames(selectedKeys));
             await loadOverview();
             await loadModules();
           }
@@ -5120,7 +5355,7 @@
   function listRowsHtml(values, placeholder) {
     var list = (values && values.length) ? values : [''];
     return list.map(function (v) {
-      return '<div class="access-list-item"><input class="acc-list-input" value="' + esc(v || '') +
+      return '<div class="access-list-item"><input class="acc-list-input" maxlength="500" value="' + esc(v || '') +
         '" placeholder="' + esc(placeholder) + '">' +
         '<button type="button" class="remove" data-acc-remove="1">移除</button></div>';
     }).join('');
@@ -5168,7 +5403,7 @@
 
     box.innerHTML =
       '<label class="field"><span>公网访问地址（域名或公网 IP，需带 http:// 或 https://）</span>' +
-        '<input id="acc-public" value="' + esc(cfg.publicBaseUrl || '') + '" placeholder="https://club.example.com"></label>' +
+        '<input id="acc-public" maxlength="500" value="' + esc(cfg.publicBaseUrl || '') + '" placeholder="https://club.example.com"></label>' +
       '<div class="hint">保存后客户端与浏览器都用这个地址访问；建议在前面挂 HTTPS 反向代理。' +
         (cfg.publicBaseUrlSource === 'db' ? ' 当前来自页面配置。' : cfg.publicBaseUrlSource === 'yml' ? ' 当前来自启动脚本。' : '') +
       '</div>' +
@@ -5262,7 +5497,15 @@
     }
   });
 
-  window.addEventListener('hashchange', function () { renderApp(); });
+  // 路由切换不重建整页 DOM：关闭残留弹窗后只重渲染主区域，避免旧弹窗悬浮误点
+  window.addEventListener('hashchange', function () {
+    closeModal();
+    if (!state.token || !state.user) return renderApp();
+    var route = currentRoute();
+    var allowed = NAV.filter(canVisit).some(function (n) { return n.id === route; });
+    if (!allowed) route = 'dashboard';
+    renderMain(route);
+  });
   applyTheme(currentTheme());
   renderApp();
 })();

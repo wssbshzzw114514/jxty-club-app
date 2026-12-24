@@ -162,7 +162,7 @@ public class WebUiDataController {
             Map<String, Object> stats = dataManagementService.resetData(modules);
             return ResultUtils.success("所选数据已重置，超管账号始终保留", stats);
         } catch (IllegalArgumentException e) {
-            return ResultUtils.error(e.getMessage());
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         } catch (Exception e) {
             return ResultUtils.error("重置失败，请稍后重试或查看服务端日志");
         }
@@ -204,7 +204,7 @@ public class WebUiDataController {
             Map<String, Object> stats = dataManagementService.importData(payload, modules);
             return ResultUtils.success("导入完成，超管账号已保留", stats);
         } catch (IllegalArgumentException e) {
-            return ResultUtils.error(e.getMessage());
+            return ResultUtils.error(e.getMessage(), StatusCode.BAD_REQUEST);
         } catch (Exception e) {
             return ResultUtils.error("导入失败，数据已回滚，请检查备份文件后重试");
         }

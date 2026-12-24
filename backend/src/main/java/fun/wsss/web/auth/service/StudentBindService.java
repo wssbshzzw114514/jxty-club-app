@@ -130,6 +130,10 @@ public class StudentBindService {
      */
     public User bind(StudentRoster roster, String phone, String password) {
         User user = ensureAccount(roster);
+        // v2.1.2 S-10：禁用账号绝不落库新密码/手机号
+        if (user.getStatus() != null && user.getStatus() == 0) {
+            return user;
+        }
         user.setPhone(phone);
         user.setPassword(passwordEncoder.encode(password));
         user.setBindStatus(1);

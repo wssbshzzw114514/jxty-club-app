@@ -9,7 +9,9 @@
 // 底部圆角 + body 顶部负偏移（Transform）实现。
 import 'package:flutter/material.dart';
 
+import '../../core/api_client.dart';
 import '../../core/theme.dart';
+import '../../data/repositories/repositories.dart';
 
 /// 品牌头 + 浮起内容骨架。
 /// 用法：把原来的 Scaffold(appBar: AppBar(...), body: ...) 换成
@@ -59,39 +61,87 @@ class BrandScaffold extends StatelessWidget {
 
     return Scaffold(
       floatingActionButton: floatingActionButton,
-      body: Stack(
-        // v2.1.1 关键修复：StackFit.expand —— 默认 loose 下 Stack 高度由非定位
-        // 的 header(~110px) 决定，导致 Positioned.fill 的 body 高度≈0、内容全空白。
-        fit: StackFit.expand,
+      body: Column(
         children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _BrandHeader(
-              title: title,
-              subtitle: subtitle,
-              logoText: logoText,
-              actions: actions,
-              leading: leading,
-              color: brand,
-            ),
+          // v2.2.2 F-02：离线演示模式 / 网络连接异常常驻橙色提示；
+          // 不读启动时的 Repos.lastProbe（服务端恢复后会残留误报）
+          ValueListenableBuilder<String?>(
+            valueListenable: ApiClient.connectionProblem,
+            builder: (context, problem, _) {
+              final text = Repos.isOffline
+                  ? '离线演示模式 · 数据仅保存在本机，未上传服务器'
+                  : problem == null
+                      ? null
+                      : '无法连接服务器：$problem，当前显示的可能不是最新数据';
+              if (text == null) return const SizedBox.shrink();
+              return _ConnectionBanner(text: text);
+            },
           ),
-          // 浮起内容卡片（v2.1.1：StackFit.expand + Positioned.fill + 顶角圆润）
-          Positioned.fill(
-            top: 94,
-            child: ClipRRect(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(cardRadius)),
-              child: Container(
-                color: pageBg,
-                child: body,
-              ),
+          Expanded(
+            child: Stack(
+              // v2.1.1 关键修复：StackFit.expand —— 默认 loose 下 Stack 高度由非定位
+              // 的 header(~110px) 决定，导致 Positioned.fill 的 body 高度≈0、内容全空白。
+              fit: StackFit.expand,
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _BrandHeader(
+                    title: title,
+                    subtitle: subtitle,
+                    logoText: logoText,
+                    actions: actions,
+                    leading: leading,
+                    color: brand,
+                  ),
+                ),
+                // 浮起内容卡片（v2.2.2：top 94→102，避免横幅/副标题被压住）
+                Positioned.fill(
+                  top: 102,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(cardRadius)),
+                    child: Container(
+                      color: pageBg,
+                      child: body,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _ConnectionBanner extends StatelessWidget {
+  final String text;
+  const _ConnectionBanner({required this.text});
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        bottom: false,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          color: Colors.orange.shade700,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.wifi_off, size: 18, color: Colors.white),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  text,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 class _BrandHeader extends StatelessWidget {

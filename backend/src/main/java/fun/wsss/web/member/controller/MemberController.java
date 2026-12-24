@@ -7,6 +7,7 @@ import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.club.entity.ClubTeamVo;
+import fun.wsss.web.config.service.SysConfigService;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.entity.MemberParm;
 import fun.wsss.web.member.entity.MemberVo;
@@ -37,15 +38,18 @@ public class MemberController {
     private final MemberMapper memberMapper;
     private final TeamService teamService;
     private final NotificationService notificationService;
+    private final SysConfigService sysConfigService;
 
     public MemberController(MemberService memberService,
                             MemberMapper memberMapper,
                             TeamService teamService,
-                            NotificationService notificationService) {
+                            NotificationService notificationService,
+                            SysConfigService sysConfigService) {
         this.memberService = memberService;
         this.memberMapper = memberMapper;
         this.teamService = teamService;
         this.notificationService = notificationService;
+        this.sysConfigService = sysConfigService;
     }
 
     /** 新人加入后通知社长 */
@@ -99,6 +103,11 @@ public class MemberController {
         if (!isAdmin(isAdmin)) {
             if (currentUserId == null) {
                 return ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED);
+            }
+            // v2.1.2 S-07：关掉「自主加入社团」开关后，学生不得直接调 API 绕过入团申请
+            if (!Boolean.parseBoolean(sysConfigService.getValue("join.apply.enabled", "true"))) {
+                return ResultUtils.error("当前未开放自主加入社团，请提交入团申请或联系社团管理员",
+                        StatusCode.FORBIDDEN);
             }
             // 入团一律按普通成员处理，角色只能由管理员后续调整
             member.setUserId(currentUserId);

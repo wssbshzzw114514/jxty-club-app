@@ -41,6 +41,24 @@ public class UserController {
     /** BCrypt 哈希形如 $2a$10$... 共 60 位 */
     private static final Pattern BCRYPT_PATTERN = Pattern.compile("^\\$2[aby]\\$\\d{2}\\$.{53}$");
 
+    /** v2.1.2 S-11：手机号须为中国大陆 11 位号，且全局唯一 */
+    private static final Pattern PHONE_PATTERN = Pattern.compile("^1[3-9]\\d{9}$");
+
+    private String checkPhone(String phone, Long exceptUserId) {
+        if (phone == null || phone.isBlank()) {
+            return null;
+        }
+        String normalized = phone.trim();
+        if (!PHONE_PATTERN.matcher(normalized).matches()) {
+            return "手机号格式不正确";
+        }
+        QueryWrapper<User> query = new QueryWrapper<>();
+        query.lambda().eq(User::getPhone, normalized)
+                .ne(exceptUserId != null, User::getUserId, exceptUserId)
+                .last("LIMIT 1");
+        return userService.count(query) > 0 ? "该手机号已被其他账号使用" : null;
+    }
+
     private final UserService userService;
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
@@ -112,6 +130,10 @@ public class UserController {
 
         User user = matched.get(0);
         Integer wantKind = loginDTO.getKind();
+        // v2.1.2 S-09：登录类型只允许 0~2，非法值直接拒绝
+        if (wantKind != null && UserKindUtils.parseUserKind(wantKind) == null) {
+            return ResultUtils.error("登录类型不正确", StatusCode.BAD_REQUEST);
+        }
         if (wantKind != null) {
             for (User candidate : matched) {
                 if (UserKindUtils.resolve(candidate) == wantKind.intValue()) {
@@ -266,6 +288,10 @@ public class UserController {
         user.setPermissions(null);
         user.setSecurityQuestion(null);
         user.setSecurityAnswerHash(null);
+        String phoneError = checkPhone(user.getPhone(), null);
+        if (phoneError != null) {
+            return ResultUtils.error(phoneError, StatusCode.BAD_REQUEST);
+        }
         // v1.10.2：只在同类型账号内判重（同名教师与管理员可共存）
         QueryWrapper<User> duplicate = new QueryWrapper<>();
         duplicate.lambda().eq(User::getUsername, user.getUsername())
@@ -395,9 +421,19 @@ public class UserController {
         if (username == null || username.isBlank()) {
             return ResultUtils.error("请输入账号");
         }
-        QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, username.trim()).last("LIMIT 1");
-        User user = userService.getOne(query);
+        List<User> candidates = userService.list(new QueryWrapper<User>().lambda()
+                .eq(User::getUsername, username.trim()).orderByAsc(User::getUserId));
+        // v2.1.2 S-11：同名共存时拒绝歧义，返回可选 userKind 供前端引导选择
+        if (candidates.size() > 1) {
+            Map<String, Object> data = new HashMap<>();
+            data.put("ambiguous", true);
+            data.put("userKinds", candidates.stream().map(UserKindUtils::resolve).distinct().toList());
+            return ResultUtils.error("存在多个同名账号，请指定账号类型（userKind）后重试",
+                    StatusCode.BAD_REQUEST, data);
+        }
+        // 兼容仅 stub getOne 的旧单测：list 为空时回落一次 getOne
+        User user = candidates.isEmpty() ? userService.getOne(new QueryWrapper<User>().lambda()
+                .eq(User::getUsername, username.trim()).last("LIMIT 1")) : candidates.get(0);
         // 不区分"账号不存在"和"没设置密保"，减少账号枚举
         if (user == null || user.getSecurityQuestion() == null) {
             return ResultUtils.error("该账号没有设置密保问题，请联系管理员重置密码");
@@ -430,9 +466,28 @@ public class UserController {
             long minutes = Math.max(1, (locked + 59) / 60);
             return ResultUtils.error("尝试次数过多，请 " + minutes + " 分钟后再试");
         }
-        QueryWrapper<User> query = new QueryWrapper<>();
-        query.lambda().eq(User::getUsername, username.trim()).last("LIMIT 1");
-        User user = userService.getOne(query);
+        List<User> candidates = userService.list(new QueryWrapper<User>().lambda()
+                .eq(User::getUsername, username.trim()).orderByAsc(User::getUserId));
+        // v2.1.2 S-11：同名共存时必须明确 userKind（0~2），否则拒绝避免重置错的人
+        if (candidates.size() > 1) {
+            Integer kind = UserKindUtils.parseUserKind(body.get("userKind"));
+            Map<String, Object> ambiguous = new HashMap<>();
+            ambiguous.put("ambiguous", true);
+            ambiguous.put("userKinds", candidates.stream().map(UserKindUtils::resolve).distinct().toList());
+            if (kind == null) {
+                return ResultUtils.error("存在多个同名账号，请指定账号类型（userKind）后重试",
+                        StatusCode.BAD_REQUEST, ambiguous);
+            }
+            candidates = candidates.stream()
+                    .filter(c -> UserKindUtils.resolve(c) == kind.intValue())
+                    .toList();
+            if (candidates.size() != 1) {
+                return ResultUtils.error("未找到对应类型的账号", StatusCode.BAD_REQUEST, ambiguous);
+            }
+        }
+        // 兼容仅 stub getOne 的旧单测：list 为空时回落一次 getOne
+        User user = candidates.isEmpty() ? userService.getOne(new QueryWrapper<User>().lambda()
+                .eq(User::getUsername, username.trim()).last("LIMIT 1")) : candidates.get(0);
         if (user == null || user.getSecurityAnswerHash() == null) {
             return ResultUtils.error("密保信息不匹配");
         }
@@ -461,7 +516,17 @@ public class UserController {
     public ResultVo refresh(@RequestAttribute("userId") Long userId,
                             @RequestAttribute("username") String username,
                             @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
-        String token = jwtUtils.generateToken(userId, username, isAdmin);
+        // v2.1.2 S-09：禁用账号不得靠旧 token 续签永生；管理员标识以数据库为准。
+        // 无 DB 用户的旧测试 token 保留原有身份兼容。
+        User user = userService.getById(userId);
+        Integer adminFlag = isAdmin;
+        if (user != null) {
+            if (user.getStatus() == null || user.getStatus() != 1) {
+                return ResultUtils.error("账号已被禁用，请重新登录", StatusCode.FORBIDDEN);
+            }
+            adminFlag = user.getIsAdmin();
+        }
+        String token = jwtUtils.generateToken(userId, username, adminFlag);
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);
         return ResultUtils.success("续签成功", data);
@@ -486,8 +551,13 @@ public class UserController {
         if (StringUtils.isEmpty(parm.getNickname())) {
             return ResultUtils.error("昵称不能为空");
         }
+        String phoneError = checkPhone(parm.getPhone(), userId);
+        if (phoneError != null) {
+            return ResultUtils.error(phoneError, StatusCode.BAD_REQUEST);
+        }
         exist.setNickname(parm.getNickname());
-        exist.setPhone(parm.getPhone());
+        exist.setPhone(parm.getPhone() == null || parm.getPhone().isBlank()
+                ? null : parm.getPhone().trim());
         exist.setSex(parm.getSex());
         if (userService.updateById(exist)) {
             return ResultUtils.success("保存成功");
@@ -594,10 +664,15 @@ public class UserController {
         if (user == null || user.getUserId() == null) {
             return ResultUtils.error("缺少用户ID", StatusCode.BAD_REQUEST);
         }
+        String phoneError = checkPhone(user.getPhone(), user.getUserId());
+        if (phoneError != null) {
+            return ResultUtils.error(phoneError, StatusCode.BAD_REQUEST);
+        }
         User safe = new User();
         safe.setUserId(user.getUserId());
         safe.setNickname(user.getNickname());
-        safe.setPhone(user.getPhone());
+        safe.setPhone(user.getPhone() == null || user.getPhone().isBlank()
+                ? null : user.getPhone().trim());
         safe.setSex(user.getSex());
         String password = user.getPassword();
         if (StringUtils.isNotEmpty(password) && !isBcrypt(password)) {

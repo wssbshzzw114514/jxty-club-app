@@ -18,6 +18,25 @@ public final class UserKindUtils {
     }
 
     /**
+     * v2.1.2 S-09：解析客户端传入的用户类型，只允许 0~2；越界返回 null。
+     *
+     * @param raw 原始值（字符串或数字）
+     * @return 0-学生 / 1-教师 / 2-管理员；非法值返回 null
+     */
+    public static Integer parseUserKind(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return value >= KIND_STUDENT && value <= KIND_ADMIN ? value : null;
+    }
+
+    /**
      * 推断用户类型（含存量兼容逻辑）
      *
      * @param user 用户实体（可为 null）

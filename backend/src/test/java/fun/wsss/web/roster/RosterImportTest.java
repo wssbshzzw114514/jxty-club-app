@@ -44,10 +44,14 @@ class RosterImportTest extends AbstractIntegrationTest {
                         .header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.total").value(4))
-                .andExpect(jsonPath("$.data.success").value(2))
+                // v2.1.2 S-03：replace 预检发现坏行时整批取消，不先清空原花名册
+                .andExpect(jsonPath("$.data.success").value(0))
                 .andExpect(jsonPath("$.data.failed").value(2))
                 .andExpect(jsonPath("$.data.errors[0].row").value(4))
-                .andExpect(jsonPath("$.data.errors[0].msg").value("身份证号格式不正确"));
+                .andExpect(jsonPath("$.data.errors[0].msg").value("身份证号格式不正确"))
+                .andExpect(jsonPath("$.data.warnings[*]",
+                        org.hamcrest.Matchers.hasItem(
+                                org.hamcrest.Matchers.containsString("原有花名册未被改动"))));
     }
 
     @Test

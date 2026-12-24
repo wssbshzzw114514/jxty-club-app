@@ -1022,12 +1022,8 @@ class ReportV110ApiDataSource extends ApiDataSource
       api.download('/api/report/$id/export');
 
   @override
-  Future<List<int>> batchExport(List<int> ids) async {
-    final data = await api.post('/api/report/batch-export', data: {'ids': ids});
-    if (data is List) return data.cast<int>();
-    if (data is String) return utf8.encode(data);
-    return <int>[];
-  }
+  Future<List<int>> batchExport(List<int> ids) =>
+      api.postBytes('/api/report/batch-export', data: {'ids': ids});
 
   @override
   Future<void> batchDelete(List<int> ids) =>
@@ -1104,12 +1100,33 @@ class ReportV110MockDataSource implements ReportV110DataSource {
           .toList();
 
   @override
-  Future<List<int>> exportReport(int id) async =>
-      _bom('离线演示模式：报表 $id 导出占位\n');
+  Future<List<int>> exportReport(int id) async {
+    final row = _store.reports.firstWhere(
+      (e) => (e['id'] as int?) == id,
+      orElse: () => throw ApiException(404, '报表不存在'),
+    );
+    return _reportCsv([row]);
+  }
 
   @override
-  Future<List<int>> batchExport(List<int> ids) async =>
-      _bom('离线演示模式：批量导出 ${ids.join(',')} 占位\n');
+  Future<List<int>> batchExport(List<int> ids) async {
+    final rows = _store.reports
+        .where((e) => ids.contains((e['id'] as int?) ?? 0))
+        .toList();
+    if (rows.isEmpty) throw ApiException(404, '选中的报表都不存在');
+    return _reportCsv(rows);
+  }
+
+  List<int> _reportCsv(List<Map<String, dynamic>> rows) {
+    final buf = StringBuffer('报表编号,社团,开始日期,结束日期,周期,生成时间\n');
+    for (final r in rows) {
+      buf.writeln([
+        r['id'] ?? '', r['teamName'] ?? '', r['periodStart'] ?? '',
+        r['periodEnd'] ?? '', r['periodType'] ?? '', r['createTime'] ?? '',
+      ].map((e) => _csv(e.toString())).join(','));
+    }
+    return _bom(buf.toString());
+  }
 
   @override
   Future<void> batchDelete(List<int> ids) async {
@@ -1134,14 +1151,54 @@ class ConfigV110ApiDataSource extends ApiDataSource
   ConfigV110ApiDataSource(ApiClient api) : super(api);
 
   @override
-  Future<List<ConfigSchemaItem>> schema() async =>
-      ((await api.get('/api/config/schema') as List? ?? [])
+  Future<List<ConfigSchemaItem>> schema() async {
+    final data = await api.get('/api/config/schema');
+    // v2.2.2 F-01：服务端返回 {groups:[{key,name,description,items:[...]}],unknown:[...],updatedAt}
+    // 兼容旧版直接返回 List<ConfigSchemaItem> 的契约
+    if (data is List) {
+      return data
           .map((e) => ConfigSchemaItem.fromJson((e as Map).cast<String, dynamic>()))
-          .toList());
+          .toList();
+    }
+    if (data is Map) {
+      final items = <ConfigSchemaItem>[];
+      final groups = data['groups'] as List? ?? [];
+      for (final g in groups) {
+        if (g is! Map) continue;
+        final group = g.cast<String, dynamic>();
+        final groupName = (group['name'] ?? group['key'] ?? '其它').toString();
+        final groupItems = group['items'] as List? ?? [];
+        for (final e in groupItems) {
+          if (e is! Map) continue;
+          items.add(ConfigSchemaItem.fromJson({
+            ...e.cast<String, dynamic>(),
+            'group': groupName,
+          }));
+        }
+      }
+      // 库中已存在但目录未登记的老键也要给出编辑入口
+      final unknown = data['unknown'] as List? ?? [];
+      for (final e in unknown) {
+        if (e is! Map) continue;
+        final row = e.cast<String, dynamic>();
+        final key = (row['key'] ?? '').toString();
+        final remark = (row['remark'] ?? '').toString();
+        items.add(ConfigSchemaItem(
+          key: key,
+          name: remark.isEmpty ? key : '$key · $remark',
+          group: '其它',
+          type: 'text',
+          value: row['value'],
+        ));
+      }
+      return items;
+    }
+    return <ConfigSchemaItem>[];
+  }
 
   @override
   Future<void> updateConfig(Map<String, dynamic> values) =>
-      api.put('/api/config', data: values);
+      api.put('/api/config', data: {'configs': values});
 
   @override
   Future<void> runReportNow() =>

@@ -87,7 +87,12 @@ public class NewsController {
             news.setStatus(STATUS_PUBLISHED);
         }
         news.setViewCount(0);
-        if (news.getCreateId() == null) {
+        if (isAdmin(isAdmin)) {
+            if (news.getCreateId() == null) {
+                news.setCreateId(userId);
+            }
+        } else {
+            // v2.1.2 S-08：非管理员不得伪造发布人
             news.setCreateId(userId);
         }
         if (newsService.save(news)) {
@@ -106,11 +111,28 @@ public class NewsController {
     public ResultVo edit(@RequestBody News news,
                          @RequestAttribute(value = "userId", required = false) Long userId,
                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
-        ResultVo denied = checkPublisher(news, userId, isAdmin);
+        if (news == null || news.getId() == null) {
+            return ResultUtils.error("内容不存在");
+        }
+        // v2.1.2 S-08：以数据库真实归属鉴权，不能信请求体里的 teamId
+        News existing = newsService.getById(news.getId());
+        if (existing == null) {
+            return ResultUtils.error("内容不存在");
+        }
+        ResultVo denied = checkPublisher(existing, userId, isAdmin);
         if (denied != null) {
             return denied;
         }
-        if (newsService.updateById(news)) {
+        News safe = new News();
+        safe.setId(existing.getId());
+        safe.setType(news.getType());
+        safe.setImage(news.getImage());
+        safe.setTitle(news.getTitle());
+        safe.setDetails(news.getDetails());
+        safe.setHasTop(news.getHasTop());
+        safe.setMaxParticipants(news.getMaxParticipants());
+        // teamId / createId / status / viewCount / createTime 一律保持数据库原值
+        if (newsService.updateById(safe)) {
             return ResultUtils.success("编辑成功");
         }
         return ResultUtils.error("编辑失败");

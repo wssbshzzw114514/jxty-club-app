@@ -2,6 +2,7 @@
 import 'dart:io' show Platform;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier, VoidCallback;
 import 'package:talker/talker.dart';
 import 'package:talker_dio_logger/talker_dio_logger.dart';
 
@@ -22,17 +23,28 @@ class ApiException implements Exception {
 
 class ApiClient {
   final Dio _dio;
+  /// 单元测试可注入带假 HttpClientAdapter 的 Dio，避免真实网络请求
+  final bool _injected;
 
-  ApiClient()
-      : _dio = Dio(BaseOptions(
-          baseUrl: AppConfig.apiBase,
-          connectTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 20),
-        )) {
+  /// v2.2.2：网络连接异常时写入可读原因，成功响应自动清空；
+  /// BrandScaffold 据此显示顶部横幅，不再依赖启动时的 Repos.lastProbe。
+  static final ValueNotifier<String?> connectionProblem = ValueNotifier<String?>(null);
+
+  /// v2.2.2：全局 401 回调（清会话并重建 Provider 树），由 main() 注册
+  static VoidCallback? onUnauthorized;
+
+  ApiClient({Dio? dio})
+      : _injected = dio != null,
+        _dio = dio ??
+            Dio(BaseOptions(
+              baseUrl: AppConfig.apiBase,
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 20),
+            )) {
     _dio.interceptors.add(InterceptorsWrapper(
       onRequest: (options, handler) {
         // 每次请求读取最新地址，"服务器设置"里修改后立即生效，无需重建 Dio
-        options.baseUrl = Session.apiBase;
+        if (!_injected) options.baseUrl = Session.apiBase;
         final token = Session.token;
         if (token != null && token.isNotEmpty) {
           // 后端鉴权拦截器读取 token 头；Authorization 保留用于兼容旧版网关/代理
@@ -76,6 +88,8 @@ class ApiClient {
     final sw = Stopwatch()..start();
     try {
       final res = await send();
+      // 服务端有响应即代表链路正常，清除此前的断连提示
+      connectionProblem.value = null;
       final body = res.data;
       if (body is Map<String, dynamic>) {
         final code = body['code'] as int? ?? 0;
@@ -97,10 +111,25 @@ class ApiClient {
         '$method $path 网络异常 status=$status type=${e.type.name} msg=$msg 耗时=${sw.elapsedMilliseconds}ms',
         e,
       );
-      if (status == 401) throw ApiException(401, '登录已过期，请重新登录');
+      if (e.response == null) {
+        connectionProblem.value = _describeConnectionError(e);
+      }
+      if (status == 401) {
+        onUnauthorized?.call();
+        throw ApiException(401, '登录已过期，请重新登录');
+      }
       throw ApiException(status, msg);
     }
   }
+
+  static String _describeConnectionError(DioException e) => switch (e.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout =>
+          '连接超时（请确认服务端已启动、地址与端口正确）',
+        DioExceptionType.cancel => '请求已取消',
+        _ => '无法连接服务器（请检查网络、服务端是否已启动）',
+      };
 
   Future<dynamic> get(String path, {Map<String, dynamic>? query}) =>
       _request('GET', path, () => _dio.get(path, queryParameters: query));
@@ -122,13 +151,47 @@ class ApiClient {
         queryParameters: query,
         options: Options(responseType: ResponseType.bytes),
       );
+      connectionProblem.value = null;
       final bytes = res.data ?? <int>[];
       AppLog.i('Api', 'GET $path 下载 ${bytes.length} 字节 耗时=${sw.elapsedMilliseconds}ms');
       return bytes;
     } on DioException catch (e) {
       final status = e.response?.statusCode ?? -1;
       AppLog.e('Api', 'GET $path 下载失败 status=$status 耗时=${sw.elapsedMilliseconds}ms', e);
-      if (status == 401) throw ApiException(401, '登录已过期，请重新登录');
+      if (e.response == null) {
+        connectionProblem.value = _describeConnectionError(e);
+      }
+      if (status == 401) {
+        onUnauthorized?.call();
+        throw ApiException(401, '登录已过期，请重新登录');
+      }
+      throw ApiException(status, '导出失败（HTTP $status）');
+    }
+  }
+
+  /// POST 并返回二进制内容（批量报表导出等接口直接返回 xlsx 文件流）
+  Future<List<int>> postBytes(String path, {Object? data}) async {
+    final sw = Stopwatch()..start();
+    try {
+      final res = await _dio.post<List<int>>(
+        path,
+        data: data,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      connectionProblem.value = null;
+      final bytes = res.data ?? <int>[];
+      AppLog.i('Api', 'POST $path 下载 ${bytes.length} 字节 耗时=${sw.elapsedMilliseconds}ms');
+      return bytes;
+    } on DioException catch (e) {
+      final status = e.response?.statusCode ?? -1;
+      AppLog.e('Api', 'POST $path 下载失败 status=$status 耗时=${sw.elapsedMilliseconds}ms', e);
+      if (e.response == null) {
+        connectionProblem.value = _describeConnectionError(e);
+      }
+      if (status == 401) {
+        onUnauthorized?.call();
+        throw ApiException(401, '登录已过期，请重新登录');
+      }
       throw ApiException(status, '导出失败（HTTP $status）');
     }
   }

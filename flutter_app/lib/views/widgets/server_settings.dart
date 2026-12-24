@@ -130,22 +130,53 @@ Future<bool> showServerSettings(BuildContext context) async {
                     setState(() => busy = true);
                     final probe = await Repos.probeBackend(apiBase: value);
                     if (!ctx.mounted) return;
-                    await Session.setApiBase(value);
-                    await Session.setDataMode(mode == 'offline' ? 'offline' : 'online');
+                    if (!probe.ok) {
+                      // v2.2.2 F-03：探测失败绝不覆盖原本可用的服务器地址与模式
+                      setState(() {
+                        busy = false;
+                        probeView = probe;
+                      });
+                      showTip(ctx, '连接失败，原服务器地址未改动：${probe.message}',
+                          error: true);
+                      return;
+                    }
+                    final nextMode = mode == 'offline' ? 'offline' : 'online';
+                    final addressChanged = value != Session.apiBase;
+                    final shouldClear = addressChanged || nextMode != Session.dataMode;
+                    if (addressChanged && Session.token != null && Session.token!.isNotEmpty) {
+                      final confirmed = await showDialog<bool>(
+                        context: ctx,
+                        builder: (c) => AlertDialog(
+                          title: const Text('切换服务器地址'),
+                          content: const Text(
+                              '切换服务器地址将退出当前登录并清除本机缓存的账号数据，是否继续？'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: const Text('确认切换'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (!ctx.mounted) return;
+                      if (confirmed != true) {
+                        setState(() => busy = false);
+                        return;
+                      }
+                    }
+                    await Session.setApiBase(value, clearSession: shouldClear);
+                    await Session.setDataMode(nextMode);
                     final result = await Repos.reload();
                     if (!ctx.mounted) return;
                     setState(() {
                       busy = false;
                       probeView = result;
                     });
-                    if (result.ok) {
-                      Navigator.pop(ctx, true);
-                    } else if (!probe.ok) {
-                      // 探测失败：保留已保存的地址与模式，把原因展示给用户
-                      showTip(ctx, '已保存，但暂时连不上：${probe.message}', error: true);
-                    } else {
-                      Navigator.pop(ctx, true);
-                    }
+                    Navigator.pop(ctx, true);
                   },
             child: Text(busy ? '切换中...' : '保存并切换'),
           ),

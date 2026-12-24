@@ -155,27 +155,33 @@ class AttendanceViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> close() async {
-    if (current == null && detail == null) return;
-    final id = current?.id ?? detail!.session.id;
+  /// v2.2.2 F-05：返回错误串（null 表示成功），并优先取当前打开场次的 detail.id
+  Future<String?> close() async {
+    final id = detail?.session.id ?? current?.id;
+    if (id == null) return '场次不存在';
     try {
       await Repos.attendance.closeSession(id);
       await loadDetail(id);
+      return null;
     } catch (e) {
       error = e.toString();
       notifyListeners();
+      return error;
     }
   }
 
   /// v1.8：场次级手动点名（可为未签到成员新建记录）
-  Future<void> manualMark(int userId, int status) async {
-    if (detail == null) return;
+  /// v2.2.2 F-05：返回错误串（null 表示成功），供界面串行锁与提示使用
+  Future<String?> manualMark(int userId, int status) async {
+    if (detail == null) return '场次不存在';
     try {
       await Repos.attendance.manualMark(detail!.session.id, userId, status);
       await loadDetail(detail!.session.id);
+      return null;
     } catch (e) {
       error = e.toString();
       notifyListeners();
+      return error;
     }
   }
 

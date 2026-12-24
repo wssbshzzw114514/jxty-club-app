@@ -79,7 +79,8 @@ public class ReportScheduleConfig implements SchedulingConfigurer {
      * @return {from, to}
      */
     public static Map<String, Date> lastPeriod(String periodType) {
-        LocalDate today = LocalDate.now();
+        // v2.1.2 S-15：周期日期固定按东八区计算，避免服务器在非东八区时日期错位
+        LocalDate today = LocalDate.now(ZoneId.of("GMT+8"));
         LocalDate from;
         LocalDate to;
         switch (periodType == null ? "daily" : periodType) {

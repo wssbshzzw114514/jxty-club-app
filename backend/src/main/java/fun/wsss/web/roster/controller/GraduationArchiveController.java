@@ -6,6 +6,7 @@ import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
 import fun.wsss.web.roster.entity.GraduatedArchive;
 import fun.wsss.web.roster.service.GraduationArchiveService;
+import fun.wsss.web.webui.service.DangerTokenService;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,9 +29,12 @@ import java.util.Map;
 public class GraduationArchiveController {
 
     private final GraduationArchiveService service;
+    private final DangerTokenService dangerTokenService;
 
-    public GraduationArchiveController(GraduationArchiveService service) {
+    public GraduationArchiveController(GraduationArchiveService service,
+                                       DangerTokenService dangerTokenService) {
         this.service = service;
+        this.dangerTokenService = dangerTokenService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -209,10 +213,15 @@ public class GraduationArchiveController {
     /** 彻底删除归档记录（不可恢复） */
     @DeleteMapping("/{id}")
     public ResultVo purge(@PathVariable("id") Long id,
-                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+                          @RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                          @RequestAttribute(value = "userId", required = false) Long userId) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
+        }
+        // v2.1.2 S-14：彻底删除归档须在 120 秒密码确认窗口内
+        if (!dangerTokenService.recentlyPasswordVerified(userId)) {
+            return ResultUtils.error("请先输入管理员密码进行二次确认", StatusCode.FORBIDDEN);
         }
         return service.purge(id)
                 ? ResultUtils.success("归档记录已彻底删除")
@@ -223,6 +232,10 @@ public class GraduationArchiveController {
         for (int i = 0; i < cells.length; i++) {
             if (i > 0) sb.append(',');
             String value = cells[i] == null ? "" : cells[i];
+            // v2.1.2 S-15：防止 Excel 把单元格当公式执行
+            if (!value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0) {
+                value = "'" + value;
+            }
             sb.append('"').append(value.replace("\"", "\"\"")).append('"');
         }
         sb.append('\r').append('\n');

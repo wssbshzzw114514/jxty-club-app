@@ -1111,9 +1111,12 @@ class _ReportToolsPageState extends State<ReportToolsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('报表工具')),
-      body: Column(children: [
+    // v2.2.2 F-07：TabBar 必须有 DefaultTabController，否则切页/构建直接崩溃
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('报表工具')),
+        body: Column(children: [
         TabBar(
           tabs: const [
             Tab(text: '逐人明细'),
@@ -1208,6 +1211,7 @@ class _ReportToolsPageState extends State<ReportToolsPage> {
                             )),
         ),
       ]),
+      ),
     );
   }
 }
@@ -1224,7 +1228,10 @@ class ConfigSchemaPage extends StatefulWidget {
 class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
   List<ConfigSchemaItem> _items = [];
   final Map<String, dynamic> _values = {};
+  /// v2.2.2 F-07：文本框 controller 持久化和释放，避免在 build() 内创建导致打字即重置
+  final Map<String, TextEditingController> _controllers = {};
   bool _loading = true;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -1232,18 +1239,50 @@ class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    for (final c in _controllers.values) {
+      c.dispose();
+    }
+    _controllers.clear();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       _items = await Repos.configV110.schema();
       _values.clear();
+      for (final c in _controllers.values) {
+        c.dispose();
+      }
+      _controllers.clear();
       for (final i in _items) {
         _values[i.key] = i.value;
+        _controllers[i.key] = TextEditingController(
+            text: '${i.value ?? ''}');
       }
     } catch (e) {
       if (mounted) _toast(context, e);
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await Repos.configV110.updateConfig(_values);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('配置已保存')));
+      }
+    } catch (e) {
+      if (mounted) _toast(context, e);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -1258,19 +1297,8 @@ class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
         title: const Text('系统配置'),
         actions: [
           TextButton(
-            onPressed: () async {
-              try {
-                await Repos.configV110.updateConfig(_values);
-                await _load();
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('配置已保存')));
-                }
-              } catch (e) {
-                if (mounted) _toast(context, e);
-              }
-            },
-            child: const Text('保存'),
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? '保存中...' : '保存'),
           ),
         ],
       ),
@@ -1331,20 +1359,20 @@ class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
         return TextField(
           decoration: InputDecoration(labelText: item.name, border: const OutlineInputBorder()),
           keyboardType: TextInputType.number,
-          controller: TextEditingController(text: '${_values[item.key] ?? item.value ?? ''}'),
+          controller: _controllers[item.key],
           onChanged: (v) => _values[item.key] = int.tryParse(v) ?? 0,
         );
       case 'textarea':
         return TextField(
           decoration: InputDecoration(labelText: item.name, border: const OutlineInputBorder()),
           maxLines: 3,
-          controller: TextEditingController(text: '${_values[item.key] ?? item.value ?? ''}'),
+          controller: _controllers[item.key],
           onChanged: (v) => _values[item.key] = v,
         );
       default:
         return TextField(
           decoration: InputDecoration(labelText: item.name, border: const OutlineInputBorder()),
-          controller: TextEditingController(text: '${_values[item.key] ?? item.value ?? ''}'),
+          controller: _controllers[item.key],
           onChanged: (v) => _values[item.key] = v,
         );
     }

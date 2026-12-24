@@ -138,9 +138,19 @@ public class ReportService {
      * @return 每个社团一行的统计
      */
     public List<Map<String, Object>> preview(Date from, Date to, Long onlyTeam) {
+        return preview(from, to, onlyTeam, null);
+    }
+
+    /**
+     * v2.1.2 S-04：带社团数据范围限制的预览。
+     *
+     * @param allowedTeams 可见社团集合；null 表示管理员可见全部
+     */
+    public List<Map<String, Object>> preview(Date from, Date to, Long onlyTeam, Set<Long> allowedTeams) {
         List<Long> teamIds;
         if (onlyTeam != null) {
-            teamIds = List.of(onlyTeam);
+            teamIds = allowedTeams != null && !allowedTeams.contains(onlyTeam)
+                    ? List.of() : List.of(onlyTeam);
         } else {
             QueryWrapper<AttendanceSession> sessionQuery = new QueryWrapper<>();
             sessionQuery.select("DISTINCT team_id")
@@ -148,6 +158,7 @@ public class ReportService {
                     .le("start_time", to);
             teamIds = sessionMapper.selectObjs(sessionQuery).stream()
                     .map(obj -> ((Number) obj).longValue())
+                    .filter(id -> allowedTeams == null || allowedTeams.contains(id))
                     .collect(Collectors.toList());
         }
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -790,6 +801,15 @@ public class ReportService {
                     .put(record.getUserId(), record);
         }
 
+        // v2.1.2 S-05：已批准请假与报表口径一致，不计缺勤且中断连续缺勤计数
+        QueryWrapper<LeaveRequest> leaveQuery = new QueryWrapper<>();
+        leaveQuery.lambda()
+                .eq(LeaveRequest::getTeamId, teamId)
+                .eq(LeaveRequest::getStatus, 1)
+                .lt(LeaveRequest::getStartTime, to)
+                .gt(LeaveRequest::getEndTime, from);
+        List<LeaveRequest> leaves = leaveRequestMapper.selectList(leaveQuery);
+
         Map<Long, String> nameCache = new HashMap<>();
         Map<Long, String[]> identityCache = new HashMap<>();
         int threshold = minStreak <= 0 ? 3 : minStreak;
@@ -812,6 +832,13 @@ public class ReportService {
                     }
                     // 已经找到最近一次出勤，后面的更早记录不用再数
                     continue;
+                }
+                // 手动标记请假或请假单与场次重叠：不累加连续缺勤，直接中止
+                if (record != null && record.getStatus() != null && record.getStatus() == 3) {
+                    break;
+                }
+                if (hasOverlappingLeave(leaves, member.getUserId(), session)) {
+                    break;
                 }
                 if (lastAttend == null) {
                     streak++;

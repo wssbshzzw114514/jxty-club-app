@@ -20,6 +20,9 @@ class AttendanceCenterPage extends StatefulWidget {
 }
 
 class _AttendanceCenterPageState extends State<AttendanceCenterPage> {
+  /// v2.2.2 F-05：发起场次串行锁，防止连点创建多个场次
+  bool _creating = false;
+
   @override
   void initState() {
     super.initState();
@@ -34,6 +37,16 @@ class _AttendanceCenterPageState extends State<AttendanceCenterPage> {
   }
 
   Future<void> _create() async {
+    if (_creating) return;
+    setState(() => _creating = true);
+    try {
+      await _createInner();
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  Future<void> _createInner() async {
     final vm = context.read<AttendanceViewModel>();
     final teamId = context.read<ManagerViewModel>().currentTeam?.id;
     if (teamId == null) {
@@ -102,9 +115,9 @@ class _AttendanceCenterPageState extends State<AttendanceCenterPage> {
     return Scaffold(
       appBar: AppBar(title: Text('考勤中心 · ${team?.teamName ?? ''}')),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _create,
+        onPressed: _creating ? null : _create,
         icon: const Icon(Icons.play_arrow),
-        label: const Text('发起场次'),
+        label: Text(_creating ? '发起中...' : '发起场次'),
       ),
       body: vm.loading
           ? const LoadingView()
@@ -153,6 +166,9 @@ class _SessionPageState extends State<SessionPage> {
   Timer? _timer;
   Duration _offset = Duration.zero; // 服务端时间 - 本地时间
   Duration _remain = Duration.zero;
+  /// v2.2.2 F-05：结束场次与手动点名串行锁，防止连点重复提交
+  bool _closing = false;
+  int? _markingUserId;
 
   static DateTime? _parseTime(String? s) {
     if (s == null || s.isEmpty) return null;
@@ -187,9 +203,45 @@ class _SessionPageState extends State<SessionPage> {
     final detail = context.read<AttendanceViewModel>().detail;
     final expire = _parseTime(detail?.session.expireTime);
     if (expire == null || !mounted) return;
+    // setState 前捕获归零前状态，倒计时刚归零时刷新详情以同步服务端场次状态
+    final wasActive = _remain > Duration.zero;
     final serverNow = DateTime.now().add(_offset);
     final remain = expire.difference(serverNow);
-    if (remain != _remain) setState(() => _remain = remain);
+    if (remain != _remain) {
+      setState(() => _remain = remain);
+    }
+    if (wasActive && remain <= Duration.zero) {
+      _refresh();
+    }
+  }
+
+  /// 场次是否仍处于可签到/可点名状态
+  bool _isActive(SessionDetail detail) =>
+      detail.session.status == 1 && _remain > Duration.zero;
+
+  Future<void> _close() async {
+    if (_closing) return;
+    setState(() => _closing = true);
+    try {
+      final err = await context.read<AttendanceViewModel>().close();
+      if (!mounted) return;
+      showTip(context, err ?? '场次已结束', error: err != null);
+    } finally {
+      if (mounted) setState(() => _closing = false);
+    }
+  }
+
+  Future<void> _onMark(int userId, int status) async {
+    if (_markingUserId != null) return;
+    setState(() => _markingUserId = userId);
+    try {
+      final err =
+          await context.read<AttendanceViewModel>().manualMark(userId, status);
+      if (!mounted) return;
+      if (err != null) showTip(context, err, error: true);
+    } finally {
+      if (mounted) setState(() => _markingUserId = null);
+    }
   }
 
   @override
@@ -209,17 +261,15 @@ class _SessionPageState extends State<SessionPage> {
   Widget build(BuildContext context) {
     final vm = context.watch<AttendanceViewModel>();
     final detail = vm.detail;
+    final active = detail != null && _isActive(detail);
     return Scaffold(
       appBar: AppBar(
         title: Text(detail?.session.title ?? '考勤场次'),
         actions: [
-          if (detail != null && detail.session.status == 1)
+          if (active)
             TextButton(
-              onPressed: () async {
-                await vm.close();
-                if (context.mounted) showTip(context, '场次已结束');
-              },
-              child: const Text('结束场次'),
+              onPressed: _closing ? null : _close,
+              child: Text(_closing ? '结束中...' : '结束场次'),
             ),
         ],
       ),
@@ -236,16 +286,12 @@ class _SessionPageState extends State<SessionPage> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            detail.session.status == 1
-                                ? Icons.timer_outlined
-                                : Icons.check_circle_outline,
+                            active ? Icons.timer_outlined : Icons.check_circle_outline,
                             size: 20,
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            detail.session.status == 1
-                                ? '剩余 $_remainText'
-                                : '场次已结束',
+                            active ? '剩余 $_remainText' : '场次已结束',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ],
@@ -259,9 +305,14 @@ class _SessionPageState extends State<SessionPage> {
                     ]),
                     Expanded(
                       child: TabBarView(children: [
-                        _QrTab(detail: detail),
-                        _CodeTab(code: detail.session.code),
-                        _ManualTab(detail: detail, vm: vm),
+                        _QrTab(detail: detail, active: active),
+                        _CodeTab(code: detail.session.code, active: active),
+                        _ManualTab(
+                          detail: detail,
+                          ended: !active,
+                          markingUserId: _markingUserId,
+                          onMark: _onMark,
+                        ),
                         _LiveTab(detail: detail, onRefresh: _refresh),
                       ]),
                     ),
@@ -273,10 +324,15 @@ class _SessionPageState extends State<SessionPage> {
 
 class _QrTab extends StatelessWidget {
   final SessionDetail detail;
-  const _QrTab({required this.detail});
+  final bool active;
+  const _QrTab({required this.detail, required this.active});
 
   @override
   Widget build(BuildContext context) {
+    if (!active) {
+      return const ErrorView(
+          message: '场次已结束，二维码已失效', icon: Icons.qr_code_2);
+    }
     final qrToken = detail.session.qrToken ?? '';
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -300,10 +356,16 @@ class _QrTab extends StatelessWidget {
 
 class _CodeTab extends StatelessWidget {
   final String code;
-  const _CodeTab({required this.code});
+  final bool active;
+  const _CodeTab({required this.code, required this.active});
 
   @override
-  Widget build(BuildContext context) => Center(
+  Widget build(BuildContext context) {
+    if (!active) {
+      return const ErrorView(
+          message: '场次已结束，签到码已失效', icon: Icons.pin_outlined);
+    }
+    return Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text('6 位签到码', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 12),
@@ -323,18 +385,28 @@ class _CodeTab extends StatelessWidget {
           ),
         ]),
       );
+  }
 }
 
 class _ManualTab extends StatelessWidget {
   final SessionDetail detail;
-  final AttendanceViewModel vm;
-  const _ManualTab({required this.detail, required this.vm});
+  final bool ended;
+  final int? markingUserId;
+  final Future<void> Function(int userId, int status) onMark;
+  const _ManualTab({
+    required this.detail,
+    required this.ended,
+    required this.markingUserId,
+    required this.onMark,
+  });
 
   @override
   Widget build(BuildContext context) => ListView.builder(
         itemCount: detail.members.length,
         itemBuilder: (_, i) {
           final m = detail.members[i];
+          final busy = markingUserId != null;
+          final disabled = ended || busy;
           return ListTile(
             leading: CircleAvatar(child: Text(m.nickName.characters.first)),
             title: Text(m.nickName),
@@ -355,16 +427,22 @@ class _ManualTab extends StatelessWidget {
                   )
                 : Row(mainAxisSize: MainAxisSize.min, children: [
                     TextButton(
-                      onPressed: () => vm.manualMark(m.userId, 1),
-                      child: const Text('出勤'),
+                      onPressed: disabled
+                          ? null
+                          : () => onMark(m.userId, 1),
+                      child: Text(markingUserId == m.userId ? '提交中' : '出勤'),
                     ),
                     TextButton(
-                      onPressed: () => vm.manualMark(m.userId, 2),
+                      onPressed: disabled
+                          ? null
+                          : () => onMark(m.userId, 2),
                       child: const Text('迟到'),
                     ),
                     // v1.12 BUG-01：手动点名补上「请假」，与 attendanceBadge 3 对齐
                     TextButton(
-                      onPressed: () => vm.manualMark(m.userId, 3),
+                      onPressed: disabled
+                          ? null
+                          : () => onMark(m.userId, 3),
                       child: const Text('请假'),
                     ),
                   ]),

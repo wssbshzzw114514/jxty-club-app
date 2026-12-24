@@ -332,6 +332,20 @@ public class AttendanceController {
             }
         }
 
+        // v2.1.2 S-01：签到人必须是该社团在册成员，且入团时间不晚于场次开始时间
+        QueryWrapper<Member> memberQuery = new QueryWrapper<>();
+        memberQuery.lambda()
+                .eq(Member::getTeamId, session.getTeamId())
+                .eq(Member::getUserId, userId)
+                .eq(Member::getStatus, 1);
+        Member member = memberMapper.selectOne(memberQuery);
+        if (member == null) {
+            return ResultUtils.error("你还不是该社团成员，无法签到", StatusCode.FORBIDDEN);
+        }
+        if (member.getJoinTime() != null && member.getJoinTime().after(session.getStartTime())) {
+            return ResultUtils.error("入团时间晚于本场次开始时间，无法签到", StatusCode.FORBIDDEN);
+        }
+
         // 4. 迟到判定 + 一人一签（唯一约束防重）
         boolean late = now.getTime() > session.getStartTime().getTime()
                 + (session.getLateMinutes() == null ? 0 : session.getLateMinutes()) * 60_000L;
@@ -383,6 +397,10 @@ public class AttendanceController {
                     ? ResultUtils.error("未登录，请先登录", StatusCode.UNAUTHORIZED)
                     : forbidden();
         }
+        // v2.1.2 S-02：已结束场次不允许补签/改点名
+        if (session.getStatus() == null || session.getStatus() != 1) {
+            return ResultUtils.error("该场次已结束，不能修改点名结果", StatusCode.GONE);
+        }
         Integer status = body == null ? null : body.get("status");
         if (status == null) {
             status = 1;
@@ -429,6 +447,10 @@ public class AttendanceController {
         }
         if (!permissionService.isAttendanceManager(userId, session.getTeamId())) {
             return forbidden();
+        }
+        // v2.1.2 S-02：已结束场次不允许补签/改点名
+        if (session.getStatus() == null || session.getStatus() != 1) {
+            return ResultUtils.error("该场次已结束，不能修改点名结果", StatusCode.GONE);
         }
         Long targetUserId = toLong(body == null ? null : body.get("userId"));
         if (targetUserId == null) {

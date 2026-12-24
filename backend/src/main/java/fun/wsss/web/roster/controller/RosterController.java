@@ -15,6 +15,7 @@ import fun.wsss.web.roster.service.RosterImportService;
 import fun.wsss.web.roster.service.RosterTeamService;
 import fun.wsss.web.roster.service.SchoolClassService;
 import fun.wsss.web.roster.util.RosterUtils;
+import fun.wsss.web.webui.service.DangerTokenService;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.xssf.usermodel.XSSFSheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -57,17 +58,20 @@ public class RosterController {
     private final RosterTeamService rosterTeamService;
     private final SchoolClassService schoolClassService;
     private final RosterCascadeService rosterCascadeService;
+    private final DangerTokenService dangerTokenService;
 
     public RosterController(StudentRosterMapper studentRosterMapper,
                             RosterImportService rosterImportService,
                             RosterTeamService rosterTeamService,
                             SchoolClassService schoolClassService,
-                            RosterCascadeService rosterCascadeService) {
+                            RosterCascadeService rosterCascadeService,
+                            DangerTokenService dangerTokenService) {
         this.studentRosterMapper = studentRosterMapper;
         this.rosterImportService = rosterImportService;
         this.rosterTeamService = rosterTeamService;
         this.schoolClassService = schoolClassService;
         this.rosterCascadeService = rosterCascadeService;
+        this.dangerTokenService = dangerTokenService;
     }
 
     private ResultVo checkAdmin(Integer isAdmin) {
@@ -229,10 +233,15 @@ public class RosterController {
      * @return {accounts, members, records, classes}
      */
     @PostMapping("/orphan-purge")
-    public ResultVo orphanPurge(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin) {
+    public ResultVo orphanPurge(@RequestAttribute(value = "isAdmin", required = false) Integer isAdmin,
+                                @RequestAttribute(value = "userId", required = false) Long userId) {
         ResultVo forbidden = checkAdmin(isAdmin);
         if (forbidden != null) {
             return forbidden;
+        }
+        // v2.1.2 S-14：高危清理须在 120 秒密码确认窗口内，纯 API 调用不能绕过弹窗
+        if (!dangerTokenService.recentlyPasswordVerified(userId)) {
+            return ResultUtils.error("请先输入管理员密码进行二次确认", StatusCode.FORBIDDEN);
         }
         return ResultUtils.success("已清理孤儿数据", rosterCascadeService.purgeOrphans());
     }
@@ -941,6 +950,10 @@ public class RosterController {
     private String cell(String value) {
         if (value == null) {
             return "";
+        }
+        // v2.1.2 S-15：防止 Excel 把单元格当公式执行
+        if (!value.isEmpty() && "=+-@\t\r".indexOf(value.charAt(0)) >= 0) {
+            value = "'" + value;
         }
         if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
             return "\"" + value.replace("\"", "\"\"") + "\"";

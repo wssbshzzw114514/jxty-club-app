@@ -105,6 +105,13 @@ public class AuthController {
         if (roster == null) {
             return ResultUtils.error("信息不匹配，请联系管理员核对花名册");
         }
+        // v2.1.2 S-10：禁用账号在写库前直接拒绝，避免先覆盖密码/手机号再报禁用
+        User existing = userService.lambdaQuery()
+                .eq(User::getUsername, "stu_" + roster.getId())
+                .last("LIMIT 1").one();
+        if (existing != null && existing.getStatus() != null && existing.getStatus() == 0) {
+            return ResultUtils.error("账号已被禁用", fun.wsss.status.StatusCode.FORBIDDEN);
+        }
         // 手机号必须唯一对应一个账号，否则会出现「两个人的号共用一个手机号」
         User occupied = studentBindService.findAccountByPhone(phone.trim(), null);
         if (occupied != null) {

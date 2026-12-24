@@ -239,7 +239,9 @@ class RosterCascadeTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.data.orphanAccounts").value(1))
                 .andExpect(jsonPath("$.data.orphanClasses").value(1));
 
-        mockMvc.perform(post(BASE + "/orphan-purge").header("token", admin()))
+        // v2.1.2 S-14：高危清理须先完成密码二次确认
+        confirmAdminPassword();
+        mockMvc.perform(post(BASE + "/orphan-purge").header("token", adminToken()))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.accounts").value(1));
 

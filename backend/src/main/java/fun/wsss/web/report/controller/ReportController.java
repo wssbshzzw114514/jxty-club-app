@@ -173,7 +173,9 @@ public class ReportController {
         if (fromDate == null || toDate == null || !toDate.after(fromDate)) {
             return ResultUtils.error("时间范围不正确");
         }
-        List<Map<String, Object>> rows = reportService.preview(fromDate, toDate, teamId);
+        // v2.1.2 S-04：非管理员收窄到本人管理的社团，detail=true 也不会泄露全校逐人明细
+        Set<Long> managed = admin ? null : managedTeamIds(userId);
+        List<Map<String, Object>> rows = reportService.preview(fromDate, toDate, teamId, managed);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("from", fromDate);
         data.put("to", toDate);
@@ -596,19 +598,15 @@ public class ReportController {
         QueryWrapper<AttendanceReport> query = new QueryWrapper<>();
         query.lambda()
                 .eq(teamId != null, AttendanceReport::getTeamId, teamId)
+                .in(!admin, AttendanceReport::getTeamId, managed)
                 .eq(StringUtils.isNotEmpty(periodType), AttendanceReport::getPeriodType, periodType)
                 .ge(StringUtils.isNotEmpty(from), AttendanceReport::getPeriodStart, parseDate(from, false))
                 .le(StringUtils.isNotEmpty(to), AttendanceReport::getPeriodEnd, parseDate(to, true))
                 .orderByDesc(AttendanceReport::getId);
         IPage<AttendanceReport> reports = reportMapper.selectPage(page, query);
 
-        // 非管理员只保留自己管理的社团
+        // v2.1.2 S-04：权限在 SQL 层收窄，分页 total 与记录一致
         List<AttendanceReport> visible = reports.getRecords();
-        if (!admin) {
-            visible = visible.stream()
-                    .filter(r -> managed.contains(r.getTeamId()))
-                    .collect(Collectors.toList());
-        }
         // v1.8：报表列表补上社团名称，不用只看 ID
         Map<Long, String> teamNames = new HashMap<>();
         List<Map<String, Object>> records = new ArrayList<>();
@@ -628,7 +626,7 @@ public class ReportController {
             records.add(row);
         }
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("total", admin ? reports.getTotal() : visible.size());
+        data.put("total", reports.getTotal());
         data.put("currentPage", reports.getCurrent());
         data.put("size", reports.getSize());
         data.put("records", records);
@@ -912,6 +910,10 @@ public class ReportController {
             return "";
         }
         String v = value;
+        // v2.1.2 S-15：防止 Excel 把单元格当公式执行
+        if (!v.isEmpty() && "=+-@\t\r".indexOf(v.charAt(0)) >= 0) {
+            v = "'" + v;
+        }
         if (v.contains(",") || v.contains("\"") || v.contains("\n")) {
             v = "\"" + v.replace("\"", "\"\"") + "\"";
         }

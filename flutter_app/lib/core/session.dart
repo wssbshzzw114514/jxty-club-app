@@ -11,6 +11,10 @@ import 'config.dart';
 /// go_router 的 StatefulShellRoute 会保留各分支 State，仅靠 initState 会读到旧社团列表。
 final ValueNotifier<int> clubCatalogVersion = ValueNotifier<int>(0);
 
+/// v2.2.2：切换服务器地址 / 账号 / 清除登录态时自增，ClubApp 据此重建全部 ViewModel，
+/// 避免上一个账号的社团、通知、成员、报表残留在页面上。
+final ValueNotifier<int> sessionEpoch = ValueNotifier<int>(0);
+
 class Session {
   static SharedPreferences? _sp;
   static const _kApiBase = 'apiBase';
@@ -23,11 +27,15 @@ class Session {
   /// 当前后端地址：用户在"服务器设置"里改过则用改后的，否则用打包默认值
   static String get apiBase => _sp?.getString(_kApiBase) ?? AppConfig.apiBase;
 
-  static Future<void> setApiBase(String value) async {
+  static Future<void> setApiBase(String value, {bool clearSession = false}) async {
     final v = value.trim().replaceAll(RegExp(r'/+$'), '');
     if (v.isEmpty) return;
     await _sp?.setString(_kApiBase, v);
-    AppLog.i('Session', '服务器地址已保存：$v');
+    if (clearSession) {
+      await clear();
+    }
+    sessionEpoch.value++;
+    AppLog.i('Session', '服务器地址已保存：$v${clearSession ? '（已清除登录态）' : ''}');
   }
 
   /// 数据模式：auto（探测后端）/ offline（内置测试数据）/ online（仅联网）
@@ -116,5 +124,6 @@ class Session {
     await _sp?.remove('token');
     await _sp?.remove('userKind');
     await _sp?.remove('profile');
+    sessionEpoch.value++;
   }
 }

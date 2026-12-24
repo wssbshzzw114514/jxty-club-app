@@ -200,6 +200,9 @@ class Repos {
 
   static void _installMock() {
     _installed = true;
+    // v2.2.2 F-02：离线演示模式不显示"无法连接服务器"横幅，且不走在线密码校验
+    ApiClient.connectionProblem.value = null;
+    apiClient = null;
     auth = AuthMockDataSource();
     home = HomeMockDataSource();
     club = ClubMockDataSource();

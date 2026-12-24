@@ -32,12 +32,15 @@ Future<bool> confirmDanger(
     context: context,
     barrierDismissible: false,
     builder: (ctx) {
+      // v2.2.2 F-06：高危确认提交中锁定按钮与取消，防止连点重复删除
+      var submitting = false;
+      String? error;
       return StatefulBuilder(
         builder: (ctx, setState) {
           final textOk =
               requireText == null || requireText.isEmpty || textCtrl.text.trim() == requireText;
           final pwdOk = !verifyPassword || pwdCtrl.text.isNotEmpty;
-          final canSubmit = textOk && pwdOk;
+          final canSubmit = !submitting && textOk && pwdOk;
           return AlertDialog(
             title: Text(title),
             content: SingleChildScrollView(
@@ -46,6 +49,13 @@ Future<bool> confirmDanger(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(message),
+                  if (error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(error!,
+                        style: TextStyle(
+                            color: Theme.of(ctx).colorScheme.error,
+                            fontSize: 12)),
+                  ],
                   if (requireText != null && requireText.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Text('请输入「$requireText」以确认'),
@@ -77,7 +87,7 @@ Future<bool> confirmDanger(
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
+                onPressed: submitting ? null : () => Navigator.pop(ctx, false),
                 child: const Text('取消'),
               ),
               FilledButton(
@@ -87,6 +97,10 @@ Future<bool> confirmDanger(
                 onPressed: !canSubmit
                     ? null
                     : () async {
+                        setState(() {
+                          submitting = true;
+                          error = null;
+                        });
                         try {
                           if (verifyPassword) {
                             final api = Repos.apiClient;
@@ -100,13 +114,18 @@ Future<bool> confirmDanger(
                           if (ctx.mounted) Navigator.pop(ctx, true);
                         } catch (e) {
                           if (!ctx.mounted) return;
+                          setState(() => error = e.toString());
                           ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
                             content: Text(e.toString()),
                             backgroundColor: Theme.of(ctx).colorScheme.error,
                           ));
+                        } finally {
+                          if (ctx.mounted) {
+                            setState(() => submitting = false);
+                          }
                         }
                       },
-                child: Text(confirmLabel),
+                child: Text(submitting ? '执行中...' : confirmLabel),
               ),
             ],
           );

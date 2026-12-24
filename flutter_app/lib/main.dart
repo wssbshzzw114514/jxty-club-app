@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'core/api_client.dart';
 import 'core/app_log.dart';
 import 'core/config.dart';
 import 'core/router.dart';
@@ -21,6 +22,12 @@ Future<void> main() async {
   AppLog.installErrorHandlers();
   runZonedGuarded(() async {
     await Session.init();
+    // v2.2.2：全局 401（token 过期/失效）清会话并重建 Provider，回到登录页
+    ApiClient.onUnauthorized = () async {
+      AppLog.w('Auth', '收到 401，清除登录态');
+      await Session.clear();
+      ApiClient.connectionProblem.value = null;
+    };
     await Repos.init();
     final auth = AuthViewModel();
     await auth.restore();
@@ -32,39 +39,48 @@ Future<void> main() async {
   });
 }
 
-class ClubApp extends StatelessWidget {
+class ClubApp extends StatefulWidget {
   final AuthViewModel auth;
   const ClubApp({super.key, required this.auth});
 
   @override
-  Widget build(BuildContext context) => MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: auth),
-          ChangeNotifierProvider(create: (_) => HomeViewModel()),
-          ChangeNotifierProvider(create: (_) => ClubBrowseViewModel()),
-          ChangeNotifierProvider(create: (_) => ActivityViewModel()),
-          ChangeNotifierProvider(create: (_) => MySignupViewModel()),
-          ChangeNotifierProvider(create: (_) => NotificationViewModel()),
-          ChangeNotifierProvider(create: (_) => ProfileViewModel()),
-          ChangeNotifierProvider(create: (_) => ManagerViewModel()),
-          ChangeNotifierProvider(create: (_) => AttendanceViewModel()),
-          ChangeNotifierProvider(create: (_) => CheckinViewModel()),
-          ChangeNotifierProvider(create: (_) => LeaveManageViewModel()),
-          ChangeNotifierProvider(create: (_) => ReportViewModel()),
-          ChangeNotifierProvider(create: (_) => AdminHomeViewModel()),
-          ChangeNotifierProvider(create: (_) => AdminAccountViewModel()),
-          ChangeNotifierProvider(create: (_) => RosterViewModel()),
-          ChangeNotifierProvider(create: (_) => TeacherViewModel()),
-          ChangeNotifierProvider(create: (_) => ConfigViewModel()),
-        ],
-        child: Builder(
-          builder: (context) => MaterialApp.router(
-            title: '校园社团管理',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.light(),
-            darkTheme: AppTheme.dark(),
-            themeMode: ThemeMode.system,
-            routerConfig: buildRouter(context.read<AuthViewModel>()),
+  State<ClubApp> createState() => _ClubAppState();
+}
+
+class _ClubAppState extends State<ClubApp> {
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+        valueListenable: sessionEpoch,
+        builder: (context, epoch, _) => MultiProvider(
+          key: ValueKey('session-$epoch'),
+          providers: [
+            ChangeNotifierProvider.value(value: widget.auth),
+            ChangeNotifierProvider(create: (_) => HomeViewModel()),
+            ChangeNotifierProvider(create: (_) => ClubBrowseViewModel()),
+            ChangeNotifierProvider(create: (_) => ActivityViewModel()),
+            ChangeNotifierProvider(create: (_) => MySignupViewModel()),
+            ChangeNotifierProvider(create: (_) => NotificationViewModel()),
+            ChangeNotifierProvider(create: (_) => ProfileViewModel()),
+            ChangeNotifierProvider(create: (_) => ManagerViewModel()),
+            ChangeNotifierProvider(create: (_) => AttendanceViewModel()),
+            ChangeNotifierProvider(create: (_) => CheckinViewModel()),
+            ChangeNotifierProvider(create: (_) => LeaveManageViewModel()),
+            ChangeNotifierProvider(create: (_) => ReportViewModel()),
+            ChangeNotifierProvider(create: (_) => AdminHomeViewModel()),
+            ChangeNotifierProvider(create: (_) => AdminAccountViewModel()),
+            ChangeNotifierProvider(create: (_) => RosterViewModel()),
+            ChangeNotifierProvider(create: (_) => TeacherViewModel()),
+            ChangeNotifierProvider(create: (_) => ConfigViewModel()),
+          ],
+          child: Builder(
+            builder: (context) => MaterialApp.router(
+              title: '校园社团管理',
+              debugShowCheckedModeBanner: false,
+              theme: AppTheme.light(),
+              darkTheme: AppTheme.dark(),
+              themeMode: ThemeMode.system,
+              routerConfig: buildRouter(context.read<AuthViewModel>()),
+            ),
           ),
         ),
       );
