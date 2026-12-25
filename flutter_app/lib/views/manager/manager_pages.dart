@@ -1,11 +1,13 @@
 // 教师&社长端子页面：成员管理 / 活动管理 / 报名名单 / 请假审批 / 报表
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
 
-import '../../core/session.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../viewmodels/manager_admin_viewmodels.dart';
@@ -258,6 +260,7 @@ class _ActivityManagePageState extends State<ActivityManagePage> {
                       firstDate: DateTime.now(),
                       lastDate: DateTime.now().add(const Duration(days: 180)));
                   if (d == null) return;
+                  if (!ctx.mounted) return;
                   final t = await showTimePicker(
                       context: ctx, initialTime: TimeOfDay.now());
                   if (t == null) return;
@@ -729,7 +732,7 @@ class _SessionReportPageState extends State<SessionReportPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: DropdownButtonFormField<int>(
-              value: _teamId,
+              initialValue: _teamId,
               decoration: const InputDecoration(labelText: '选择社团'),
               items: _teams
                   .map((t) =>

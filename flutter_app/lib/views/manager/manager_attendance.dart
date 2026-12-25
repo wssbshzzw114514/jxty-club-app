@@ -1,6 +1,9 @@
 // 考勤中心：发起场次 / 历史场次 / 场次页（二维码、签到码、手动点名、实时名单）
 import 'dart:async';
 
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';

@@ -7,6 +7,9 @@
 // RefreshIndicator/ListView 在真机上高度塌陷、内容全空。改为 Column +
 // Expanded 结构，body 直接拿到有界高度，内容正常渲染；浮起效果用 header
 // 底部圆角 + body 顶部负偏移（Transform）实现。
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';

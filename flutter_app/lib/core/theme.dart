@@ -2,6 +2,9 @@
 // 与服务端 WebUI 视觉统一：藏青为骨、暖金为饰、米白为纸、衬线为声。
 // 圆润档位（移动端放宽，Web 端仍 0/2/4/6/8）：
 //   小件 8 / 控件 12 / 容器 16 / 弹层 20 / 胶囊 999（仅状态标签与导航）。
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 class AppTheme {
@@ -137,7 +140,7 @@ class AppTheme {
     // （Flutter 3.x CardThemeData 无 shadow 属性，阴影由 Card 的 surfaceTint/elevation 控制；
     //   此处用 elevation 0 + 描边保证克制，避免重投影。）
     return base.copyWith(
-      cardTheme: base.cardTheme!.copyWith(elevation: 0),
+      cardTheme: base.cardTheme.copyWith(elevation: 0),
     );
   }
 

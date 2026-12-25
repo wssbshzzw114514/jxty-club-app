@@ -35,6 +35,7 @@ import fun.wsss.web.teamapply.mapper.TeamApplyMapper;
 import fun.wsss.web.user.entity.User;
 import fun.wsss.web.user.mapper.UserMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -107,6 +108,7 @@ public class DataManagementService {
     private final AuditLogMapper auditLogMapper;
     private final JdbcTemplate jdbcTemplate;
     private final fun.wsss.web.roster.service.RosterCascadeService rosterCascadeService;
+    private final PasswordEncoder passwordEncoder;
 
     public DataManagementService(TeamMapper teamMapper,
                                  TeamArchiveMapper teamArchiveMapper,
@@ -124,7 +126,8 @@ public class DataManagementService {
                                  SysConfigMapper sysConfigMapper,
                                  AuditLogMapper auditLogMapper,
                                  JdbcTemplate jdbcTemplate,
-                                 fun.wsss.web.roster.service.RosterCascadeService rosterCascadeService) {
+                                 fun.wsss.web.roster.service.RosterCascadeService rosterCascadeService,
+                                 PasswordEncoder passwordEncoder) {
         this.teamMapper = teamMapper;
         this.teamArchiveMapper = teamArchiveMapper;
         this.memberMapper = memberMapper;
@@ -142,6 +145,7 @@ public class DataManagementService {
         this.auditLogMapper = auditLogMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.rosterCascadeService = rosterCascadeService;
+        this.passwordEncoder = passwordEncoder;
     }
 
     /* ==================== 导出 ==================== */
@@ -185,8 +189,9 @@ public class DataManagementService {
             List<User> accounts = userMapper.selectList(adminQuery).stream()
                     .filter(u -> u.getIsSuper() == null || u.getIsSuper() != 1)
                     .toList();
-            data.put("accounts", accounts);
-            data.put("superAdmins", snapshotSuperAdmins());
+            // v2.1.3 P0-02：备份 JSON 不得含密码哈希与密保答案哈希
+            data.put("accounts", sanitizeForExport(accounts));
+            data.put("superAdmins", sanitizeForExport(snapshotSuperAdmins()));
         }
         if (selected.contains(MODULE_CONFIG)) {
             data.put("configs", sysConfigMapper.selectList(null));
@@ -235,10 +240,12 @@ public class DataManagementService {
 
         // 超管快照：清库前抓一份，重建后原样恢复
         List<User> superSnapshot = snapshotSuperAdmins();
+        // v2.1.3 P0-02：脱敏备份不含密码哈希，清库前先快照现有凭据供重建时沿用
+        Map<String, User> existingCredentials = credentialSnapshot();
 
         clearModules(selected);
         Map<String, Object> stats = new LinkedHashMap<>();
-        rebuildModules(data, selected, stats);
+        rebuildModules(data, selected, stats, existingCredentials);
         restoreSuperAdmins(superSnapshot);
         return stats;
     }
@@ -448,7 +455,8 @@ public class DataManagementService {
      * 按备份重建数据（主键保真）
      */
     @SuppressWarnings("unchecked")
-    private void rebuildModules(Map<String, Object> data, Set<String> selected, Map<String, Object> stats) {
+    private void rebuildModules(Map<String, Object> data, Set<String> selected, Map<String, Object> stats,
+                                Map<String, User> existingCredentials) {
         if (selected.contains(MODULE_TEAMS)) {
             stats.put("teams", rebuild(data.get("teams"), Team.class, teamMapper));
             stats.put("members", rebuild(data.get("members"), Member.class, memberMapper));
@@ -481,6 +489,19 @@ public class DataManagementService {
                     continue;
                 }
                 user.setIsSuper(0);
+                // v2.1.3 P0-02：脱敏备份不含密码哈希；已有账号保留原凭据，
+                // 新账号写入不可猜测的随机哈希并强制首登改密，避免导入后空密码或弱口令
+                if (user.getPassword() == null || user.getPassword().isBlank()) {
+                    User existing = existingCredentials.get(credentialKey(user));
+                    if (existing != null) {
+                        user.setPassword(existing.getPassword());
+                        user.setSecurityAnswerHash(existing.getSecurityAnswerHash());
+                    } else {
+                        user.setPassword(passwordEncoder.encode(
+                                java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()));
+                        user.setMustChangePwd(1);
+                    }
+                }
                 insertKeepId(userMapper, user);
                 n++;
             }
@@ -562,6 +583,37 @@ public class DataManagementService {
     private String capitalize(String text) {
         return text == null || text.isEmpty() ? text
                 : Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    /** 导出的账号列表剔除密码哈希与密保答案哈希（内部快照仍保留原值用于恢复） */
+    private List<User> sanitizeForExport(List<User> users) {
+        List<User> safe = new ArrayList<>();
+        if (users == null) {
+            return safe;
+        }
+        for (User user : users) {
+            User copy = new User();
+            org.springframework.beans.BeanUtils.copyProperties(user, copy);
+            copy.setPassword(null);
+            copy.setSecurityAnswerHash(null);
+            safe.add(copy);
+        }
+        return safe;
+    }
+
+    /** 清库前快照所有账号凭据，重建脱敏备份时按 (username, user_kind) 原样恢复 */
+    private Map<String, User> credentialSnapshot() {
+        Map<String, User> map = new LinkedHashMap<>();
+        for (User user : userMapper.selectList(null)) {
+            if (user.getUsername() != null) {
+                map.putIfAbsent(credentialKey(user), user);
+            }
+        }
+        return map;
+    }
+
+    private static String credentialKey(User user) {
+        return user.getUsername() + "|" + (user.getUserKind() == null ? 0 : user.getUserKind());
     }
 
     /** 当前所有超管账号快照（密码原样保留） */

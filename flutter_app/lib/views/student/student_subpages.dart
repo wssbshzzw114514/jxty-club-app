@@ -1,4 +1,7 @@
 // 学生端子页面：社团详情 / 活动详情 / 我的报名 / 我的考勤 / 请假申请 / 扫码签到
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -299,7 +302,7 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
                         height: 180,
                         width: double.infinity,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                        errorBuilder: (_, _, _) => const SizedBox.shrink()),
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
@@ -459,6 +462,7 @@ class _LeaveApplyPageState extends State<LeaveApplyPage> {
       lastDate: now.add(const Duration(days: 90)),
     );
     if (picked == null) return;
+    if (!mounted) return;
     final time = await showTimePicker(context: context, initialTime: TimeOfDay.now());
     final dt = DateTime(picked.year, picked.month, picked.day,
         time?.hour ?? 12, time?.minute ?? 0);
@@ -735,7 +739,7 @@ class _MyClubsPageState extends State<MyClubsPage> {
                   icon: Icons.groups_outlined)
               : ListView.separated(
                   itemCount: _teams.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, i) {
                     final team = _teams[i];
                     return ListTile(
@@ -805,7 +809,7 @@ class _ClubMembersPageState extends State<ClubMembersPage> {
                   onRefresh: _load,
                   child: ListView.separated(
                     itemCount: _members.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, i) {
                       final m = _members[i];
                       return ListTile(

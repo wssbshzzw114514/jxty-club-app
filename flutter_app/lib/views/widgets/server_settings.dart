@@ -1,6 +1,9 @@
 // 服务器设置：运行时修改后端地址与数据模式（持久化，免重新打包）
 // v1.7 起"保存即测试并切换"：改完地址立刻探测后端，成功就切换到联网数据源，
 // 失败则明确告诉你原因，不再静默回落到内置演示数据。
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 import '../../core/config.dart';

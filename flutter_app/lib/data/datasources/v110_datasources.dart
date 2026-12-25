@@ -53,7 +53,7 @@ abstract class RosterV110DataSource {
 
 class RosterV110ApiDataSource extends ApiDataSource
     implements RosterV110DataSource {
-  RosterV110ApiDataSource(ApiClient api) : super(api);
+  RosterV110ApiDataSource(super.api);
 
   @override
   Future<List<GradeInfo>> grades({required String source}) async {
@@ -64,7 +64,7 @@ class RosterV110ApiDataSource extends ApiDataSource
   @override
   Future<List<ClassInfo>> classList({String? grade}) async {
     final data = await api.get('/api/roster/class-list',
-        query: {if (grade != null) 'grade': grade});
+        query: {'grade': ?grade});
     return _classes(data);
   }
 
@@ -78,7 +78,7 @@ class RosterV110ApiDataSource extends ApiDataSource
   @override
   Future<void> updateClass(int id, {String? grade, String? name}) => api.put(
       '/api/roster/class-list/$id',
-      data: {if (grade != null) 'grade': grade, if (name != null) 'name': name});
+      data: {'grade': ?grade, 'name': ?name});
 
   @override
   Future<ClassBatchDeleteResult> batchDeleteClasses(List<int> ids,
@@ -101,7 +101,7 @@ class RosterV110ApiDataSource extends ApiDataSource
   @override
   Future<List<int>> exportClasses({String? grade}) => api.download(
       '/api/roster/class-list/template',
-      query: {if (grade != null) 'grade': grade});
+      query: {'grade': ?grade});
 
   @override
   Future<OrphanCheckResult> orphanCheck() async =>
@@ -115,7 +115,7 @@ class RosterV110ApiDataSource extends ApiDataSource
 
   @override
   Future<void> clearRoster({String? grade}) =>
-      api.post('/api/roster/clear', data: {if (grade != null) 'grade': grade});
+      api.post('/api/roster/clear', data: {'grade': ?grade});
 
   @override
   Future<RosterBatchDeleteResult> batchDeleteStudents(List<int> ids) async =>
@@ -151,7 +151,7 @@ class RosterV110ApiDataSource extends ApiDataSource
           {String? semester}) async =>
       GraduatePreview.fromJson((await api.upload(
               '/api/roster/graduate/preview', filePath, fileName,
-              extra: {if (semester != null) 'semester': semester})
+              extra: {'semester': ?semester})
           as Map)
           .cast<String, dynamic>());
 
@@ -161,8 +161,8 @@ class RosterV110ApiDataSource extends ApiDataSource
       GraduateImportResult.fromJson((await api.upload(
               '/api/roster/graduate/import', filePath, fileName,
               extra: {
-                if (semester != null) 'semester': semester,
-                if (reason != null) 'reason': reason
+                'semester': ?semester,
+                'reason': ?reason
               })
           as Map)
           .cast<String, dynamic>());
@@ -172,7 +172,7 @@ class RosterV110ApiDataSource extends ApiDataSource
           {String? reason}) async =>
       GraduateImportResult.fromJson((await api.post(
               '/api/roster/graduate/batch',
-              data: {'ids': ids, if (reason != null) 'reason': reason})
+              data: {'ids': ids, 'reason': ?reason})
           as Map)
           .cast<String, dynamic>());
 
@@ -378,9 +378,13 @@ class RosterV110MockDataSource implements RosterV110DataSource {
   }) async {
     var rows = _store.graduateArchives.where((a) {
       if (semester != null && semester.isNotEmpty &&
-          (a['semester'] ?? '') != semester) return false;
+          (a['semester'] ?? '') != semester) {
+        return false;
+      }
       if (className != null && className.isNotEmpty &&
-          (a['className'] ?? '') != className) return false;
+          (a['className'] ?? '') != className) {
+        return false;
+      }
       if (keyword != null && keyword.isNotEmpty) {
         final k = keyword.toLowerCase();
         if (!((a['realName'] ?? '').toString().toLowerCase().contains(k) ||
@@ -536,7 +540,7 @@ abstract class OrgV110DataSource {
 }
 
 class OrgV110ApiDataSource extends ApiDataSource implements OrgV110DataSource {
-  OrgV110ApiDataSource(ApiClient api) : super(api);
+  OrgV110ApiDataSource(super.api);
 
   @override
   Future<List<Category>> categories() async =>
@@ -571,7 +575,7 @@ class OrgV110ApiDataSource extends ApiDataSource implements OrgV110DataSource {
   Future<List<PresidentInfo>> presidents({String? keyword, int? teamId}) async =>
       ((await api.get('/api/president/list', query: {
             if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
-            if (teamId != null) 'teamId': teamId,
+            'teamId': ?teamId,
           }) as List? ?? [])
           .map((e) => PresidentInfo.fromJson((e as Map).cast<String, dynamic>()))
           .toList());
@@ -584,7 +588,7 @@ class OrgV110ApiDataSource extends ApiDataSource implements OrgV110DataSource {
   @override
   Future<void> updatePresident(int memberId, {String? phone, int? teamId}) =>
       api.put('/api/president/$memberId',
-          data: {if (phone != null) 'phone': phone, if (teamId != null) 'teamId': teamId});
+          data: {'phone': ?phone, 'teamId': ?teamId});
 
   @override
   Future<void> removePresident(int memberId) =>
@@ -733,13 +737,17 @@ class OrgV110MockDataSource implements OrgV110DataSource {
       if (keyword != null && keyword.isNotEmpty) {
         final k = keyword.toLowerCase();
         if (!((e['realName'] ?? '').toString().toLowerCase().contains(k) ||
-            (e['phone'] ?? '').toString().contains(k))) return false;
+            (e['phone'] ?? '').toString().contains(k))) {
+          return false;
+        }
       }
       if (teamId != null &&
           !(e['teamNames'] ?? '').toString().contains(
               _store.teams.where((t) => (t['id'] as int?) == teamId).firstOrNull?[
                       'teamName'] ??
-                  '\u0000')) return false;
+                  '\u0000')) {
+        return false;
+      }
       return true;
     });
     return rows.map((e) => PresidentInfo.fromJson(e)).toList();
@@ -858,7 +866,7 @@ abstract class AttendanceV110DataSource {
 
 class AttendanceV110ApiDataSource extends ApiDataSource
     implements AttendanceV110DataSource {
-  AttendanceV110ApiDataSource(ApiClient api) : super(api);
+  AttendanceV110ApiDataSource(super.api);
 
   @override
   Future<PageData<AttendanceSession>> sessions(SessionQuery query) async {
@@ -968,12 +976,12 @@ abstract class ReportV110DataSource {
 
 class ReportV110ApiDataSource extends ApiDataSource
     implements ReportV110DataSource {
-  ReportV110ApiDataSource(ApiClient api) : super(api);
+  ReportV110ApiDataSource(super.api);
 
   Map<String, dynamic> _q(int teamId, String? from, String? to) => {
         'teamId': teamId,
-        if (from != null) 'from': from,
-        if (to != null) 'to': to,
+        'from': ?from,
+        'to': ?to,
       };
 
   @override
@@ -1002,8 +1010,8 @@ class ReportV110ApiDataSource extends ApiDataSource
           {String? from, String? to}) async =>
       PersonProfile.fromJson((await api.get('/api/report/person-profile', query: {
             'keyword': keyword,
-            if (from != null) 'from': from,
-            if (to != null) 'to': to,
+            'from': ?from,
+            'to': ?to,
           }) as Map)
           .cast<String, dynamic>());
 
@@ -1148,7 +1156,7 @@ abstract class ConfigV110DataSource {
 
 class ConfigV110ApiDataSource extends ApiDataSource
     implements ConfigV110DataSource {
-  ConfigV110ApiDataSource(ApiClient api) : super(api);
+  ConfigV110ApiDataSource(super.api);
 
   @override
   Future<List<ConfigSchemaItem>> schema() async {

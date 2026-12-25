@@ -152,8 +152,18 @@ public class AdminInterceptor implements HandlerInterceptor {
         boolean isRead = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
         boolean adminOnlyRead = ADMIN_ONLY_READ_PATHS.contains(uri);
 
-        // 2) 普通读接口默认放行（列表、详情等游客也可能要用）
+        // 2) 普通读接口默认放行（列表、详情等游客也可能要用）；
+        //    v2.1.3 P0-03：普通管理员的只读请求同样按模块 permissions 精细收口
         if (isRead && !adminOnlyRead) {
+            if (snapshot != null && snapshot.normalAdmin() && snapshot.permissionsConfigured()) {
+                List<String> required = requiredPermissions(uri, false);
+                for (String key : required) {
+                    if (!PermissionCatalog.contains(snapshot.permissions(), key)) {
+                        writeError(request, response, "没有该模块的操作权限", StatusCode.FORBIDDEN);
+                        return false;
+                    }
+                }
+            }
             return true;
         }
 

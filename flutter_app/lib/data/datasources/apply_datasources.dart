@@ -45,8 +45,8 @@ class JoinApplyApiDataSource extends ApiDataSource implements JoinApplyDataSourc
   @override
   Future<List<JoinApply>> list({int? teamId, int? status}) async =>
       ((await api.get('/api/join-apply/list', query: {
-        if (teamId != null) 'teamId': teamId,
-        if (status != null) 'status': status,
+        'teamId': ?teamId,
+        'status': ?status,
       })) as List)
           .map((e) => JoinApply.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
@@ -185,8 +185,8 @@ class QuitApplyApiDataSource extends ApiDataSource implements QuitApplyDataSourc
   @override
   Future<List<QuitApply>> list({int? teamId, int? status}) async =>
       ((await api.get('/api/quit-apply/list', query: {
-        if (teamId != null) 'teamId': teamId,
-        if (status != null) 'status': status,
+        'teamId': ?teamId,
+        'status': ?status,
       })) as List)
           .map((e) => QuitApply.fromJson((e as Map).cast<String, dynamic>()))
           .toList();

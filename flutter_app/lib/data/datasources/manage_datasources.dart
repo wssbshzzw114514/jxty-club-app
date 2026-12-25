@@ -155,11 +155,11 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
           String? idCard,
           int? status}) =>
       api.put('/api/roster/student/$id', data: {
-        if (semester != null) 'semester': semester,
-        if (className != null) 'className': className,
-        if (realName != null) 'realName': realName,
-        if (gender != null) 'gender': gender,
-        if (phone != null) 'phone': phone,
+        'semester': ?semester,
+        'className': ?className,
+        'realName': ?realName,
+        'gender': ?gender,
+        'phone': ?phone,
         if (idCard != null && idCard.isNotEmpty) 'idCard': idCard,
         if (status != null) 'status': '$status',
       });
@@ -182,7 +182,7 @@ class RosterApiDataSource extends ApiDataSource implements RosterDataSource {
         if (semester != null && semester.isNotEmpty) 'semester': semester,
         if (className != null && className.isNotEmpty) 'className': className,
         if (realName != null && realName.isNotEmpty) 'realName': realName,
-        if (status != null) 'status': status,
+        'status': ?status,
         if (teamId != null && teamId > 0) 'teamId': teamId,
       });
 
@@ -513,9 +513,9 @@ class TeacherApiDataSource extends ApiDataSource implements TeacherDataSource {
   @override
   Future<void> update(int id, {String? realName, String? phone, String? password}) =>
       api.put('/api/teacher/$id', data: {
-        if (realName != null) 'realName': realName,
-        if (phone != null) 'phone': phone,
-        if (password != null) 'password': password,
+        'realName': ?realName,
+        'phone': ?phone,
+        'password': ?password,
       });
 
   @override
@@ -644,7 +644,7 @@ class AttendanceApiDataSource extends ApiDataSource implements AttendanceDataSou
         'teamId': teamId,
         'title': title,
         'minutes': minutes,
-        if (lateMinutes != null) 'lateMinutes': lateMinutes,
+        'lateMinutes': ?lateMinutes,
       }) as Map)
           .cast<String, dynamic>());
 
@@ -660,7 +660,7 @@ class AttendanceApiDataSource extends ApiDataSource implements AttendanceDataSou
   @override
   Future<CheckinResult> checkin({String? code, String? qrToken}) async =>
       CheckinResult.fromJson((await api.post('/api/attendance/checkin',
-              data: {if (code != null) 'code': code, if (qrToken != null) 'qrToken': qrToken})
+              data: {'code': ?code, 'qrToken': ?qrToken})
           as Map)
           .cast<String, dynamic>());
 
@@ -921,19 +921,19 @@ class LeaveApiDataSource extends ApiDataSource implements LeaveDataSource {
   @override
   Future<List<LeaveRequest>> list({int? teamId, int? status}) async =>
       (await api.get('/api/leave/list', query: {
-        if (teamId != null) 'teamId': teamId,
-        if (status != null) 'status': status,
+        'teamId': ?teamId,
+        'status': ?status,
       }) as List)
           .map((e) => LeaveRequest.fromJson((e as Map).cast<String, dynamic>()))
           .toList();
 
   @override
   Future<void> approve(int id, {String? comment}) =>
-      api.put('/api/leave/$id/approve', data: {if (comment != null) 'comment': comment});
+      api.put('/api/leave/$id/approve', data: {'comment': ?comment});
 
   @override
   Future<void> reject(int id, {String? comment}) =>
-      api.put('/api/leave/$id/reject', data: {if (comment != null) 'comment': comment});
+      api.put('/api/leave/$id/reject', data: {'comment': ?comment});
 
   @override
   Future<List<LeaveRequest>> my() async => (await api.get('/api/leave/my') as List)
@@ -1010,7 +1010,7 @@ class ReportApiDataSource extends ApiDataSource implements ReportDataSource {
 
   @override
   Future<void> generate({String? from, String? to}) => api.post('/api/report/generate',
-      data: {if (from != null) 'from': from, if (to != null) 'to': to});
+      data: {'from': ?from, 'to': ?to});
 
   @override
   Future<PageData<Report>> list(
@@ -1019,10 +1019,10 @@ class ReportApiDataSource extends ApiDataSource implements ReportDataSource {
         (await api.get('/api/report/list', query: {
           'currentPage': currentPage,
           'pageSize': 20,
-          if (teamId != null) 'teamId': teamId,
-          if (periodType != null) 'periodType': periodType,
-          if (from != null) 'from': from,
-          if (to != null) 'to': to,
+          'teamId': ?teamId,
+          'periodType': ?periodType,
+          'from': ?from,
+          'to': ?to,
         }) as Map)
             .cast<String, dynamic>(),
         Report.fromJson,

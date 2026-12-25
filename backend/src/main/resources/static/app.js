@@ -327,18 +327,82 @@
 
   var modalSeq = 0;
   var pagerSeq = 0;
+  /* 集中式弹窗栈：支持嵌套 / 串行关闭，#modal-root 始终只挂载栈顶那一扇，
+   * 下层弹窗连同事件监听与输入值暂存在栈条目的 dom 中，既有全局选择器
+   * （#modal-confirm / #danger-error / #modal-root [data-*] 等）仍只命中栈顶。 */
+  var modalStack = [];
 
-  /** 校验异步回调返回时弹窗是否仍是当前这一扇（防延迟弹窗幽灵重现） */
-  function modalStillActive(seq) { return seq === modalSeq; }
+  function topModal() { return modalStack.length ? modalStack[modalStack.length - 1] : null; }
+  function hasModalSeq(seq) {
+    for (var i = 0; i < modalStack.length; i++) if (modalStack[i].seq === seq) return true;
+    return false;
+  }
+  /** 校验异步回调返回时目标弹窗是否仍是栈顶（防延迟回调误关下层弹窗） */
+  function modalStillActive(seq) { var top = topModal(); return !!(top && top.seq === seq); }
 
+  /** 锁定栈顶弹窗的关闭 / 取消 / 确认按钮与遮罩 */
+  function setLocked(locked) {
+    var top = topModal();
+    if (!top) return;
+    top.locked = !!locked;
+    top.closeBtn.disabled = !!locked;
+    if (top.cancelBtn) top.cancelBtn.disabled = !!locked;
+    top.confirmBtn.disabled = !!locked;
+    top.maskEl.dataset.locked = locked ? '1' : '';
+  }
+
+  function mountModalDom(entry) {
+    var root = $('#modal-root');
+    if (!root) return;
+    root.innerHTML = '';
+    if (entry && entry.dom) {
+      while (entry.dom.firstChild) root.appendChild(entry.dom.firstChild);
+    }
+    if (entry && typeof entry.onRestore === 'function') entry.onRestore();
+  }
+
+  function detachModalDom(root) {
+    var frag = document.createDocumentFragment();
+    if (root) while (root.firstChild) frag.appendChild(root.firstChild);
+    return frag;
+  }
+
+  /** 按 seq 精确移除一扇弹窗；若移除的是栈顶则恢复下层 DOM */
+  function closeModalSeq(seq) {
+    var idx = -1;
+    for (var i = 0; i < modalStack.length; i++) {
+      if (modalStack[i].seq === seq) { idx = i; break; }
+    }
+    if (idx < 0) return;
+    modalStack.splice(idx, 1);
+    modalSeq++;
+    if (idx === modalStack.length) mountModalDom(topModal());
+  }
+
+  /** 只关闭栈顶一扇并出栈 */
   function closeModal() {
+    var top = topModal();
+    if (top) closeModalSeq(top.seq);
+  }
+
+  /** 清空全部弹窗（登出 / 路由切换 / 重渲染） */
+  function closeAllModals() {
+    modalStack.length = 0;
     modalSeq++;
     var root = $('#modal-root');
     if (root) root.innerHTML = '';
   }
 
+  // Escape 只作用于栈顶，且栈顶锁定时不关闭
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' && e.key !== 'Esc') return;
+    var top = topModal();
+    if (!top || top.locked) return;
+    closeModal();
+  });
+
   /**
-   * 打开弹窗；提交期间锁定取消 / 关闭 / 遮罩，防止重复提交。
+   * 打开弹窗并压入弹窗栈；提交期间锁定取消 / 关闭 / 遮罩，防止重复提交。
    *
    * @param {string}   title       标题
    * @param {string}   bodyHtml    弹窗内容
@@ -346,14 +410,26 @@
    * @param {string}   confirmText 确认按钮文案
    * @param {Function} [onReady]   弹窗渲染完成后回调，参数为 #modal-root
    * @param {boolean}  [danger]    确认按钮是否使用危险红色样式
+   * @param {boolean}  [replace]   替换栈顶（同一弹窗重绘），不额外压栈
    */
-  function openModal(title, bodyHtml, onConfirm, confirmText, onReady, danger) {
+  function openModal(title, bodyHtml, onConfirm, confirmText, onReady, danger, replace) {
     var root = $('#modal-root');
-    var seq = ++modalSeq;
     // v1.11.1：同一弹窗重绘（例如考勤名单里点一次「迟到」就重新拉数据）时保留滚动位置。
     // 之前每次 root.innerHTML 重置，管理员点到底部的人后会瞬间跳回顶部，验收要反复滚，很难用。
     var oldBody = $('.modal-body', root);
     var scrollTop = oldBody ? oldBody.scrollTop : 0;
+    if (replace && topModal()) closeModal();
+    var prev = topModal();
+    if (prev) {
+      // 下层弹窗可能刚在提交回调里被锁定，恢复时应回到可交互状态
+      prev.locked = false;
+      prev.maskEl.dataset.locked = '';
+      prev.closeBtn.disabled = false;
+      if (prev.cancelBtn) prev.cancelBtn.disabled = false;
+      prev.confirmBtn.disabled = false;
+      prev.dom = detachModalDom(root);
+    }
+    var seq = ++modalSeq;
     // 只读弹窗（详情 / 查看）不需要「取消」，否则底部会同时出现"取消""关闭"两个按钮
     var viewOnly = ['关闭', '知道了', '返回'].indexOf(confirmText || '') >= 0;
     root.innerHTML =
@@ -377,15 +453,15 @@
     var closeBtn = $('.modal-close', root);
     var cancelBtn = $('#modal-cancel', root);
     var confirmBtn = $('#modal-confirm', root);
-    function setLocked(locked) {
-      if (!modalStillActive(seq)) return;
-      closeBtn.disabled = locked;
-      if (cancelBtn) cancelBtn.disabled = locked;
-      confirmBtn.disabled = locked;
-      maskEl.dataset.locked = locked ? '1' : '';
-    }
+    var entry = {
+      seq: seq, title: title, onConfirm: onConfirm, confirmText: confirmText || '保存',
+      onReady: onReady, danger: !!danger, locked: false,
+      maskEl: maskEl, closeBtn: closeBtn, cancelBtn: cancelBtn, confirmBtn: confirmBtn,
+      bodyEl: $('.modal-body', root), dom: null, onRestore: null
+    };
+    modalStack.push(entry);
     function tryClose() {
-      if (!modalStillActive(seq) || maskEl.dataset.locked === '1') return;
+      if (!modalStillActive(seq) || entry.locked) return;
       closeModal();
     }
     closeBtn.onclick = tryClose;
@@ -402,13 +478,14 @@
       setLocked(true);
       try {
         var keepOpen = await onConfirm(root);
-        if (!modalStillActive(seq)) return;
-        if (keepOpen !== false) closeModal();
+        // onConfirm 内部可能又压入一扇弹窗（如发起考勤 → 展示签到码），
+        // 按 seq 精确移除本扇，不误关新弹窗也不留幽灵弹窗。
+        if (keepOpen !== false && hasModalSeq(seq)) closeModalSeq(seq);
       } catch (e) {
         if (!modalStillActive(seq)) return;
         toast(e.message || '操作失败', 'err');
       } finally {
-        setLocked(false);
+        if (modalStillActive(seq)) setLocked(false);
       }
     };
     if (typeof onReady === 'function') onReady(root);
@@ -569,7 +646,7 @@
       if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
     }
     function sync() {
-      if (!confirmBtn) return;
+      if (!confirmBtn || !modalStillActive(seq)) return;
       // 提交锁生效期间（取消/关闭/遮罩已锁定）不得被输入事件重新启用确认按钮
       if (modalMask && modalMask.dataset.locked === '1') { confirmBtn.disabled = true; return; }
       var okText = !needText || (textInput && textInput.value.trim() === needText);
@@ -617,6 +694,8 @@
     errBox = $('#danger-error');
     modalMask = $('.modal-mask');
     var seq = modalSeq;
+    var entry = topModal();
+    if (entry) entry.onRestore = sync;
     if (textInput) textInput.addEventListener('input', function () { clearError(); sync(); });
     if (pwdInput) pwdInput.addEventListener('input', function () { clearError(); sync(); });
     sync();
@@ -854,7 +933,7 @@
       state.user = null;
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
-      closeModal();
+      closeAllModals();
       renderApp();
     })();
     try { return await logout._pending; } finally { logout._pending = null; }
@@ -1022,7 +1101,7 @@
   }
 
   function renderApp() {
-    closeModal();
+    closeAllModals();
     if (!state.token || !state.user) return renderLogin();
 
     var route = currentRoute();
@@ -1732,7 +1811,8 @@
                 action: async function () {
                   await request('/api/team/archive/' + id, { method: 'DELETE' });
                   toast('已彻底删除');
-                  closeModal();
+                  // 关闭高危确认弹窗及其外层的归档列表弹窗
+                  closeAllModals();
                 }
               });
             };
@@ -3090,7 +3170,8 @@
                 { method: 'POST' });
               toast('批次 ' + batchId + ' 已恢复 ' + (result.restored || 0) + ' 人' +
                 ((result.skipped || []).length ? '，跳过 ' + result.skipped.length + ' 人' : ''));
-              closeModal();
+              // 关闭确认弹窗及其外层的归档批次弹窗
+              closeAllModals();
               load();
             });
           };
@@ -3343,9 +3424,10 @@
 
     async function showSession(id) {
       var seq = modalSeq;
+      var hadModal = !!topModal();
       try {
         var d = await request('/api/attendance/session/' + id);
-        if (!modalStillActive(seq)) return;
+        if (hadModal ? !modalStillActive(seq) : !!topModal()) return;
         var members = d.members || [];
         // 已结束或已过结束时间的场次一律只读：不展示签到码、二维码和手动点名按钮
         var active = Number(d.status) === 1 &&
@@ -3373,7 +3455,9 @@
                 '<button class="small" data-mark="3" data-uid="' + m.userId + '">请假</button>';
               return '<tr>' + cells + '<td class="actions">' + acts + '</td></tr>';
             }, '暂无成员');
-        openModal('考勤名单：' + (d.title || id), body, function () { return true; }, '关闭');
+        // 点名后刷新名单：替换当前弹窗而非在栈上叠加，同时保留滚动位置
+        openModal('考勤名单：' + (d.title || id), body, function () { return true; },
+          '关闭', undefined, false, hadModal);
         if (!active) return;
         loadQrCode(id, modalSeq);
 
@@ -5497,9 +5581,9 @@
     }
   });
 
-  // 路由切换不重建整页 DOM：关闭残留弹窗后只重渲染主区域，避免旧弹窗悬浮误点
+  // 路由切换不重建整页 DOM：关闭全部残留弹窗后只重渲染主区域，避免旧弹窗悬浮误点
   window.addEventListener('hashchange', function () {
-    closeModal();
+    closeAllModals();
     if (!state.token || !state.user) return renderApp();
     var route = currentRoute();
     var allowed = NAV.filter(canVisit).some(function (n) { return n.id === route; });

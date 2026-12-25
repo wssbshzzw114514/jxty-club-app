@@ -137,7 +137,7 @@ class TeamApplyTest {
             return true;
         });
         given(memberService.save(any(Member.class))).willReturn(true);
-        given(teamApplyService.updateById(any(TeamApply.class))).willReturn(true);
+        given(teamApplyService.update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).willReturn(true);
 
         mockMvc.perform(put("/api/team-apply/7/approve").header("token", token(ADMIN, 1)))
                 .andExpect(jsonPath("$.code").value(200));
@@ -145,8 +145,14 @@ class TeamApplyTest {
         // v1.13：不再自动建社团、不再自动任命社长
         verify(teamService, never()).save(any(Team.class));
         verify(memberService, never()).save(any(Member.class));
-        assertThat(apply.getStatus()).isEqualTo(1);
-        assertThat(apply.getReviewId()).isEqualTo(ADMIN);
+        // v2.1.3 P1-01：审批改为原子条件更新，校验 where 条件含 status=0
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<TeamApply>> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(teamApplyService).update(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("status =");
+        assertThat(((com.baomidou.mybatisplus.core.conditions.AbstractWrapper) captor.getValue())
+                .getParamNameValuePairs().values()).contains(0);
     }
 
     @Test

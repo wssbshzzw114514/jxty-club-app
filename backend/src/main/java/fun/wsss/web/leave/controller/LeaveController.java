@@ -1,6 +1,7 @@
 package fun.wsss.web.leave.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import fun.wsss.status.StatusCode;
 import fun.wsss.utils.ResultUtils;
 import fun.wsss.utils.ResultVo;
@@ -9,6 +10,7 @@ import fun.wsss.web.leave.mapper.LeaveRequestMapper;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.service.MemberService;
 import fun.wsss.web.permission.service.PermissionService;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
@@ -30,6 +32,11 @@ public class LeaveController {
     private final LeaveRequestMapper leaveRequestMapper;
     private final PermissionService permissionService;
     private final MemberService memberService;
+
+    /** v2.1.3 P1-02：单次请假最长 7 天（不得超过常见考勤场次/周周期） */
+    private static final long MAX_LEAVE_MILLIS = 7L * 24 * 3600 * 1000;
+    private static final long MAX_PAST_MILLIS = 366L * 24 * 3600 * 1000;
+    private static final long MAX_FUTURE_MILLIS = 90L * 24 * 3600 * 1000;
 
     public LeaveController(LeaveRequestMapper leaveRequestMapper,
                            PermissionService permissionService,
@@ -59,6 +66,21 @@ public class LeaveController {
         if (!body.getEndTime().after(body.getStartTime())) {
             return ResultUtils.error("结束时间必须晚于开始时间");
         }
+        // v2.1.3 P1-02：时间区间 / 时长 / 重叠的服务端强校验
+        long span = body.getEndTime().getTime() - body.getStartTime().getTime();
+        if (span > MAX_LEAVE_MILLIS) {
+            return ResultUtils.error("单次请假不能超过 7 天，请分次申请", StatusCode.BAD_REQUEST);
+        }
+        long now = System.currentTimeMillis();
+        if (body.getStartTime().getTime() < now - MAX_PAST_MILLIS) {
+            return ResultUtils.error("请假开始时间过早，请核对日期", StatusCode.BAD_REQUEST);
+        }
+        if (body.getStartTime().getTime() > now + MAX_FUTURE_MILLIS) {
+            return ResultUtils.error("请假开始时间不能超过 90 天后", StatusCode.BAD_REQUEST);
+        }
+        if (body.getReason() != null && body.getReason().length() > 200) {
+            return ResultUtils.error("请假原因不能超过 200 字", StatusCode.BAD_REQUEST);
+        }
         // 必须是该社团在册成员才能请假
         QueryWrapper<Member> memberCheck = new QueryWrapper<>();
         memberCheck.lambda()
@@ -68,6 +90,17 @@ public class LeaveController {
                 .last("LIMIT 1");
         if (memberService.getOne(memberCheck) == null) {
             return ResultUtils.error("你不是该社团成员");
+        }
+        QueryWrapper<LeaveRequest> overlap = new QueryWrapper<>();
+        overlap.lambda()
+                .eq(LeaveRequest::getUserId, userId)
+                .eq(LeaveRequest::getTeamId, body.getTeamId())
+                .in(LeaveRequest::getStatus, 0, 1)
+                .lt(LeaveRequest::getStartTime, body.getEndTime())
+                .gt(LeaveRequest::getEndTime, body.getStartTime())
+                .last("LIMIT 1");
+        if (leaveRequestMapper.selectCount(overlap) > 0) {
+            return ResultUtils.error("该时段已有待审批或已通过的请假，请勿重复申请", StatusCode.BAD_REQUEST);
         }
 
         body.setId(null);
@@ -125,17 +158,19 @@ public class LeaveController {
         if (!permissionService.isClubManager(userId, leave.getTeamId())) {
             return ResultUtils.error("没有该社团的管理权限", StatusCode.FORBIDDEN);
         }
-        if (leave.getStatus() != null && leave.getStatus() != 0) {
-            return ResultUtils.error("该申请已审批");
-        }
-        leave.setStatus(approve ? 1 : 2);
-        leave.setReviewerId(userId);
-        leave.setComment(body == null ? null : body.get("comment"));
-        return leaveRequestMapper.updateById(leave) > 0
+        // v2.1.3 P1-01：原子抢占 status=0，防止并发重复审批
+        LambdaUpdateWrapper<LeaveRequest> claim = new LambdaUpdateWrapper<>();
+        claim.set(LeaveRequest::getStatus, approve ? 1 : 2)
+                .set(LeaveRequest::getReviewerId, userId)
+                .set(LeaveRequest::getComment, body == null ? null : body.get("comment"))
+                .eq(LeaveRequest::getId, id)
+                .eq(LeaveRequest::getStatus, 0);
+        return leaveRequestMapper.update(null, claim) > 0
                 ? ResultUtils.success(approve ? "已通过" : "已驳回")
-                : ResultUtils.error("操作失败");
+                : ResultUtils.error("该申请已审批");
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/approve")
     public ResultVo approve(@PathVariable("id") Long id,
                             @RequestBody(required = false) Map<String, String> body,
@@ -143,6 +178,7 @@ public class LeaveController {
         return review(id, true, body, userId);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/reject")
     public ResultVo reject(@PathVariable("id") Long id,
                            @RequestBody(required = false) Map<String, String> body,

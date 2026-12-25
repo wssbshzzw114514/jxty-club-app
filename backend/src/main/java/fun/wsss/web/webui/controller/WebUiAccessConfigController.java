@@ -157,11 +157,18 @@ public class WebUiAccessConfigController {
         }
         String url = base.endsWith("/") ? base + "api/auth/providers" : base + "/api/auth/providers";
         data.put("url", url);
+        // v2.1.3 P0-04：连接自检只访问公网地址，禁止内网/环回/元数据目标与非标准端口
+        String ssrfError = publicTargetError(url);
+        if (ssrfError != null) {
+            data.put("ok", false);
+            data.put("error", ssrfError);
+            return ResultUtils.success("公网地址校验未通过", data);
+        }
         long start = System.currentTimeMillis();
         try {
             java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
                     .connectTimeout(java.time.Duration.ofSeconds(4))
-                    .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                    .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
                     .build();
             java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(URI.create(url))
                     .timeout(java.time.Duration.ofSeconds(6))
@@ -206,6 +213,62 @@ public class WebUiAccessConfigController {
         return list;
     }
 
+    /** v2.1.3 P0-04：SSRF 防护——仅允许 http/https、80/443/8888 端口与公网目标 */
+    public static String publicTargetError(String url) {
+        try {
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return "仅允许 http 或 https 协议";
+            }
+            if (uri.getUserInfo() != null) {
+                return "地址不允许携带用户名密码";
+            }
+            int port = uri.getPort();
+            if (port != -1 && port != 80 && port != 443 && port != 8888) {
+                return "仅允许 80、443 或 8888 端口的连接自检";
+            }
+            String host = uri.getHost();
+            String hostError = publicHostError(host);
+            if (hostError != null) {
+                return hostError;
+            }
+            java.net.InetAddress[] addresses = java.net.InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                return "无法解析公网地址";
+            }
+            for (java.net.InetAddress addr : addresses) {
+                if (addr.isLoopbackAddress() || addr.isSiteLocalAddress()
+                        || addr.isLinkLocalAddress() || addr.isAnyLocalAddress()
+                        || addr.isMulticastAddress() || addr instanceof java.net.Inet6Address
+                        && (addr.isSiteLocalAddress() || addr.getHostAddress().toLowerCase().startsWith("fc")
+                        || addr.getHostAddress().toLowerCase().startsWith("fd"))) {
+                    return "不允许访问内网、环回或链路本地地址";
+                }
+                String ip = addr.getHostAddress();
+                if (ip.startsWith("169.254.") || ip.startsWith("100.64.") || ip.startsWith("0.")
+                        || "0:0:0:0:0:0:0:1".equals(ip) || "::".equals(ip)) {
+                    return "不允许访问保留网段或云元数据地址";
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            return "公网地址解析失败，无法执行连接自检";
+        }
+    }
+
+    /** 仅做主机名/网段规则判断（不触发 DNS），供单测与自检复用 */
+    public static String publicHostError(String host) {
+        if (host == null || host.isBlank()) {
+            return "公网地址缺少主机名";
+        }
+        String lower = host.toLowerCase();
+        if ("localhost".equals(lower) || lower.endsWith(".localhost") || lower.endsWith(".local")) {
+            return "不允许访问本机或内网主机";
+        }
+        return null;
+    }
+
     private static boolean isValidBaseUrl(String value) {
         try {
             URI uri = new URI(value);
@@ -217,7 +280,7 @@ public class WebUiAccessConfigController {
                 return false;
             }
             String host = uri.getHost();
-            return host != null && !host.isBlank();
+            return host != null && !host.isBlank() && uri.getUserInfo() == null;
         } catch (Exception e) {
             return false;
         }

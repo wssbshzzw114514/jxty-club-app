@@ -12,6 +12,7 @@ import fun.wsss.web.quitapply.entity.QuitApply;
 import fun.wsss.web.quitapply.entity.QuitApplyVo;
 import fun.wsss.web.quitapply.mapper.QuitApplyMapper;
 import fun.wsss.web.quitapply.service.QuitApplyService;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
@@ -135,6 +136,7 @@ public class QuitApplyController {
      * @param isAdmin 是否管理员
      * @return 结果
      */
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/approve")
     public ResultVo approve(@PathVariable("id") Long id,
                             @RequestAttribute(value = "userId", required = false) Long userId,
@@ -146,7 +148,15 @@ public class QuitApplyController {
         if (!canReview(apply, userId, isAdmin)) {
             return forbidden("没有该社团的管理权限");
         }
-        if (apply.getStatus() != null && apply.getStatus() != 0) {
+        // v2.1.3 P1-01：原子抢占 status=0，防止并发重复审批
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<QuitApply> claim =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+        claim.set(QuitApply::getStatus, 1)
+                .set(QuitApply::getReviewerId, userId)
+                .set(QuitApply::getReviewTime, new Date())
+                .eq(QuitApply::getId, id)
+                .eq(QuitApply::getStatus, 0);
+        if (!quitApplyService.update(claim)) {
             return ResultUtils.error("该申请已处理");
         }
 
@@ -158,10 +168,6 @@ public class QuitApplyController {
             memberService.updateById(member);
         }
 
-        apply.setStatus(1);
-        apply.setReviewerId(userId);
-        apply.setReviewTime(new Date());
-        quitApplyService.updateById(apply);
         notificationService.push(apply.getUserId(), "quit", "退出申请已通过",
                 "你退出社团的申请已通过", "/me/clubs");
         return ResultUtils.success("已通过");
@@ -175,6 +181,7 @@ public class QuitApplyController {
      * @param isAdmin 是否管理员
      * @return 结果
      */
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/reject")
     public ResultVo reject(@PathVariable("id") Long id,
                            @RequestAttribute(value = "userId", required = false) Long userId,
@@ -186,13 +193,16 @@ public class QuitApplyController {
         if (!canReview(apply, userId, isAdmin)) {
             return forbidden("没有该社团的管理权限");
         }
-        if (apply.getStatus() != null && apply.getStatus() != 0) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<QuitApply> claim =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+        claim.set(QuitApply::getStatus, 2)
+                .set(QuitApply::getReviewerId, userId)
+                .set(QuitApply::getReviewTime, new Date())
+                .eq(QuitApply::getId, id)
+                .eq(QuitApply::getStatus, 0);
+        if (!quitApplyService.update(claim)) {
             return ResultUtils.error("该申请已处理");
         }
-        apply.setStatus(2);
-        apply.setReviewerId(userId);
-        apply.setReviewTime(new Date());
-        quitApplyService.updateById(apply);
         notificationService.push(apply.getUserId(), "quit", "退出申请被驳回",
                 "你退出社团的申请未通过", "/me/clubs");
         return ResultUtils.success("已驳回");

@@ -4,6 +4,9 @@
 //   ② RepaintBoundary 隔离导航重绘；③ 导航项
 //   去掉多层 Stack/Positioned，减为单层 GestureDetector+Column；④ 阴影 blur 16→8。
 // goBranch 下标 / 权限过滤逻辑一律保持原样。
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -110,8 +113,8 @@ class _CapsuleItem extends StatelessWidget {
             IconTheme(
               data: IconThemeData(size: 21, color: color),
               child: active
-                  ? (destination.selectedIcon ?? destination.icon ?? const SizedBox())
-                  : (destination.icon ?? const SizedBox()),
+                  ? (destination.selectedIcon ?? destination.icon)
+                  : destination.icon,
             ),
             const SizedBox(height: 2),
             Text(

@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -373,8 +376,8 @@ void main() {
   });
 
   group('版本同步', () {
-    test('appVersion 与 pubspec 一致为 2.2.2', () {
-      expect(AppConfig.appVersion, '2.2.2');
+    test('appVersion 与 pubspec 一致为 2.2.3', () {
+      expect(AppConfig.appVersion, '2.2.3');
     });
   });
 }

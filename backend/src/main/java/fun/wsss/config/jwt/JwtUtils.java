@@ -37,6 +37,10 @@ public class JwtUtils {
                     "JWT_SECRET 未配置或长度不足 32 字节（当前 " + length + "）。"
                             + "请在环境变量或 .env 里设置一个足够长的随机字符串，不要写进仓库。");
         }
+        if (fun.wsss.config.security.FirstStartSecurityGuard.DEFAULT_JWT_SECRET.equals(secret)) {
+            org.slf4j.LoggerFactory.getLogger(JwtUtils.class).warn(
+                    "[SECURITY] 当前使用内置默认 JWT_SECRET，生产环境请通过环境变量设置随机密钥");
+        }
     }
 
     private SecretKey getSigningKey() {

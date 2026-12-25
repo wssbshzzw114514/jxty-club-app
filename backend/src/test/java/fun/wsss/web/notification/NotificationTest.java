@@ -153,7 +153,7 @@ class NotificationTest {
             return true;
         });
         given(memberService.save(any(Member.class))).willReturn(true);
-        given(teamApplyService.updateById(any(TeamApply.class))).willReturn(true);
+        given(teamApplyService.update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).willReturn(true);
 
         mockMvc.perform(put("/api/team-apply/77/approve")
                         .header("token", jwtUtils.generateToken(1L, "admin", 1)))

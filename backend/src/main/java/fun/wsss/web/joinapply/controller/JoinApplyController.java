@@ -15,6 +15,7 @@ import fun.wsss.web.permission.service.PermissionService;
 import fun.wsss.web.roster.util.RosterUtils;
 import fun.wsss.web.team.entity.Team;
 import fun.wsss.web.team.service.TeamService;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Date;
@@ -200,6 +201,7 @@ public class JoinApplyController {
      * @param isAdmin 是否管理员
      * @return 结果
      */
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/approve")
     public ResultVo approve(@PathVariable("id") Long id,
                             @RequestAttribute(value = "userId", required = false) Long userId,
@@ -211,7 +213,15 @@ public class JoinApplyController {
         if (!canReview(apply, userId, isAdmin)) {
             return forbidden("没有该社团的管理权限");
         }
-        if (apply.getStatus() != null && apply.getStatus() != 0) {
+        // v2.1.3 P1-01：原子抢占 status=0，防止并发重复审批；同事务保证成员写入与审批一致
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<JoinApply> claim =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+        claim.set(JoinApply::getStatus, 1)
+                .set(JoinApply::getReviewerId, userId)
+                .set(JoinApply::getReviewTime, new Date())
+                .eq(JoinApply::getId, id)
+                .eq(JoinApply::getStatus, 0);
+        if (!joinApplyService.update(claim)) {
             return ResultUtils.error("该申请已处理");
         }
 
@@ -229,10 +239,6 @@ public class JoinApplyController {
             memberService.save(member);
         }
 
-        apply.setStatus(1);
-        apply.setReviewerId(userId);
-        apply.setReviewTime(new Date());
-        joinApplyService.updateById(apply);
         notificationService.push(apply.getUserId(), "join", "入团申请已通过",
                 "你加入社团的申请已通过", "/me/clubs");
         return ResultUtils.success("已通过");
@@ -247,6 +253,7 @@ public class JoinApplyController {
      * @param isAdmin 是否管理员
      * @return 结果
      */
+    @Transactional(rollbackFor = Exception.class)
     @PutMapping("/{id}/reject")
     public ResultVo reject(@PathVariable("id") Long id,
                            @RequestBody(required = false) Map<String, String> body,
@@ -259,14 +266,17 @@ public class JoinApplyController {
         if (!canReview(apply, userId, isAdmin)) {
             return forbidden("没有该社团的管理权限");
         }
-        if (apply.getStatus() != null && apply.getStatus() != 0) {
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<JoinApply> claim =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+        claim.set(JoinApply::getStatus, 2)
+                .set(JoinApply::getReviewerId, userId)
+                .set(JoinApply::getReviewTime, new Date())
+                .set(JoinApply::getReviewComment, body == null ? null : body.get("comment"))
+                .eq(JoinApply::getId, id)
+                .eq(JoinApply::getStatus, 0);
+        if (!joinApplyService.update(claim)) {
             return ResultUtils.error("该申请已处理");
         }
-        apply.setStatus(2);
-        apply.setReviewerId(userId);
-        apply.setReviewTime(new Date());
-        apply.setReviewComment(body == null ? null : body.get("comment"));
-        joinApplyService.updateById(apply);
         notificationService.push(apply.getUserId(), "join", "入团申请被驳回",
                 body == null || body.get("comment") == null ? "申请未通过" : "申请未通过：" + body.get("comment"),
                 "/me/clubs");

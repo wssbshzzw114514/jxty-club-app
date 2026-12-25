@@ -27,6 +27,9 @@ public class GraduatedArchive {
     /** 原花名册ID（唯一，归档后花名册行已删除） */
     private Long rosterId;
 
+    /** v2.1.3 P1-03：归档时原学生账号ID，恢复时用于重连 attendance_record */
+    private Long oldUserId;
+
     private String semester;
     private String className;
     private String studentNo;

@@ -1,4 +1,7 @@
 // 诊断日志页：查看本机运行日志、一键导出分享，便于故障时反馈给维护人员
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 

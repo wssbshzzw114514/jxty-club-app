@@ -322,7 +322,7 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
           'currentPage': currentPage,
           // 社团总数不设上限（真实库 22 个、可继续增），默认 10 会截断列表与下拉
           'pageSize': 100,
-          if (categoryId != null) 'categoryId': categoryId,
+          'categoryId': ?categoryId,
           // 服务端 TeamPage 只认 name / keyword，原 teamName 参数被忽略
           if (keyword != null && keyword.isNotEmpty) 'keyword': keyword,
         }) as Map)
@@ -397,8 +397,8 @@ class ClubApiDataSource extends ApiDataSource implements ClubDataSource {
         'title': title,
         'content': content,
         'newsType': 'activity',
-        if (location != null) 'location': location,
-        if (startTime != null) 'startTime': startTime,
+        'location': ?location,
+        'startTime': ?startTime,
       });
 
   @override
@@ -769,7 +769,7 @@ class NewsApiDataSource extends ApiDataSource implements NewsDataSource {
         (await api.get('/api/news/list', query: {
           'currentPage': currentPage,
           'pageSize': 10,
-          if (newsType != null) 'newsType': newsType,
+          'newsType': ?newsType,
         }) as Map)
             .cast<String, dynamic>(),
         News.fromJson,

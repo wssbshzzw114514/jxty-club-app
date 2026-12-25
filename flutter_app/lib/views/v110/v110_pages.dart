@@ -3,6 +3,9 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -221,7 +224,7 @@ class _ClassListPageState extends State<ClassListPage> {
                 child: Row(children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
-                      value: _grade,
+                      initialValue: _grade,
                       decoration: const InputDecoration(labelText: '年级', border: OutlineInputBorder()),
                       items: _grades.map((g) => DropdownMenuItem(
                         value: g.grade,
@@ -284,7 +287,7 @@ class _ClassListPageState extends State<ClassListPage> {
                                     await Repos.rosterV110.updateClass(c.id, name: nameCtrl.text.trim());
                                     await _load();
                                   } catch (e) {
-                                    if (mounted) _toast(context, e);
+                                    if (context.mounted) _toast(context, e);
                                   }
                                 }
                               },
@@ -420,7 +423,7 @@ class _GraduateArchivePageState extends State<GraduateArchivePage> {
                 child: Row(children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
-                      value: _grade,
+                      initialValue: _grade,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: '年级', border: OutlineInputBorder()),
                       items: _grades.map((g) => DropdownMenuItem(
@@ -584,7 +587,7 @@ class _CategoryManagePageState extends State<CategoryManagePage> {
                           await Repos.orgV110.deleteCategory(c.id);
                           await _load();
                         } catch (e) {
-                          if (mounted) _toast(context, e);
+                          if (context.mounted) _toast(context, e);
                         }
                       },
                     ),
@@ -788,7 +791,7 @@ class _PresidentManagePageState extends State<PresidentManagePage> {
                                     await Repos.orgV110.removePresident(p.memberId);
                                     await _load();
                                   } catch (e) {
-                                    if (mounted) _toast(context, e);
+                                    if (context.mounted) _toast(context, e);
                                   }
                                 },
                               ),
@@ -933,7 +936,7 @@ class _MyPresidentPageState extends State<MyPresidentPage> {
                               await Repos.orgV110.updateMyPhone(ctrl.text.trim());
                               await _load();
                             } catch (e) {
-                              if (mounted) _toast(context, e);
+                              if (context.mounted) _toast(context, e);
                             }
                           }
                         },
@@ -1136,7 +1139,7 @@ class _ReportToolsPageState extends State<ReportToolsPage> {
               : Row(children: [
                   Expanded(
                     child: DropdownButtonFormField<int>(
-                      value: _teamId,
+                      initialValue: _teamId,
                       decoration: const InputDecoration(labelText: '社团', border: OutlineInputBorder()),
                       items: _teams.map((t) => DropdownMenuItem(value: t.id, child: Text(t.teamName))).toList(),
                       onChanged: (v) => setState(() => _teamId = v),
@@ -1322,12 +1325,12 @@ class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
                   onPressed: () async {
                     try {
                       await Repos.configV110.runReportNow();
-                      if (mounted) {
+                      if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('已按当前周期生成一次报表')));
                       }
                     } catch (e) {
-                      if (mounted) _toast(context, e);
+                      if (context.mounted) _toast(context, e);
                     }
                   },
                   child: const Text('立即生成一次报表'),
@@ -1348,7 +1351,7 @@ class _ConfigSchemaPageState extends State<ConfigSchemaPage> {
         );
       case 'select':
         return DropdownButtonFormField<String>(
-          value: (_values[item.key] ?? item.value ?? '').toString(),
+          initialValue: (_values[item.key] ?? item.value ?? '').toString(),
           decoration: InputDecoration(labelText: item.name, border: const OutlineInputBorder()),
           items: item.options
               .map((o) => DropdownMenuItem(value: o.value, child: Text(o.label)))
@@ -1433,13 +1436,13 @@ class _OrphanCheckPageState extends State<OrphanCheckPage> {
                               try {
                                 final p = await Repos.rosterV110.orphanPurge();
                                 await _load();
-                                if (mounted) {
+                                if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                                     content: Text('已清理账号 ${p.accounts}、成员 ${p.members}、签到 ${p.records}、班级 ${p.classes}'),
                                   ));
                                 }
                               } catch (e) {
-                                if (mounted) _toast(context, e);
+                                if (context.mounted) _toast(context, e);
                               }
                             }
                           : null,

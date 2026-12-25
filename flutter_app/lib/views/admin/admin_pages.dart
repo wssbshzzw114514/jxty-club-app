@@ -2,6 +2,9 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path_provider/path_provider.dart';
@@ -290,6 +293,7 @@ class _AdminTeamsTabState extends State<AdminTeamsTab> {
                         await Repos.club.restoreTeam(a.id);
                         if (!ctx.mounted) return;
                         Navigator.pop(ctx);
+                        if (!mounted) return;
                         showTip(context, '已恢复「${a.teamName}」');
                         _load();
                       } catch (e) {
@@ -643,8 +647,10 @@ class _TeacherManagePageState extends State<TeacherManagePage> {
                                 onSelected: (v) {
                                   if (v == 'edit') _edit(t);
                                   if (v == 'delete') _delete(t);
-                                  if (v == 'teams') context.push(
+                                  if (v == 'teams') {
+                                    context.push(
                                       '/admin/teacher-teams/${t.id}?name=${Uri.encodeComponent(t.realName)}');
+                                  }
                                 },
                                 itemBuilder: (_) => const [
                                   PopupMenuItem(value: 'teams', child: Text('绑定社团')),

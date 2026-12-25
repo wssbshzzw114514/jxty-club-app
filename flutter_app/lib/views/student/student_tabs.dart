@@ -1,6 +1,9 @@
 // 学生端五个 Tab：首页 / 社团 / 活动 / 消息 / 我的
 import 'dart:async';
 
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -76,7 +79,7 @@ class _StudentHomeTabState extends State<StudentHomeTab> {
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
                           itemCount: data.recommendTeams.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 10),
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
                           itemBuilder: (_, i) => _TeamCard(
                               team: data.recommendTeams[i],
                               onTap: () => context
@@ -161,7 +164,7 @@ class _CarouselState extends State<_Carousel> {
                 widget.images[i].imageUrl,
                 fit: BoxFit.cover,
                 width: double.infinity,
-                errorBuilder: (_, __, ___) => Container(
+                errorBuilder: (_, _, _) => Container(
                   color: Theme.of(context).colorScheme.primaryContainer,
                   alignment: Alignment.center,
                   child: const Icon(Icons.image_outlined, size: 40),

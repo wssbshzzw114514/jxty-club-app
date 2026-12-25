@@ -179,17 +179,19 @@ public class TeamApplyController {
         if (apply == null) {
             return ResultUtils.error("申请不存在");
         }
-        if (apply.getStatus() != null && apply.getStatus() != 0) {
+        // v2.1.3 P1-01：原子抢占 status=0，防止并发重复审批
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TeamApply> claim =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<>();
+        claim.set(TeamApply::getStatus, 1)
+                .set(TeamApply::getReviewId, userId)
+                .set(TeamApply::getReviewTime, new Date())
+                .eq(TeamApply::getId, id)
+                .eq(TeamApply::getStatus, 0);
+        if (!teamApplyService.update(claim)) {
             return ResultUtils.error("该申请已处理");
         }
 
         // v1.13：建社申请只做审批记录，不再自动建社团/自动任命社长。
-        // 每次成立社团都由管理员在「社团管理 → 新增社团」手动建立，
-        // 负责人（学生社长/指导老师）也按成员角色在社团详情里维护。
-        apply.setStatus(1);
-        apply.setReviewId(userId);
-        apply.setReviewTime(new Date());
-        teamApplyService.updateById(apply);
 
         notificationService.push(apply.getApplicantId(), "apply",
                 "社团申请已通过",

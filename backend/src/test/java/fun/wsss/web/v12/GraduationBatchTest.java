@@ -123,8 +123,13 @@ class GraduationBatchTest extends AbstractIntegrationTest {
         assertEquals(1, rosterMapper.selectCount(new QueryWrapper<StudentRoster>().lambda()
                 .eq(StudentRoster::getRealName, "批次甲")));
         assertTrue(archiveMapper.selectList(null).isEmpty(), "整批恢复后归档记录应清掉");
+        // v2.1.3 P1-03：恢复后原签到记录重连到新账号，历史考勤不再断链
+        StudentRoster restored = rosterMapper.selectOne(new QueryWrapper<StudentRoster>().lambda()
+                .eq(StudentRoster::getRealName, "批次甲"));
+        User restoredAccount = userService.lambdaQuery()
+                .eq(User::getUsername, "stu_" + restored.getId()).one();
         assertEquals(1, recordMapper.selectCount(new QueryWrapper<AttendanceRecord>().lambda()
-                .eq(AttendanceRecord::getUserId, account.getUserId())), "恢复不影响历史签到");
+                .eq(AttendanceRecord::getUserId, restoredAccount.getUserId())), "恢复后历史签到已重连到新账号");
     }
 
     private User teacher(String username, String nickname) {

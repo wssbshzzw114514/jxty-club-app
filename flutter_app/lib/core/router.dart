@@ -1,4 +1,7 @@
 // go_router 路由表 + 登录/角色守卫
+// Flutter 3.47 起弃用 material.dart 并建议改用独立包 material_ui；本项目未声明该依赖（非 SDK 内置），
+// 保留 Flutter 内置 material.dart 以避免新增外部依赖与运行期/测试兼容风险。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -27,9 +30,13 @@ String? adminModuleFor(String loc) {
   if (loc.startsWith('/admin/report')) return 'report';
   // v1.10 新页面权限映射
   if (loc == '/admin/class-list' || loc == '/admin/graduate' ||
-      loc == '/admin/orphans') return 'roster';
+      loc == '/admin/orphans') {
+    return 'roster';
+  }
   if (loc == '/admin/categories' || loc == '/admin/presidents' ||
-      loc.startsWith('/admin/teacher-teams/')) return 'team';
+      loc.startsWith('/admin/teacher-teams/')) {
+    return 'team';
+  }
   if (loc == '/admin/config-schema') return 'config';
   return null;
 }
@@ -70,72 +77,72 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         return null;
       },
       routes: [
-        GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+        GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
         // v2.2.0：诊断日志（所有已登录角色可看本机日志）
-        GoRoute(path: '/logs', builder: (_, __) => const DiagnosticLogsPage()),
+        GoRoute(path: '/logs', builder: (_, _) => const DiagnosticLogsPage()),
 
         // 学生 Shell
         StatefulShellRoute.indexedStack(
-          builder: (_, __, shell) => StudentShell(shell: shell),
+          builder: (_, _, shell) => StudentShell(shell: shell),
           branches: [
             StatefulShellBranch(routes: [
-              GoRoute(path: '/student', builder: (_, __) => const StudentHomeTab()),
+              GoRoute(path: '/student', builder: (_, _) => const StudentHomeTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/student/clubs', builder: (_, __) => const ClubsTab()),
+              GoRoute(path: '/student/clubs', builder: (_, _) => const ClubsTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/student/activities', builder: (_, __) => const ActivitiesTab()),
+              GoRoute(path: '/student/activities', builder: (_, _) => const ActivitiesTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/student/messages', builder: (_, __) => const MessagesTab()),
+              GoRoute(path: '/student/messages', builder: (_, _) => const MessagesTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/student/profile', builder: (_, __) => const ProfileTab()),
+              GoRoute(path: '/student/profile', builder: (_, _) => const ProfileTab()),
             ]),
           ],
         ),
 
         // 教师&社长 Shell
         StatefulShellRoute.indexedStack(
-          builder: (_, __, shell) => ManagerShell(shell: shell),
+          builder: (_, _, shell) => ManagerShell(shell: shell),
           branches: [
             StatefulShellBranch(routes: [
-              GoRoute(path: '/manager', builder: (_, __) => const StudentHomeTab()),
+              GoRoute(path: '/manager', builder: (_, _) => const StudentHomeTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/manager/clubs', builder: (_, __) => const ClubsTab()),
+              GoRoute(path: '/manager/clubs', builder: (_, _) => const ClubsTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/manager/manage', builder: (_, __) => const ManagerManageTab()),
+              GoRoute(path: '/manager/manage', builder: (_, _) => const ManagerManageTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/manager/messages', builder: (_, __) => const MessagesTab()),
+              GoRoute(path: '/manager/messages', builder: (_, _) => const MessagesTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/manager/profile', builder: (_, __) => const ProfileTab()),
+              GoRoute(path: '/manager/profile', builder: (_, _) => const ProfileTab()),
             ]),
           ],
         ),
 
         // 管理员 Shell
         StatefulShellRoute.indexedStack(
-          builder: (_, __, shell) => AdminShell(shell: shell),
+          builder: (_, _, shell) => AdminShell(shell: shell),
           branches: [
             StatefulShellBranch(routes: [
-              GoRoute(path: '/admin', builder: (_, __) => const AdminWorkbenchTab()),
+              GoRoute(path: '/admin', builder: (_, _) => const AdminWorkbenchTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/admin/teams', builder: (_, __) => const AdminTeamsTab()),
+              GoRoute(path: '/admin/teams', builder: (_, _) => const AdminTeamsTab()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/admin/teachers', builder: (_, __) => const TeacherManagePage()),
+              GoRoute(path: '/admin/teachers', builder: (_, _) => const TeacherManagePage()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/admin/roster', builder: (_, __) => const RosterPage()),
+              GoRoute(path: '/admin/roster', builder: (_, _) => const RosterPage()),
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/admin/more', builder: (_, __) => const AdminMoreTab()),
+              GoRoute(path: '/admin/more', builder: (_, _) => const AdminMoreTab()),
             ]),
           ],
         ),
@@ -157,18 +164,18 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
           builder: (_, s) =>
               ActivityDetailPage(activityId: int.parse(s.pathParameters['id']!)),
         ),
-        GoRoute(path: '/scan', builder: (_, __) => const ScanCheckinPage()),
-        GoRoute(path: '/me/signups', builder: (_, __) => const MySignupsPage()),
+        GoRoute(path: '/scan', builder: (_, _) => const ScanCheckinPage()),
+        GoRoute(path: '/me/signups', builder: (_, _) => const MySignupsPage()),
         GoRoute(
-            path: '/me/attendance', builder: (_, __) => const MyAttendancePage()),
+            path: '/me/attendance', builder: (_, _) => const MyAttendancePage()),
         // v1.3：我的社团（含申请退出）
-        GoRoute(path: '/me/clubs', builder: (_, __) => const MyClubsPage()),
+        GoRoute(path: '/me/clubs', builder: (_, _) => const MyClubsPage()),
 
         // 管理端子页面
-        GoRoute(path: '/manager/members', builder: (_, __) => const MembersPage()),
+        GoRoute(path: '/manager/members', builder: (_, _) => const MembersPage()),
         GoRoute(
             path: '/manager/activities',
-            builder: (_, __) => const ActivityManagePage()),
+            builder: (_, _) => const ActivityManagePage()),
         GoRoute(
           path: '/manager/signups/:newsId',
           builder: (_, s) =>
@@ -176,7 +183,7 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         ),
         GoRoute(
             path: '/manager/attendance',
-            builder: (_, __) => const AttendanceCenterPage()),
+            builder: (_, _) => const AttendanceCenterPage()),
         GoRoute(
           path: '/manager/session/:id',
           builder: (_, s) =>
@@ -185,22 +192,22 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         // v1.12 BUG-01：学生请假申请入口（LeaveApplyPage 此前是死代码，无路由）
         GoRoute(
             path: '/leave/apply',
-            builder: (_, __) => const LeaveApplyPage()),
+            builder: (_, _) => const LeaveApplyPage()),
         GoRoute(
             path: '/leave/mine',
-            builder: (_, __) => const MyLeaveRecordsPage()),
+            builder: (_, _) => const MyLeaveRecordsPage()),
         GoRoute(
             path: '/manager/approvals',
-            builder: (_, __) => const LeaveApprovalPage()),
+            builder: (_, _) => const LeaveApprovalPage()),
         GoRoute(
             path: '/manager/join-approvals',
-            builder: (_, __) => const JoinApprovalPage()),
+            builder: (_, _) => const JoinApprovalPage()),
         GoRoute(
             path: '/manager/quit-approvals',
-            builder: (_, __) => const QuitApprovalPage()),
+            builder: (_, _) => const QuitApprovalPage()),
         GoRoute(
             path: '/manager/reports',
-            builder: (_, __) => const ManagerReportListPage()),
+            builder: (_, _) => const ManagerReportListPage()),
         GoRoute(
           path: '/manager/report/:id',
           builder: (_, s) =>
@@ -209,23 +216,23 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         // v1.4：场次报表（每次开课的签到情况）
         GoRoute(
           path: '/manager/sessions',
-          builder: (_, __) => const SessionReportPage()),
+          builder: (_, _) => const SessionReportPage()),
         // v1.10：多社团场次 / 报表工具 / 联系方式 / 社长自助
         GoRoute(
             path: '/manager/multi-sessions',
-            builder: (_, __) => const MultiSessionPage()),
+            builder: (_, _) => const MultiSessionPage()),
         GoRoute(
             path: '/manager/report-tools',
-            builder: (_, __) => const ReportToolsPage()),
+            builder: (_, _) => const ReportToolsPage()),
         GoRoute(
             path: '/me/contacts',
-            builder: (_, __) => const ContactPage()),
+            builder: (_, _) => const ContactPage()),
         GoRoute(
             path: '/me/contacts/admins',
-            builder: (_, __) => const ContactPage(adminMode: true)),
+            builder: (_, _) => const ContactPage(adminMode: true)),
         GoRoute(
             path: '/me/president',
-            builder: (_, __) => const MyPresidentPage()),
+            builder: (_, _) => const MyPresidentPage()),
         GoRoute(
           path: '/report/session/:id',
           builder: (_, s) => SessionDetailReportPage(
@@ -235,18 +242,18 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         // 管理员子页面
         GoRoute(
             path: '/admin/accounts',
-            builder: (_, __) => const AdminAccountsPage()),
+            builder: (_, _) => const AdminAccountsPage()),
         GoRoute(
-            path: '/admin/config', builder: (_, __) => const AppConfigPage()),
+            path: '/admin/config', builder: (_, _) => const AppConfigPage()),
         GoRoute(
             path: '/admin/report-schedule',
-            builder: (_, __) => const ReportSchedulePage()),
+            builder: (_, _) => const ReportSchedulePage()),
         GoRoute(
             path: '/admin/applies',
-            builder: (_, __) => const TeamApplyListPage()),
+            builder: (_, _) => const TeamApplyListPage()),
         GoRoute(
             path: '/admin/reports',
-            builder: (_, __) => const AdminReportListPage()),
+            builder: (_, _) => const AdminReportListPage()),
         GoRoute(
           path: '/admin/report/:id',
           builder: (_, s) =>
@@ -255,16 +262,16 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         // v1.10：班级名单 / 毕业归档 / 分类 / 社长 / 教师多社团 / 配置目录 / 孤儿体检
         GoRoute(
             path: '/admin/class-list',
-            builder: (_, __) => const ClassListPage()),
+            builder: (_, _) => const ClassListPage()),
         GoRoute(
             path: '/admin/graduate',
-            builder: (_, __) => const GraduateArchivePage()),
+            builder: (_, _) => const GraduateArchivePage()),
         GoRoute(
             path: '/admin/categories',
-            builder: (_, __) => const CategoryManagePage()),
+            builder: (_, _) => const CategoryManagePage()),
         GoRoute(
             path: '/admin/presidents',
-            builder: (_, __) => const PresidentManagePage()),
+            builder: (_, _) => const PresidentManagePage()),
         GoRoute(
           path: '/admin/teacher-teams/:id',
           builder: (_, s) => TeacherTeamsPage(
@@ -274,12 +281,12 @@ GoRouter buildRouter(AuthViewModel auth) => GoRouter(
         ),
         GoRoute(
             path: '/admin/config-schema',
-            builder: (_, __) => const ConfigSchemaPage()),
+            builder: (_, _) => const ConfigSchemaPage()),
         GoRoute(
             path: '/admin/orphans',
-            builder: (_, __) => const OrphanCheckPage()),
+            builder: (_, _) => const OrphanCheckPage()),
       ],
-      errorBuilder: (_, __) => const Scaffold(
+      errorBuilder: (_, _) => const Scaffold(
         body: Center(child: Text('页面不存在')),
       ),
     );

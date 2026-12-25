@@ -92,7 +92,7 @@ class AdminAccountApiDataSource extends ApiDataSource
         'realName': realName,
         'phone': phone ?? '',
         'permissions': permissions,
-        if (status != null) 'status': status,
+        'status': ?status,
       });
 
   @override

@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import fun.wsss.config.jwt.JwtUtils;
 import fun.wsss.config.jwt.TokenBlacklist;
 import fun.wsss.status.StatusCode;
+import fun.wsss.web.user.entity.User;
+import fun.wsss.web.user.service.UserService;
+import org.springframework.beans.factory.annotation.Value;
 import fun.wsss.utils.ResultUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -12,6 +15,7 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * 登录认证拦截器
@@ -64,14 +68,26 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final AntPathMatcher pathMatcher = new AntPathMatcher();
 
+    /** v2.1.3 P0-01：首次登录强制改密白名单（改密 / 退出 / 查看自身信息 / 静态页面） */
+    private static final Set<String> MUST_CHANGE_PWD_ALLOWED = Set.of(
+            "/api/user/password", "/api/user/logout", "/api/user/info",
+            "/api/auth/providers", "/api/webui/access-info",
+            "/", "/index.html", "/app.js", "/app.css");
+
     private final JwtUtils jwtUtils;
     private final TokenBlacklist tokenBlacklist;
     private final ObjectMapper objectMapper;
+    private final UserService userService;
 
-    public AuthInterceptor(JwtUtils jwtUtils, TokenBlacklist tokenBlacklist, ObjectMapper objectMapper) {
+    @Value("${security.first-start-force-pwd:true}")
+    private boolean forcePwd;
+
+    public AuthInterceptor(JwtUtils jwtUtils, TokenBlacklist tokenBlacklist, ObjectMapper objectMapper,
+                           UserService userService) {
         this.jwtUtils = jwtUtils;
         this.tokenBlacklist = tokenBlacklist;
         this.objectMapper = objectMapper;
+        this.userService = userService;
     }
 
     @Override
@@ -101,6 +117,14 @@ public class AuthInterceptor implements HandlerInterceptor {
                 request.setAttribute("isAdmin", jwtUtils.getIsAdmin(token));
                 request.setAttribute("jti", jti);
                 request.setAttribute("tokenExpiration", jwtUtils.getExpiration(token).getTime());
+                // v2.1.3 P0-01：默认弱口令账号在改密前禁止访问业务接口
+                if (forcePwd && !MUST_CHANGE_PWD_ALLOWED.contains(request.getRequestURI())) {
+                    User current = userService.getById((Long) request.getAttribute("userId"));
+                    if (current != null && current.getMustChangePwd() != null && current.getMustChangePwd() == 1) {
+                        writeError(request, response, "首次登录必须修改默认密码", StatusCode.FORBIDDEN);
+                        return false;
+                    }
+                }
                 return true;
             }
             if (!publicPath) {

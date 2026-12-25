@@ -1,9 +1,12 @@
 package fun.wsss.web.roster.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
+import fun.wsss.web.attendance.entity.AttendanceRecord;
+import fun.wsss.web.attendance.mapper.AttendanceRecordMapper;
 import fun.wsss.web.member.entity.Member;
 import fun.wsss.web.member.mapper.MemberMapper;
 import fun.wsss.web.roster.entity.GraduatedArchive;
@@ -60,6 +63,7 @@ public class GraduationArchiveService {
     private final MemberMapper memberMapper;
     private final UserMapper userMapper;
     private final TeamService teamService;
+    private final AttendanceRecordMapper recordMapper;
 
     public GraduationArchiveService(StudentRosterMapper rosterMapper,
                                     GraduatedArchiveMapper archiveMapper,
@@ -67,7 +71,8 @@ public class GraduationArchiveService {
                                     StudentAccountService accountService,
                                     MemberMapper memberMapper,
                                     UserMapper userMapper,
-                                    TeamService teamService) {
+                                    TeamService teamService,
+                                    AttendanceRecordMapper recordMapper) {
         this.rosterMapper = rosterMapper;
         this.archiveMapper = archiveMapper;
         this.cascadeService = cascadeService;
@@ -75,6 +80,7 @@ public class GraduationArchiveService {
         this.memberMapper = memberMapper;
         this.userMapper = userMapper;
         this.teamService = teamService;
+        this.recordMapper = recordMapper;
     }
 
     /* ==================== 预览 ==================== */
@@ -269,6 +275,8 @@ public class GraduationArchiveService {
         archive.setArchivedByName(operatorName);
 
         List<Long> userIds = studentUserIds(roster.getId());
+        // v2.1.3 P1-03：记下原账号ID，恢复时把留档的签到记录重连到新账号
+        archive.setOldUserId(userIds.isEmpty() ? null : userIds.get(0));
         List<String> teamIds = new ArrayList<>();
         List<String> teamRoles = new ArrayList<>();
         List<String> teamNames = new ArrayList<>();
@@ -416,6 +424,18 @@ public class GraduationArchiveService {
             throw new IllegalStateException("恢复花名册失败");
         }
         User user = accountService.ensureAccount(roster);
+        // v2.1.3 P1-03：归档时保留了签到记录但删除了旧账号；恢复后重连到新账号，避免历史考勤断链
+        if (archive.getOldUserId() != null && user != null && user.getUserId() != null
+                && !archive.getOldUserId().equals(user.getUserId())) {
+            LambdaUpdateWrapper<AttendanceRecord> relink = new LambdaUpdateWrapper<>();
+            relink.set(AttendanceRecord::getUserId, user.getUserId())
+                    .eq(AttendanceRecord::getUserId, archive.getOldUserId());
+            int relinked = recordMapper.update(null, relink);
+            if (relinked > 0) {
+                log.info("恢复归档 {} 时重连 {} 条历史签到记录（oldUserId={} -> userId={}）",
+                        archive.getId(), relinked, archive.getOldUserId(), user.getUserId());
+            }
+        }
         int restoredMembers = 0;
         List<Long> teamIds = parseNumbers(archive.getTeamIds());
         List<Integer> roles = parseNumbers(archive.getTeamRoles()).stream()
